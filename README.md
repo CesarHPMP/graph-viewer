@@ -19,6 +19,9 @@ account, nothing uploaded anywhere.
   layouts leave them in place. It has eight layouts.
 - Build graphs by hand: add entities and links, label them and undo.
 - Exports to CSV, JSON, GraphML or a PNG image of the current view.
+- **Forensic audit trail**: every crawl and every step in the viewer is
+  written to a hash-chained log, with the SHA-256 of every API response,
+  input and output file. `graph-viewer verify` checks it all again later.
 
 ## Install
 
@@ -77,6 +80,49 @@ switch to the other under **Bitcoin data source**.
 If you tick **Remember the key**, your Etherscan key is stored only in the
 app's local storage on your computer. It's never written to logs or result
 files.
+
+## Audit trail
+
+Graph Viewer keeps a tamper-evident record of how a graph came to be, so a
+result can be checked and explained later.
+
+**Crawls.** Every crawl run from the app writes `audit.jsonl` into its run
+folder (in the terminal, add `--audit FOLDER`). It records:
+
+- the tool version, the options used (the API key shows as `***`), the
+  computer and the start time;
+- the SHA-256 of each input file (labels, the run being continued);
+- every API request and its response: HTTP status, the server's own `Date`
+  header, size and the SHA-256 of the raw body. The bodies themselves are
+  kept, compressed, in `evidence/<sha256>.gz` (`--no-evidence` skips them);
+- every line the crawler printed;
+- the SHA-256 of each output CSV, and how the run ended.
+
+**The viewer.** Each app session writes a case log to
+`~/.graph-viewer/case-logs/<start time>/audit.jsonl`: files opened (with
+their SHA-256), crawls started and loaded (with their audit log's final
+hash), entities and links added, edited or deleted (before and after),
+labels applied, paths traced, files exported (with the SHA-256 of what was
+written) and logs verified. **Export** shows the case log and the last
+crawl's audit log, with a **Verify** button for each.
+
+**How it is protected.** Each line holds the SHA-256 of the line before it,
+and its own hash covers that. Editing, removing, adding or reordering any
+line breaks the chain from there on. Lines are written to disk one by one as
+they happen.
+
+```bash
+graph-viewer verify ~/.graph-viewer/runs/eth-2026-12-17T23-51-26
+```
+
+`verify` re-checks the chain, re-hashes every kept response and checks each
+output file against its recorded hash. It exits with 0 only if everything
+matches (`--json` gives a machine-readable report).
+
+Someone able to rewrite the whole log could recompute the chain, so note the
+**final hash** shown at the end of each crawl and in the Export dialog in
+your case file or report. It pins the log as it was then. Times come from
+this computer's clock; each API response also carries the server's time.
 
 ## Build from source
 

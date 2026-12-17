@@ -1,5 +1,8 @@
 {
 const $ = (id) => document.getElementById(id);
+// The dialogs are <form>s for their layout and Enter key only: a submit must
+// never reload the page (a button without type="button" would otherwise do so).
+document.addEventListener('submit', (ev) => ev.preventDefault(), true);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => n.toLocaleString('en-US');
 const R = MaltegoReader;
@@ -140,6 +143,19 @@ function load(g, label, mode = 'replace') {
   setTimeout(() => { try { merge(g, label, mode); } catch (e) { fail(e); } }, 20);
 }
 
+// Case log: in the desktop app every analyst step goes into a hash-chained
+// audit log (see caselog.go). In a plain browser these do nothing.
+let restoring = false;
+function step(kind, data) { if (GV.native) GV.app.LogStep(kind, data || {}).catch(() => {}); }
+async function sha256Hex(data) {
+  try {
+    const buf = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+    const h = await crypto.subtle.digest('SHA-256', buf);
+    return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch { return ''; }
+}
+const nodeLabel = (k) => (graph && graph.hasNode(k) ? graph.getNodeAttribute(k, 'd').label : k);
+
 function merge(g, label, mode) {
   stopForce();
   ensureGraph();
@@ -188,6 +204,7 @@ function merge(g, label, mode) {
     graph.addEdge(s, t, { label: e.label || '', size: 1, p: props, note: note ? note[1] : undefined });
   }
   const nl = applyLabels(g.labels || [], g.txLabels || []);
+  step(restoring ? 'session restored' : 'graph loaded', { source: label || '', format: g.format || '', mode: replace ? 'replace' : 'add', entities_read: g.nodes.length, links_read: (g.edges || []).length, labels_applied: nl || 0, entities_now: graph.order, links_now: graph.size });
   hasSavedLayout = false;
   graph.forEachNode((k, a) => { if (a.mx !== undefined) hasSavedLayout = true; });
   if (replace) {
@@ -764,6 +781,7 @@ function pushUndo(name, fn) { undoStack.push({ name, fn }); if (undoStack.length
 function undo() {
   const u = undoStack.pop(); if (!u) return;
   u.fn(); restyle(); toast('Undid ' + u.name.toLowerCase());
+  if (u.name !== 'Move entity' && u.name !== 'Layout') step('undo', { what: u.name });
   $('undo').disabled = !undoStack.length; scheduleSave();
 }
 $('undo').onclick = undo;
@@ -779,6 +797,7 @@ function addEntity({ type, value, notes }) {
   graph.addNode(k, { x: c.x + jitter(), y: c.y + jitter(), size: 4, d: { label: value, type: type || 'Address', props: [], notes: notes || '', bookmark: -1 } });
   if (!meta.label) meta.label = 'New graph';
   pushUndo('Add entity', () => graph.hasNode(k) && graph.dropNode(k));
+  step('add entity', { value, type: type || 'Address', notes: notes || '' });
   $('empty').style.display = 'none';
   restyle(); select(k, false); scheduleSave();
   return k;
@@ -787,6 +806,7 @@ function addLink(s, t, label, props = []) {
   stopForce();
   const e = graph.addEdge(s, t, { label: label || '', size: 1, p: props });
   pushUndo('Add link', () => graph.hasEdge(e) && graph.dropEdge(e));
+  step('add link', { from: nodeLabel(s), to: nodeLabel(t), label: label || '' });
   restyle(); scheduleSave();
   return e;
 }
@@ -794,12 +814,14 @@ function deleteNode(k) {
   stopForce();
   const a = { ...graph.getNodeAttributes(k) }, edges = [];
   graph.forEachEdge(k, (e, ea, s, t) => edges.push([e, s, t, { ...ea }]));
+  step('delete entity', { value: a.d.label, type: a.d.type, links: edges.length });
   graph.dropNode(k);
   pushUndo('Delete entity', () => { if (graph.hasNode(k)) return; graph.addNode(k, a); for (const [e, s, t, ea] of edges) if (graph.hasNode(s) && graph.hasNode(t) && !graph.hasEdge(e)) graph.addEdgeWithKey(e, s, t, ea); });
   selected = null; closeDetails(); restyle(); scheduleSave();
 }
 function deleteEdge(e) {
   const [s, t] = graph.extremities(e), a = { ...graph.getEdgeAttributes(e) };
+  step('delete link', { from: nodeLabel(s), to: nodeLabel(t), label: a.label || '' });
   graph.dropEdge(e);
   pushUndo('Delete link', () => { if (!graph.hasEdge(e) && graph.hasNode(s) && graph.hasNode(t)) graph.addEdgeWithKey(e, s, t, a); });
   selectedEdge = null; closeDetails(); restyle(); scheduleSave();
@@ -807,12 +829,17 @@ function deleteEdge(e) {
 function editNode(k, nd) {
   const old = JSON.parse(JSON.stringify(graph.getNodeAttribute(k, 'd')));
   graph.setNodeAttribute(k, 'd', nd);
+  const before = {}, after = {};
+  for (const f of ['label', 'type', 'notes']) if ((old[f] || '') !== (nd[f] || '')) { before[f] = old[f] || ''; after[f] = nd[f] || ''; }
+  if (JSON.stringify(old.props) !== JSON.stringify(nd.props)) { before.props = old.props; after.props = nd.props; }
+  if (Object.keys(after).length) step('edit entity', { entity: old.label, before, after });
   pushUndo('Edit entity', () => graph.hasNode(k) && graph.setNodeAttribute(k, 'd', old));
   restyle(); scheduleSave();
 }
 function editEdge(e, label, note, props) {
   const old = { label: graph.getEdgeAttribute(e, 'label'), note: graph.getEdgeAttribute(e, 'note'), p: graph.getEdgeAttribute(e, 'p') };
   graph.mergeEdgeAttributes(e, { label, note: note || undefined, p: props });
+  { const [s, t] = graph.extremities(e); step('edit link', { from: nodeLabel(s), to: nodeLabel(t), before: { label: old.label || '', note: old.note || '', props: old.p || [] }, after: { label: label || '', note: note || '', props: props || [] } }); }
   pushUndo('Edit link', () => graph.hasEdge(e) && graph.mergeEdgeAttributes(e, old));
   restyle(); scheduleSave();
 }
@@ -858,6 +885,7 @@ function tracePath(a, b) {
   pathNodes = new Set(nodes); pathEdges = new Set(edges.map((x) => x[0]).filter(Boolean)); pathEnds = [nodes[0], nodes[nodes.length - 1]];
   selected = null; selectedEdge = null; hovered = null; focusSet = null; labelSet = null;
   refresh(); renderPath(nodes, edges, how); fitNodes(nodes);
+  step('trace path', { from: nodeLabel(a), to: nodeLabel(b), direction: how, hops: nodes.length - 1, path: nodes.map(nodeLabel) });
 }
 function clearPath() { pathNodes = pathEdges = null; pathEnds = []; closeDetails(); setFocus(); }
 function fitNodes(list) {
@@ -1125,6 +1153,7 @@ async function readPicked(fileList) {
   const td = new TextDecoder(), out = [];
   for (const f of fileList) {
     const buf = await f.arrayBuffer(), b = new Uint8Array(buf.slice(0, 4)), n = f.name.toLowerCase();
+    step('file opened', { name: f.name, bytes: buf.byteLength, sha256: await sha256Hex(buf), modified: f.lastModified ? new Date(f.lastModified).toISOString() : '' });
     if ((b[0] === 0x50 && b[1] === 0x4b) || /\.(json|graphml|xml|mtgl|mtgx)$/.test(n)) out.push({ name: f.name, kind: 'graph', buf });
     else { const c = csvItem(f.name, td.decode(buf)); if (c) out.push(c); }
   }
@@ -1214,7 +1243,8 @@ $('impGo').onclick = async (ev) => {
       const onlyLabels = !g.nodes.length;
       if (onlyLabels) {
         if (!graph || !graph.order) { busy(''); toast('Load a graph first, then add labels to it'); return; }
-        const n = applyLabels(g.labels, g.txLabels); busy(''); restyle(); scheduleSave(); toast(n ? `Labelled ${fmt(n)} entities or links` : 'No entity or transaction in the graph matched these labels');
+        const n = applyLabels(g.labels, g.txLabels); busy('');
+        step('labels applied', { files: csvs.map((f) => f.name), matched: n }); restyle(); scheduleSave(); toast(n ? `Labelled ${fmt(n)} entities or links` : 'No entity or transaction in the graph matched these labels');
       } else merge(g, csvs.map((f) => f.name).join(' + '), m);
     }
   } catch (e) { fail(e); }
@@ -1223,7 +1253,7 @@ $('impFiles').onclick = (ev) => { ev.preventDefault(); $('file').click(); };
 $('impPaste').onclick = (ev) => {
   ev.preventDefault();
   const t = $('pasteText').value.trim(); if (!t) { $('pasteText').focus(); return; }
-  const c = csvItem('Pasted rows', t); if (c) pending.push(c);
+  const c = csvItem('Pasted rows', t); if (c) { pending.push(c); sha256Hex(t).then((h) => step('rows pasted', { bytes: new TextEncoder().encode(t).length, sha256: h })); }
   $('pasteText').value = ''; showImport();
 };
 $('impCancel').onclick = (ev) => { ev.preventDefault(); pending = []; $('dImport').close(); };
@@ -1308,11 +1338,12 @@ $('exportBtn').onclick = () => {
     try { await downloads.save({ filename: base + '_' + EXPORTS[b.dataset.dl][0], data: get(b.dataset.dl) }); b.textContent = 'Saved'; } catch (e) { b.textContent = 'Not saved'; }
   }));
   $('expList').querySelectorAll('[data-cp]').forEach((b) => (b.onclick = async () => {
-    try { await navigator.clipboard.writeText(get(b.dataset.cp)); b.textContent = 'Copied'; } catch { b.textContent = 'Copy blocked'; }
+    try { const t = get(b.dataset.cp); await navigator.clipboard.writeText(t); b.textContent = 'Copied'; step('copied to clipboard', { what: EXPORTS[b.dataset.cp][0], bytes: new TextEncoder().encode(t).length, sha256: await sha256Hex(t) }); } catch { b.textContent = 'Copy blocked'; }
   }));
   const base = () => (meta.label || 'graph').replace(/\(sample\)/g, '').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'graph';
   if ($('pngDl')) $('pngDl').onclick = async (ev) => { const b = ev.currentTarget; try { await downloads.save({ filename: base() + '.png', data: await snapshotPng() }); b.textContent = 'Saved'; } catch (e) { b.textContent = 'Not saved'; } };
   $('pngCp').onclick = async (ev) => { const b = ev.currentTarget; try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': snapshotPng() })]); b.textContent = 'Copied'; } catch { b.textContent = 'Copy blocked'; } };
+  if (GV.native) showCaseLog();
   $('dExport').showModal();
 };
 $('expClose').onclick = (ev) => { ev.preventDefault(); $('dExport').close(); };
@@ -1336,7 +1367,7 @@ async function restore() {
     const w = await idbGet();
     if (w && w.g && w.g.n && w.g.n.length) {
       const g = R.readJson(w.g); g.format = w.format;
-      merge(g, w.label, 'replace');
+      restoring = true; try { merge(g, w.label, 'replace'); } finally { restoring = false; }
       stopForce(); setLayoutButton('');
       $('saved').textContent = 'Restored your last session';
       return true;
@@ -1368,6 +1399,7 @@ function crawlArgs(dir) {
   const pre = dir ? dir + '/' : '';
   A.push('--out', pre + chain + '_graph.csv', '--nodes-out', pre + chain + '_nodes_out.csv');
   if ($('cLabels').checked) A.push('--label-csv', pre + 'labels.csv');
+  if (dir) A.push('--audit', dir);
   return A;
 }
 const shq = (s) => (/^[\w./:@=~-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'");
@@ -1434,6 +1466,7 @@ async function runCrawler() {
     const dir = await GV.app.NewRunDir(chain);
     if ($('cLabels').checked) await GV.app.WriteTextFile(dir + '/labels.csv', graph && graph.order ? labelsCsv() : 'address,label\n');
     const args = crawlArgs(dir);
+    step('crawl started', { chain, run_folder: dir, args: args.map((a) => (a === '__KEY__' ? '***' : a)) });
     log('$ graph-viewer ' + chain + ' ' + args.map((a) => (a === '__KEY__' ? '***' : shq(a))).join(' ') + '\n\n');
     setRun(true); proc = true;
     crawlEnd = async (d) => {
@@ -1441,7 +1474,7 @@ async function runCrawler() {
       const edges = d.edges, nodes = d.nodes;
       log('\n' + (d.stopped ? 'Stopped.' : d.error ? 'Failed: ' + d.error : 'Finished.') + (d.have ? ' Loading the results…\n' : ' No output file was written.\n'));
       if (!d.have) return;
-      lastRun = { chain, nodes, edges, dir };
+      lastRun = { chain, nodes, edges, dir, audit: d.audit || '' };
       store.set('lastRun', JSON.stringify(lastRun));
       const files = [];
       for (const f of [edges, nodes]) {
@@ -1452,6 +1485,7 @@ async function runCrawler() {
       store.set('lastRun', JSON.stringify(lastRun));
       const g = R.readCsvs(files);
       if (!g.nodes.length) { log('The crawl found no transactions in the time window.\n'); return; }
+      step('crawl loaded', { chain, run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', stopped: !!d.stopped });
       merge(g, chain.toUpperCase() + ' crawl', $('cAdd').checked && graph && graph.order ? 'add' : 'replace');
       $('dCrawl').close();
     };
@@ -1462,6 +1496,29 @@ $('cRun').onclick = (ev) => { ev.preventDefault(); if (proc) { GV.app.StopCrawl(
 $('cShow').onclick = async (ev) => { ev.preventDefault(); if (lastRun) GV.app.ShowInFolder(lastRun.edges).catch((e) => toast(e.message || e)); else GV.app.ShowInFolder('').catch((e) => toast(e.message || e)); };
 $('crawl2').onclick = () => openCrawler(null, null);
 try { lastRun = JSON.parse(store.get('lastRun', 'null')); } catch {}
+
+// Audit section of the Export dialog: this session's case log and the last
+// crawl's audit log, each with its final hash and a check.
+async function showCaseLog() {
+  const box = document.createElement('div'); box.className = 'audit';
+  $('expList').prepend(box);
+  let info; try { info = await GV.app.CaseLog(); } catch (e) { box.textContent = 'Case log unavailable: ' + (e.message || e); return; }
+  const row = (title, sub, path, hash, id) => `<div class="exp"><div style="min-width:0;flex:1"><b>${title}</b><p class="small">${sub}</p><p class="small hash" title="Final hash: write it in your case notes; it pins the log as it is now">${esc(hash)}</p><p class="small path">${esc(path)}</p><p class="small" id="${id}V"></p></div><div class="row nw"><button class="btn sm" id="${id}F" type="button">Show</button><button class="btn sm" id="${id}C" type="button">Verify</button></div></div>`;
+  box.innerHTML = row('Case log of this session', `${fmt(info.entries)} entries so far: files opened and exported with their SHA-256, crawls, edits and traced paths. Each step is hash-chained to the one before it.`, info.path, info.head, 'cl')
+    + (lastRun && lastRun.dir ? row('Audit log of the last crawl', 'Every API call with the hash of its raw response (kept in evidence/), every line the crawler printed, and the hash of each output file.', lastRun.dir + '/audit.jsonl', lastRun.audit || '', 'al') : '');
+  const verify = async (path, id) => {
+    const out = $(id + 'V'); out.textContent = 'Checking…';
+    try {
+      const r = await GV.app.VerifyLog(path);
+      out.className = 'small ' + (r.problems && r.problems.length ? 'bad' : 'good');
+      out.textContent = r.problems && r.problems.length ? `FAILED: ${r.problems.length} problem(s). ${r.problems.slice(0, 3).map((p) => 'Line ' + p.line + ': ' + p.what).join(' · ')}`
+        : `Intact: ${fmt(r.entries)} entries, ${fmt(r.evidence_checked)} kept responses and ${fmt(r.files_checked)} files re-hashed. Final hash ${r.head.slice(0, 16)}…`;
+      step('audit log verified', { path, ok: !(r.problems && r.problems.length), entries: r.entries, final_hash: r.head });
+    } catch (e) { out.className = 'small bad'; out.textContent = String(e.message || e); }
+  };
+  $('clF').onclick = () => GV.app.ShowInFolder(info.path); $('clC').onclick = () => verify(info.path, 'cl');
+  if ($('alF')) { $('alF').onclick = () => GV.app.ShowInFolder(lastRun.dir + '/audit.jsonl'); $('alC').onclick = () => verify(lastRun.dir, 'al'); }
+}
 
 async function initCapabilities() {
   if (!GV.native) return;

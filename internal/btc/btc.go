@@ -47,6 +47,8 @@ type Config struct {
 	ResumeFromNodes    string
 	ResumeFromEdges    string
 	ResumeUnexpanded   bool
+	// Transport, if set, carries every API call (the audit log uses it).
+	Transport http.RoundTripper
 	// APIBase picks the Esplora server: "" or "blockstream" for
 	// blockstream.info, "mempool" for mempool.space, or a full URL.
 	APIBase string
@@ -887,7 +889,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	}
 	k := &crawler{
 		cfg: cfg, log: log,
-		c:       &client{base: apiBaseFor(cfg.APIBase), http: &http.Client{Timeout: 30 * time.Second}, sleep: cfg.RateSleep, floor: cfg.RateSleep, log: log, ctx: ctx},
+		c:       &client{base: apiBaseFor(cfg.APIBase), http: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport}, sleep: cfg.RateSleep, floor: cfg.RateSleep, log: log, ctx: ctx},
 		visited: map[string]bool{}, hubCache: map[string]hubResult{}, nodes: map[string]*Node{}, exclude: map[string]bool{},
 	}
 	for _, a := range cfg.Exclude {
@@ -1052,6 +1054,8 @@ var Options = []crawl.Opt{
 	{Name: "--hub-fanout-threshold", Kind: "int", Default: 50},
 	{Name: "--hub-scan-max-pages", Kind: "int", Default: 40, Help: "Max 25-tx pages fetched per address for hub classification"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
+	{Name: "--audit", Kind: "str", Help: "Folder for a forensic audit log: a hash-chained record of every step and API call, the raw responses, and SHA-256 of every input and output file"},
+	{Name: "--no-evidence", Kind: "flag", Help: "With --audit, record the hash of each API response but don't keep the response itself"},
 	{Name: "--resume-from-nodes", Kind: "str"},
 	{Name: "--resume-from-edges", Kind: "str"},
 	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level"},

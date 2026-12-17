@@ -14,9 +14,9 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"github.com/CesarHPMP/graph-viewer/internal/btc"
+	"github.com/CesarHPMP/graph-viewer/internal/audit"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
-	"github.com/CesarHPMP/graph-viewer/internal/eth"
+	"github.com/CesarHPMP/graph-viewer/internal/job"
 )
 
 // App holds what the page can call through the Wails bindings.
@@ -25,6 +25,10 @@ type App struct {
 
 	mu     sync.Mutex
 	cancel context.CancelFunc // the running crawl, if any
+
+	cmu    sync.Mutex
+	clog   *audit.Log // this session's case log, started on first use
+	csteps int
 }
 
 func NewApp() *App { return &App{} }
@@ -33,6 +37,7 @@ func (a *App) startup(ctx context.Context) { a.ctx = ctx }
 
 func (a *App) shutdown(context.Context) {
 	a.StopCrawl()
+	a.closeCaseLog()
 }
 
 // RunsDir is where crawl results are saved (~/.graph-viewer/runs).
@@ -98,7 +103,14 @@ func (a *App) SaveFile(filename, dataBase64 string) (string, error) {
 	if err != nil || path == "" {
 		return "", err
 	}
-	return path, os.WriteFile(path, data, 0o644)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return "", err
+	}
+	// Record what was written, read back from disk.
+	if sum, n, err := audit.HashFile(path); err == nil {
+		a.LogStep("export", map[string]any{"path": path, "sha256": sum, "bytes": n})
+	}
+	return path, nil
 }
 
 func isDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
@@ -181,7 +193,8 @@ type CrawlDone struct {
 	Have    bool   `json:"have"`
 	Stopped bool   `json:"stopped"`
 	Error   string `json:"error"`
-	Logs    int    `json:"logs"` // how many "crawl:log" events came before this one
+	Logs    int    `json:"logs"`  // how many "crawl:log" events came before this one
+	Audit   string `json:"audit"` // the audit log's final hash, if one was kept
 }
 
 // StartCrawl runs the eth or btc crawler in the background with the given
@@ -201,28 +214,12 @@ func (a *App) StartCrawl(chain string, args []string, apiKey string) error {
 		}
 		argv[i] = s
 	}
-	var run func(context.Context, crawl.Log) error
-	var out, nodes string
-	switch chain {
-	case "eth":
-		p, err := crawl.Parse("graph-viewer eth", argv, eth.Options)
-		if err != nil {
-			return err
-		}
-		cfg := eth.ConfigFrom(p)
-		out, nodes = cfg.Out, cfg.NodesOut
-		run = func(ctx context.Context, l crawl.Log) error { return eth.Run(ctx, cfg, l) }
-	case "btc":
-		p, err := crawl.Parse("graph-viewer btc", argv, btc.Options)
-		if err != nil {
-			return err
-		}
-		cfg := btc.ConfigFrom(p)
-		out, nodes = cfg.Out, cfg.NodesOut
-		run = func(ctx context.Context, l crawl.Log) error { return btc.Run(ctx, cfg, l) }
-	default:
-		return fmt.Errorf("unknown chain %q", chain)
+	j, err := job.Prepare("graph-viewer", chain, argv)
+	if err != nil {
+		return err
 	}
+	out, nodes := j.Out, j.NodesOut
+	run := j.Run
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.cancel = cancel
 	w := newEventWriter(a.ctx)
@@ -230,7 +227,7 @@ func (a *App) StartCrawl(chain string, args []string, apiKey string) error {
 		started := time.Now()
 		err := run(ctx, crawl.Log{Out: w, Err: w})
 		w.Close()
-		d := CrawlDone{Edges: out, Nodes: nodes, Logs: w.seq}
+		d := CrawlDone{Edges: out, Nodes: nodes, Logs: w.seq, Audit: j.FinalHash}
 		if st, e := os.Stat(out); e == nil && st.ModTime().After(started.Add(-time.Second)) {
 			d.Have = true
 		}
@@ -274,7 +271,7 @@ const selfTestJS = `setTimeout(function () {
   var r = { title: document.title, native: !!(window.GV && GV.native), sigma: typeof Sigma !== 'undefined',
     graphology: typeof graphology !== 'undefined', layouts: typeof graphologyLibrary !== 'undefined',
     fflate: typeof fflate !== 'undefined', font: document.fonts && document.fonts.check('16px Manrope'),
-    crawlButton: !!document.getElementById('crawl2') };
+    crawlButton: !!document.getElementById('crawl2'), subtle: !!(window.crypto && crypto.subtle) };
   window.go.main.App.SelfTestReport(JSON.stringify(r));
 }, 1500);`
 

@@ -47,8 +47,10 @@ type Config struct {
 	ResumeFromNodes    string
 	ResumeFromEdges    string
 	ResumeUnexpanded   bool
-	ReexpandHubs       bool
-	LabelCSV           string
+	// Transport, if set, carries every API call (the audit log uses it).
+	Transport    http.RoundTripper
+	ReexpandHubs bool
+	LabelCSV     string
 }
 
 // Tx is one Etherscan txlist entry (all values are strings in the API).
@@ -728,7 +730,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	}
 	k := &crawler{
 		cfg: cfg, log: log,
-		c:       &client{http: &http.Client{Timeout: 15 * time.Second}, key: cfg.APIKey, sleep: cfg.RateSleep, log: log, ctx: ctx},
+		c:       &client{http: &http.Client{Timeout: 15 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, sleep: cfg.RateSleep, log: log, ctx: ctx},
 		visited: map[string]bool{}, codeCache: map[string]string{}, hubCache: map[string]hubResult{},
 		inboundDone: map[string]bool{}, nodes: map[string]*Node{}, exclude: map[string]bool{},
 	}
@@ -876,6 +878,8 @@ var Options = []crawl.Opt{
 	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level"},
 	{Name: "--reexpand-hubs", Kind: "flag"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
+	{Name: "--audit", Kind: "str", Help: "Folder for a forensic audit log: a hash-chained record of every step and API call, the raw responses, and SHA-256 of every input and output file"},
+	{Name: "--no-evidence", Kind: "flag", Help: "With --audit, record the hash of each API response but don't keep the response itself"},
 }
 
 // ConfigFrom converts parsed arguments into a Config.

@@ -17,6 +17,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/linux"
 
 	"github.com/CesarHPMP/graph-viewer/internal/cli"
+	"github.com/CesarHPMP/graph-viewer/internal/job"
 )
 
 //go:embed all:frontend/dist
@@ -29,6 +30,7 @@ var icon []byte
 var Version = "dev"
 
 func main() {
+	job.Version = Version
 	args := os.Args[1:]
 	if cli.IsCrawlCommand(args) {
 		os.Exit(cli.Main("graph-viewer", args, os.Stdout, os.Stderr))
@@ -38,7 +40,7 @@ func main() {
 		return
 	}
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-		fmt.Println("usage: graph-viewer               open the app\n       graph-viewer eth [options]  crawl Ethereum (Etherscan)\n       graph-viewer btc [options]  crawl Bitcoin (Blockstream)\n       graph-viewer --version")
+		fmt.Println("usage: graph-viewer               open the app\n       graph-viewer eth [options]  crawl Ethereum (Etherscan)\n       graph-viewer btc [options]  crawl Bitcoin (Blockstream)\n       graph-viewer verify FOLDER  check a crawl's audit log\n       graph-viewer --version")
 		return
 	}
 	page, err := fs.Sub(assets, "frontend/dist")
