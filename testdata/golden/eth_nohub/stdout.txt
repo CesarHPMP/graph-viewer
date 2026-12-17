@@ -1,0 +1,14 @@
+[seed] fetching transactions for 0x5eed000000000000000000000000000000000001 ...
+[anchor] seed received_at = 2023-11-14T22:14:10+00:00  (median of seed's own INCOMING tx timestamps)
+
+[depth 0] 0x5eed000000000000000000000000000000000001  received_at=2023-11-14T22:14:10+00:00  window=[2023-11-14T22:14:10+00:00 .. 2023-11-15T22:14:10+00:00]  (1/5 visited)
+[depth 1] 0xa1fa000000000000000000000000000000000003  received_at=2023-11-14T23:13:20+00:00  window=[2023-11-14T23:13:20+00:00 .. 2023-11-15T23:13:20+00:00]  (2/5 visited)
+[depth 1] 0xc0de000000000000000000000000000000000005  received_at=2023-11-14T23:15:00+00:00  window=[2023-11-14T23:15:00+00:00 .. 2023-11-15T23:15:00+00:00]  (3/5 visited)
+[depth 1] 0x5e1f000000000000000000000000000000000009  received_at=2023-11-14T23:16:40+00:00  window=[2023-11-14T23:16:40+00:00 .. 2023-11-15T23:16:40+00:00]  (4/5 visited)
+[depth 2] 0xb0b0000000000000000000000000000000000004  received_at=2023-11-15T00:13:20+00:00  window=[2023-11-15T00:13:20+00:00 .. 2023-11-16T00:13:20+00:00]  (5/5 visited)
+
+Wrote 18 edge rows (15 in-window) across 7 discovered addresses -> eth_graph.csv
+  expanded (PATH/SEED): 7   hub/terminal (not expanded): 0
+Node summary -> eth_nodes_out.csv
+
+No strongly regular timing patterns detected in this crawl.

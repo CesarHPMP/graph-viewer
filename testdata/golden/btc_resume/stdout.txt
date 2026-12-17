@@ -1,0 +1,13 @@
+[resume] loading from ../btc_forward/btc_nodes_out.csv / ../btc_forward/btc_graph.csv ...
+[resume] loaded 9 addresses, 18 edge rows. Frontier depth = 3 (2 address(es)).
+
+[resume] re-queuing 2 frontier address(es) as new depth 0 (depth_offset=3)
+
+  [skip] 1TruncatedHistory11111111111111111 is a frozen HUB_TERMINAL
+  [skip] 3HugeExchangeHotWallet111111111111 is a frozen HUB_TERMINAL
+
+Wrote 18 edge rows (17 in-window, 2 change-flagged) -> btc_graph.csv
+  expanded: 6   hub/terminal: 3
+Node summary -> btc_nodes_out.csv
+
+No strongly regular timing patterns detected.

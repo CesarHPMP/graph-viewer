@@ -1,0 +1,285 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"github.com/CesarHPMP/graph-viewer/internal/btc"
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+	"github.com/CesarHPMP/graph-viewer/internal/eth"
+)
+
+// App holds what the page can call through the Wails bindings.
+type App struct {
+	ctx context.Context
+
+	mu     sync.Mutex
+	cancel context.CancelFunc // the running crawl, if any
+}
+
+func NewApp() *App { return &App{} }
+
+func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+
+func (a *App) shutdown(context.Context) {
+	a.StopCrawl()
+}
+
+// RunsDir is where crawl results are saved (~/.graph-viewer/runs).
+func (a *App) RunsDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".graph-viewer", "runs"), nil
+}
+
+// NewRunDir creates a fresh folder for one crawl and returns its path.
+func (a *App) NewRunDir(chain string) (string, error) {
+	if chain != "eth" && chain != "btc" {
+		return "", fmt.Errorf("unknown chain %q", chain)
+	}
+	base, err := a.RunsDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, chain+"-"+time.Now().UTC().Format("2006-01-02T15-04-05"))
+	for i := 2; ; i++ {
+		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		dir = filepath.Join(base, fmt.Sprintf("%s-%s-%d", chain, time.Now().UTC().Format("2006-01-02T15-04-05"), i))
+	}
+	return dir, os.MkdirAll(dir, 0o755)
+}
+
+// ReadTextFile returns a file's contents (crawl results, resume files).
+func (a *App) ReadTextFile(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	return string(b), err
+}
+
+// WriteTextFile writes a file, creating its folder (labels.csv for a crawl).
+func (a *App) WriteTextFile(path, content string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(content), 0o644)
+}
+
+// SaveFile asks where to save an export and writes it. It returns the path,
+// or "" when the user cancels.
+func (a *App) SaveFile(filename, dataBase64 string) (string, error) {
+	data, err := base64.StdEncoding.DecodeString(dataBase64)
+	if err != nil {
+		return "", err
+	}
+	home, _ := os.UserHomeDir()
+	dir := home
+	if d := filepath.Join(home, "Downloads"); isDir(d) {
+		dir = d
+	}
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		DefaultDirectory:     dir,
+		DefaultFilename:      filename,
+		Title:                "Save " + filename,
+		CanCreateDirectories: true,
+	})
+	if err != nil || path == "" {
+		return "", err
+	}
+	return path, os.WriteFile(path, data, 0o644)
+}
+
+func isDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
+
+// ShowInFolder opens the folder holding path (or the runs folder) in the
+// file manager.
+func (a *App) ShowInFolder(path string) error {
+	dir := filepath.Dir(path)
+	if path == "" {
+		var err error
+		if dir, err = a.RunsDir(); err != nil {
+			return err
+		}
+		os.MkdirAll(dir, 0o755)
+	}
+	return exec.Command("xdg-open", dir).Start()
+}
+
+// eventWriter sends crawl output to the page as "crawl:log" events. Output
+// is batched and sent from one goroutine, so lines arrive in order.
+type eventWriter struct {
+	ctx  context.Context
+	mu   sync.Mutex
+	buf  strings.Builder
+	stop chan struct{}
+	done chan struct{}
+}
+
+func newEventWriter(ctx context.Context) *eventWriter {
+	w := &eventWriter{ctx: ctx, stop: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(w.done)
+		t := time.NewTicker(120 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				w.flush()
+			case <-w.stop:
+				w.flush()
+				return
+			}
+		}
+	}()
+	return w
+}
+
+func (w *eventWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	w.buf.Write(p)
+	w.mu.Unlock()
+	return len(p), nil
+}
+
+func (w *eventWriter) flush() {
+	w.mu.Lock()
+	s := w.buf.String()
+	w.buf.Reset()
+	w.mu.Unlock()
+	if s != "" {
+		runtime.EventsEmit(w.ctx, "crawl:log", s)
+	}
+}
+
+// Close sends what is left and stops the sender.
+func (w *eventWriter) Close() { close(w.stop); <-w.done }
+
+// CrawlDone is the "crawl:done" event payload.
+type CrawlDone struct {
+	Edges   string `json:"edges"`
+	Nodes   string `json:"nodes"`
+	Have    bool   `json:"have"`
+	Stopped bool   `json:"stopped"`
+	Error   string `json:"error"`
+}
+
+// StartCrawl runs the eth or btc crawler in the background with the given
+// command-line options. "__KEY__" in args stands for apiKey, so the key never
+// passes through the page's log. Output arrives as "crawl:log" events and the
+// end as one "crawl:done" event.
+func (a *App) StartCrawl(chain string, args []string, apiKey string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cancel != nil {
+		return errors.New("a crawl is already running")
+	}
+	argv := make([]string, len(args))
+	for i, s := range args {
+		if s == "__KEY__" {
+			s = apiKey
+		}
+		argv[i] = s
+	}
+	var run func(context.Context, crawl.Log) error
+	var out, nodes string
+	switch chain {
+	case "eth":
+		p, err := crawl.Parse("graph-viewer eth", argv, eth.Options)
+		if err != nil {
+			return err
+		}
+		cfg := eth.ConfigFrom(p)
+		out, nodes = cfg.Out, cfg.NodesOut
+		run = func(ctx context.Context, l crawl.Log) error { return eth.Run(ctx, cfg, l) }
+	case "btc":
+		p, err := crawl.Parse("graph-viewer btc", argv, btc.Options)
+		if err != nil {
+			return err
+		}
+		cfg := btc.ConfigFrom(p)
+		out, nodes = cfg.Out, cfg.NodesOut
+		run = func(ctx context.Context, l crawl.Log) error { return btc.Run(ctx, cfg, l) }
+	default:
+		return fmt.Errorf("unknown chain %q", chain)
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.cancel = cancel
+	w := newEventWriter(a.ctx)
+	go func() {
+		started := time.Now()
+		err := run(ctx, crawl.Log{Out: w, Err: w})
+		w.Close()
+		d := CrawlDone{Edges: out, Nodes: nodes}
+		if st, e := os.Stat(out); e == nil && st.ModTime().After(started.Add(-time.Second)) {
+			d.Have = true
+		}
+		switch {
+		case errors.Is(err, context.Canceled):
+			d.Stopped = true
+		case err != nil:
+			d.Error = strings.ReplaceAll(err.Error(), apiKeyOr(apiKey), "***")
+		}
+		a.mu.Lock()
+		a.cancel = nil
+		a.mu.Unlock()
+		cancel()
+		runtime.EventsEmit(a.ctx, "crawl:done", d)
+	}()
+	return nil
+}
+
+func apiKeyOr(k string) string {
+	if k == "" {
+		return "\x00"
+	}
+	return k
+}
+
+// StopCrawl stops the running crawl; it saves what it has found so far.
+func (a *App) StopCrawl() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cancel != nil {
+		a.cancel()
+	}
+}
+
+// Version is the app version.
+func (a *App) Version() string { return Version }
+
+// selfTest (GV_SELFTEST=1) checks that the page, its libraries and the Go
+// bindings load in the real window, prints a JSON report and quits.
+const selfTestJS = `setTimeout(function () {
+  var r = { title: document.title, native: !!(window.GV && GV.native), sigma: typeof Sigma !== 'undefined',
+    graphology: typeof graphology !== 'undefined', layouts: typeof graphologyLibrary !== 'undefined',
+    fflate: typeof fflate !== 'undefined', font: document.fonts && document.fonts.check('16px Manrope'),
+    crawlButton: !!document.getElementById('crawl2') };
+  window.go.main.App.SelfTestReport(JSON.stringify(r));
+}, 1500);`
+
+func (a *App) domReady(ctx context.Context) {
+	if os.Getenv("GV_SELFTEST") == "1" {
+		runtime.WindowExecJS(ctx, selfTestJS)
+	}
+}
+
+// SelfTestReport prints the self-test result and closes the app.
+func (a *App) SelfTestReport(report string) {
+	if os.Getenv("GV_SELFTEST") != "1" {
+		return
+	}
+	fmt.Println("SELFTEST", report)
+	runtime.Quit(a.ctx)
+}

@@ -1,0 +1,1455 @@
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => n.toLocaleString('en-US');
+const R = MaltegoReader;
+
+const SAMPLES = []; // the desktop app ships without sample data
+const PALETTE = ['#4e9cf5', '#f08c2e', '#3cc48a', '#e8618c', '#a07cf0', '#2fbfcf', '#c9b02a', '#8fbf3a', '#d65db1', '#8a9bb0', '#6f7cf2', '#d9822b'];
+const ROLE_COLORS = { SEED: '#e5484d', PATH: '#f08c2e', HUB_TERMINAL: '#a07cf0', Address: '#4e9cf5' };
+const TYPE_PRESETS = ['maltego.BTCAddress', 'maltego.BTCTransaction', 'maltego.ETHAddress', 'maltego.ETHTransaction', 'Address', 'Transaction', 'Person', 'Exchange', 'Wallet', 'Email', 'Phone', 'Domain', 'Organization'];
+
+let graph = null, renderer = null, fa2 = null;
+let meta = { label: '', format: '', types: {} };
+let typeColors = new Map(), typeInfo = new Map();
+let hiddenTypes = new Set(), hiddenNodes = new Set();
+let selected = null, selectedEdge = null, hovered = null, focusSet = null, activeDeg = 0, labelSet = null;
+let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
+let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
+let bundles = new Map(), leavesOf = new Map(), expandedHubs = new Set(), forcedHubs = new Set();
+const BUNDLE_MIN = 15;
+let searchIndex = null, hasSavedLayout = false;
+let dragging = null, dragMoved = false, dragging0 = [0, 0], linkFrom = null;
+let undoStack = [];
+let nextId = 1;
+
+// ---------- theme ----------
+function theme() {
+  const t = document.documentElement.dataset.theme;
+  const dark = t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  return dark
+    ? { dark, label: '#e9ecef', edge: '#8c9baa70', edgeHi: '#ffd84ae6', dim: '#2a313a', acc: '#ffd84a', edgeSel: '#ffd84a' }
+    : { dark, label: '#101418', edge: '#5a697890', edgeHi: '#c48a00f2', dim: '#e3e6ea', acc: '#e0a100', edgeSel: '#c48a00' };
+}
+let T = theme();
+const onTheme = () => { T = theme(); if (renderer) { renderer.setSetting('labelColor', { color: T.label }); renderer.setSetting('edgeLabelColor', { color: T.label }); refresh(); } };
+new MutationObserver(onTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', onTheme);
+
+// ---------- helpers ----------
+const shorten = (s) => (s.length > 26 ? s.slice(0, 10) + '…' + s.slice(-6) : s);
+const typeName = (t) => (meta.types[t] && meta.types[t].name) || String(t).replace(/^maltego\./, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
+const display = (d) => (d.notes ? d.notes + ' · ' + shorten(d.label) : shorten(d.label));
+const refresh = () => renderer && renderer.refresh({ skipIndexation: true });
+function busy(text) { const b = $('busy'); b.textContent = text || ''; b.classList.toggle('on', !!text); }
+function toast(text) { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2800); }
+function colorFor(t) {
+  if (!typeColors.has(t)) {
+    const used = new Set(typeColors.values());
+    typeColors.set(t, ROLE_COLORS[t] && !used.has(ROLE_COLORS[t]) ? ROLE_COLORS[t] : PALETTE.find((c) => !used.has(c)) || PALETTE[typeColors.size % PALETTE.length]);
+  }
+  return typeColors.get(t);
+}
+function uid() { let k; do { k = 'u' + Date.now().toString(36) + (nextId++).toString(36); } while (graph && graph.hasNode(k)); return k; }
+const typeOptions = () => { $('entTypes').innerHTML = [...new Set([...typeInfo.keys(), ...TYPE_PRESETS])].map((t) => `<option value="${esc(t)}">`).join(''); };
+
+function explorerLink(d) {
+  const v = d.label;
+  if (/^0x[0-9a-f]{40}$/i.test(v)) return ['Etherscan', 'https://etherscan.io/address/' + v];
+  if (/^0x[0-9a-f]{64}$/i.test(v)) return ['Etherscan', 'https://etherscan.io/tx/' + v];
+  if (/^[0-9a-f]{64}$/i.test(v)) return ['mempool.space', 'https://mempool.space/tx/' + v];
+  if (/^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(v)) return ['mempool.space', 'https://mempool.space/address/' + v];
+  return null;
+}
+const chainOf = (v) => (/^0x[0-9a-f]{40}$/i.test(v) ? 'eth' : /^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(v) || /^[0-9a-f]{64}$/i.test(v) ? 'btc' : null);
+
+// ---------- worker parsing (Maltego / GraphML / JSON) ----------
+let worker = null;
+function getWorker() { if (worker) return worker; try { worker = new Worker('worker.js'); } catch (e) { worker = null; } return worker; }
+function parseInline(files) {
+  const td = new TextDecoder(); const t0 = performance.now(); let g = null;
+  for (const f of files) {
+    const b = new Uint8Array(f.buf), name = f.name.toLowerCase();
+    if (b[0] === 0x50 && b[1] === 0x4b) g = R.readZip(fflate.unzipSync(b), (x) => fflate.inflateSync(x));
+    else if (name.endsWith('.json')) g = R.readJson(JSON.parse(td.decode(b)));
+    else g = R.readGraphml(td.decode(b));
+  }
+  g.ms = Math.round(performance.now() - t0);
+  return g;
+}
+function parseFiles(files, label) {
+  busy('Reading ' + label);
+  return new Promise((resolve, reject) => {
+    const w = getWorker();
+    const fallback = () => setTimeout(() => { try { resolve(parseInline(files)); } catch (e) { reject(e); } }, 30);
+    if (!w) return fallback();
+    let started = false;
+    w.onmessage = (ev) => { started = true; const m = ev.data; if (m.type === 'progress') busy(m.text); else if (m.type === 'done') resolve(m.graph); else if (m.type === 'error') reject(new Error(m.text)); };
+    w.onerror = (e) => { e.preventDefault(); if (!started) { worker = null; fallback(); } else reject(new Error(e.message || 'Could not read the file.')); };
+    w.postMessage({ files: files.map((f) => ({ name: f.name, buf: f.buf.slice(0) })) });
+  });
+}
+function fail(e) { console.error(e); busy(''); toast(e.message || String(e)); }
+
+async function openSample(s, mode = 'replace') {
+  try {
+    busy('Downloading ' + s.name);
+    const res = await fetch(s.file);
+    if (!res.ok) throw new Error('Sample not found');
+    const reader = res.body.getReader(); const chunks = []; let got = 0;
+    for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; busy(`Downloading ${s.name} · ${(got / 1048576).toFixed(1)} MB`); }
+    const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
+    const g = await parseFiles([{ name: s.file, buf: buf.buffer }], s.name);
+    load(g, s.name + ' (sample)', mode);
+  } catch (e) { fail(e); }
+}
+
+// ---------- building / merging ----------
+function ensureGraph() {
+  if (graph) return;
+  graph = new graphology.MultiDirectedGraph();
+  renderer = new Sigma(graph, $('sigma'), {
+    defaultEdgeType: 'arrow',
+    renderEdgeLabels: true,
+    enableEdgeEvents: true,
+    labelFont: 'Manrope, system-ui, sans-serif', labelSize: 12, labelWeight: '600',
+    labelColor: { color: T.label }, edgeLabelColor: { color: T.label },
+    edgeLabelFont: 'Manrope, system-ui, sans-serif', edgeLabelSize: 11, edgeLabelWeight: '600',
+    labelDensity: 0.8, labelGridCellSize: 150, labelRenderedSizeThreshold: 5,
+    zIndex: true, minCameraRatio: 0.003, maxCameraRatio: 30,
+    nodeReducer, edgeReducer, defaultDrawNodeHover: drawHover,
+  });
+  bindRenderer();
+  // The side panel narrows the stage without a window resize; keep sigma's canvases
+  // (including its invisible mouse layer) the size of the stage, or they cover the panel.
+  new ResizeObserver(() => { if (renderer) { renderer.resize(); renderer.refresh(); } }).observe($('sigma'));
+}
+
+function tuneRenderer() {
+  const big = graph.order > 15000 || graph.size > 30000;
+  renderer.setSetting('defaultEdgeType', big ? 'line' : 'arrow');
+  renderer.setSetting('labelDensity', big ? 0.35 : 0.8);
+  renderer.setSetting('labelRenderedSizeThreshold', big ? 7 : graph.order < 400 ? 0 : 5);
+  renderer.setSetting('hideEdgesOnMove', big);
+  renderer.setSetting('enableEdgeEvents', graph.size < 20000);
+}
+
+// g: {nodes, edges, labels?, txLabels?, types, format}; mode: 'replace' | 'add'
+function load(g, label, mode = 'replace') {
+  busy('Drawing ' + fmt(g.nodes.length) + ' entities');
+  setTimeout(() => { try { merge(g, label, mode); } catch (e) { fail(e); } }, 20);
+}
+
+function merge(g, label, mode) {
+  stopForce();
+  ensureGraph();
+  const replace = mode === 'replace' || graph.order === 0;
+  if (replace) {
+    graph.clear(); undoStack = []; $('undo').disabled = true; typeColors = new Map(); hiddenTypes = new Set();
+    selected = selectedEdge = hovered = null; focusSet = null; pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); closeDetails();
+    meta = { label, format: g.format || '', types: { ...(g.types || {}) } };
+  } else {
+    meta.label = meta.label + ' + ' + label; Object.assign(meta.types, g.types || {});
+    if (g.format && !meta.format.includes(g.format)) meta.format += ' + ' + g.format;
+  }
+  // index existing entities by value so the same address merges into one entity
+  const byValue = new Map();
+  graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
+  const idMap = new Map(), added = [];
+  const saved = replace && g.nodes.length > 0 && g.nodes.every((n) => n.x !== undefined && n.y !== undefined && n.x !== null && !isNaN(n.x));
+  for (const n of g.nodes) {
+    const key = String(n.label).toLowerCase();
+    const ex = byValue.get(key);
+    if (ex) {
+      idMap.set(n.id, ex);
+      const d = graph.getNodeAttribute(ex, 'd');
+      if (!d.notes && n.notes) d.notes = n.notes;
+      if ((d.type === 'Address' || d.type === 'node') && n.type !== 'Address') d.type = n.type;
+      const have = new Set(d.props.map((p) => p[0] + '\u0000' + p[1]));
+      for (const p of n.props || []) if (!have.has(p[0] + '\u0000' + p[1])) d.props.push(p);
+      continue;
+    }
+    let id = String(n.id); if (graph.hasNode(id)) id = uid();
+    idMap.set(n.id, id); byValue.set(key, id);
+    const d = { label: String(n.label), type: n.type || 'Address', props: n.props || [], notes: n.notes || '', bookmark: n.bookmark ?? -1 };
+    graph.addNode(id, { x: saved ? n.x : 0, y: saved ? n.y : 0, mx: saved ? n.x : undefined, my: saved ? n.y : undefined, size: 3, d });
+    added.push(id);
+  }
+  const seen = new Set();
+  if (!replace) graph.forEachEdge((e, a, s, t) => seen.add(s + '\u0000' + t + '\u0000' + a.label));
+  for (const e of g.edges) {
+    const s = idMap.get(e.s), t = idMap.get(e.t);
+    if (s === undefined || t === undefined) continue;
+    const k = s + '\u0000' + t + '\u0000' + (e.label || '');
+    if (!replace && seen.has(k)) continue;
+    seen.add(k);
+    const props = (e.props || []).filter((p) => p[0] !== 'Transaction label');
+    const note = (e.props || []).find((p) => p[0] === 'Transaction label');
+    graph.addEdge(s, t, { label: e.label || '', size: 1, p: props, note: note ? note[1] : undefined });
+  }
+  const nl = applyLabels(g.labels || [], g.txLabels || []);
+  hasSavedLayout = false;
+  graph.forEachNode((k, a) => { if (a.mx !== undefined) hasSavedLayout = true; });
+  if (replace) {
+    let wide = false;
+    if (saved) {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      graph.forEachNode((k, a) => { x0 = Math.min(x0, a.x); x1 = Math.max(x1, a.x); y0 = Math.min(y0, a.y); y1 = Math.max(y1, a.y); });
+      const w = x1 - x0 + 1, h = y1 - y0 + 1; wide = (w / h > 3.5 || h / w > 3.5) && /mtgl|Maltego/.test(g.format || '');
+    }
+    restyle();
+    if (!saved || wide) { seedPositions(); startForce(Math.min(20000, 2500 + graph.order * 1.5)); }
+    else setLayoutButton(/Maltego/.test(g.format || '') ? 'maltego' : '');
+    renderer.getCamera().setState({ x: 0.5, y: 0.5, ratio: 1, angle: 0 });
+  } else {
+    restyle();
+    placeNear(added);
+    if (added.length) startForce(Math.min(8000, 1500 + graph.order));
+  }
+  $('empty').style.display = graph.order ? 'none' : '';
+  busy('');
+  if (!replace) toast(`Added ${fmt(added.length)} new entities${nl ? `, labelled ${fmt(nl)}` : ''}`);
+  else if (nl) toast(`Labelled ${fmt(nl)} entities or links`);
+  scheduleSave();
+}
+
+// labels: [[value,label,cat]] applied to entities; txLabels: [[hash,label]] to transaction entities and links
+function applyLabels(labels, txLabels) {
+  if (!labels.length && !txLabels.length) return 0;
+  const byValue = new Map(); graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
+  let n = 0;
+  for (const [v, l, c] of labels) {
+    const k = byValue.get(v.toLowerCase()); if (!k) continue;
+    const d = graph.getNodeAttribute(k, 'd');
+    d.notes = l; n++;
+    if (c && !d.props.some((p) => p[0] === 'Category')) d.props.unshift(['Category', c, 'category']);
+  }
+  if (txLabels.length) {
+    const tx = new Map(txLabels.map(([h, l]) => [h.toLowerCase(), l]));
+    graph.forEachNode((k, a) => { const l = tx.get(a.d.label.toLowerCase()); if (l) { a.d.notes = l; n++; } });
+    graph.forEachEdge((e, a) => {
+      for (const p of a.p || []) for (const h of String(p[1]).split('\n')) {
+        const l = tx.get(h.trim().toLowerCase());
+        if (l) { a.note = l; n++; return; }
+      }
+    });
+  }
+  return n;
+}
+
+// Several links between the same two entities (in the same direction) would draw
+// on top of each other, with their labels stacked into an unreadable smudge.
+// Draw them as one thicker line labelled with the count and, for amounts, the total.
+function groupParallel() {
+  const groups = new Map();
+  graph.forEachEdge((e, a, s, t) => {
+    const k = s + '\u0000' + t;
+    const g = groups.get(k);
+    if (g) g.push(e); else groups.set(k, [e]);
+  });
+  const lead = new Map();
+  parallel = new Map();
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    parallel.set(list[0], list);
+    let sum = 0, numeric = true, notes = 0;
+    for (const e of list) {
+      const a = graph.getEdgeAttributes(e), v = String(a.label || '').replace(/,/g, '').trim();
+      if (a.note) notes++;
+      if (/^-?\d+(\.\d+)?$/.test(v)) sum += parseFloat(v); else numeric = false;
+    }
+    const total = numeric ? ' · total ' + (+sum.toFixed(8)).toString() : '';
+    lead.set(list[0], { n: list.length, plabel: fmt(list.length) + ' links' + total + (notes ? ' · ' + fmt(notes) + ' labelled' : '') });
+    for (let i = 1; i < list.length; i++) lead.set(list[i], { dup: list[0] });
+  }
+  graph.updateEachEdgeAttributes((e, a) => {
+    const g = lead.get(e);
+    a.pn = g && g.n ? g.n : 0; a.plabel = g && g.plabel ? g.plabel : undefined; a.pdup = g && g.dup ? g.dup : undefined;
+    return a;
+  }, { attributes: ['pn', 'plabel', 'pdup'] });
+  // link width from the amount it carries (summed for grouped links), on a log scale
+  const amtOf = (e, a) => { const list = parallel.get(e); if (!list) return a.amt; let v = 0, any = false; for (const x of list) { const m = graph.getEdgeAttribute(x, 'amt'); if (m > 0) { v += m; any = true; } } return any ? v : NaN; };
+  let lo = Infinity, hi = -Infinity;
+  graph.forEachEdge((e, a) => { if (a.pdup) return; const v = amtOf(e, a); if (v > 0) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+  const L0 = Math.log(lo), span = Math.log(hi) - L0;
+  graph.updateEachEdgeAttributes((e, a) => {
+    const v = a.pdup ? NaN : amtOf(e, a);
+    a.w = v > 0 && span > 0 ? 0.7 + 5.3 * ((Math.log(v) - L0) / span) : v > 0 ? 2 : 0;
+    return a;
+  }, { attributes: ['w'] });
+}
+
+// Amount and date carried by each link, read from its value and properties.
+function parseAmt(v) {
+  const m = String(v ?? '').replace(/,/g, '').match(/^\s*(-?\d+(?:\.\d+)?(?:e-?\d+)?)\s*[A-Za-z]{0,6}\s*$/);
+  return m ? parseFloat(m[1]) : NaN;
+}
+function parseTime(v) {
+  const s = String(v ?? '').trim();
+  if (/^\d{10}$/.test(s)) return +s * 1000;
+  if (/^\d{13}$/.test(s)) return +s;
+  if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return NaN;
+  const t = Date.parse(s.replace(' UTC', 'Z').replace(/^(\d{4}-\d{2}-\d{2}) (\d)/, '$1T$2'));
+  return isNaN(t) ? Date.parse(s.slice(0, 10)) : t;
+}
+function measureFlow() {
+  let amt = false, t0 = Infinity, t1 = -Infinity;
+  graph.updateEachEdgeAttributes((e, a) => {
+    a.amt = parseAmt(a.label);
+    if (isNaN(a.amt)) { const tv = (a.p || []).find((p) => /^(total )?value|amount$/i.test(p[0])); if (tv) a.amt = parseAmt(tv[1]); }
+    if (a.amt > 0) amt = true;
+    let lo = Infinity, hi = -Infinity;
+    for (const p of a.p || []) {
+      if (!/date|time|seen|block time/i.test(p[0])) continue;
+      const t = parseTime(p[1]); if (!isNaN(t)) { lo = Math.min(lo, t); hi = Math.max(hi, t); }
+    }
+    if (lo === Infinity) { const t = parseTime(a.label); if (!isNaN(t)) lo = hi = t; } // Maltego links often carry the date as their text
+    a.t0 = lo === Infinity ? NaN : lo; a.t1 = hi === -Infinity ? NaN : hi;
+    if (!isNaN(a.t0)) { t0 = Math.min(t0, a.t0); t1 = Math.max(t1, a.t1); }
+    return a;
+  }, { attributes: ['amt', 't0', 't1'] });
+  const hadDates = !isNaN(flow.t0);
+  flow = { amt, t0: t0 === Infinity ? NaN : t0, t1: t1 === -Infinity ? NaN : t1 };
+  $('amtFilter').hidden = !amt; $('widthAmtL').hidden = !amt;
+  if (!amt) $('minAmt').value = '';
+  const day = (t) => new Date(t).toISOString().slice(0, 10);
+  $('dateFilter').hidden = isNaN(flow.t0);
+  if (isNaN(flow.t0)) { $('dFrom').value = $('dTo').value = ''; }
+  else {
+    $('dFrom').min = $('dTo').min = day(flow.t0); $('dFrom').max = $('dTo').max = day(flow.t1);
+    if (!hadDates || !$('dFrom').value) { $('dFrom').value = day(flow.t0); $('dTo').value = day(flow.t1); }
+  }
+}
+
+function restyle() {
+  if (renderer) renderer.refresh(); // index entities added since the last frame before partial updates
+  const counts = new Map();
+  graph.forEachNode((k, a) => counts.set(a.d.type, (counts.get(a.d.type) || 0) + 1));
+  const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  sorted.forEach(([t]) => colorFor(t));
+  typeInfo = new Map(sorted.map(([t, c]) => [t, { color: colorFor(t), count: c, name: typeName(t) }]));
+  const N = graph.order, f = N > 20000 ? 0.7 : 1.1;
+  graph.updateEachNodeAttributes((k, a) => { a.color = colorFor(a.d.type); a.label = display(a.d); a.size = Math.min(22, (N < 300 ? 5 : 2.6) + Math.sqrt(graph.degree(k)) * f); return a; }, { attributes: ['color', 'label', 'size'] });
+  graph.updateEachEdgeAttributes((e, a) => { a.dlabel = a.note ? a.note + (a.label && a.label !== 'link' ? ' · ' + a.label : '') : a.label; return a; }, { attributes: ['dlabel'] });
+  measureFlow();
+  groupParallel();
+  searchIndex = null;
+  tuneRenderer();
+  renderTypes();
+  applyFilters(); pinsChanged();
+  if (selected && graph.hasNode(selected)) renderDetails(selected);
+  else if (selectedEdge && graph.hasEdge(selectedEdge)) renderEdgeDetails(selectedEdge);
+}
+
+function stats() {
+  const types = typeInfo.size;
+  $('stats').innerHTML = graph && graph.order
+    ? `<b>${esc(meta.label)}</b> · ${fmt(graph.order)} entities · ${fmt(graph.size)} links · ${types} type${types === 1 ? '' : 's'}`
+    : 'Empty graph: add entities, import a CSV or run a crawler';
+  $('legend').textContent = (meta.format || '') + (graph && hiddenNodes.size ? ` · showing ${fmt(graph.order - hiddenNodes.size)} of ${fmt(graph.order)} entities` : '');
+}
+
+// ---------- positions ----------
+function graphRadius() { return Math.sqrt(Math.max(graph.order, 1)) * 20; }
+function seedPositions() {
+  const Rr = graphRadius();
+  const keys = graph.nodes().sort((a, b) => graph.degree(b) - graph.degree(a));
+  const pos = new Map();
+  const nHubs = Math.max(1, keys.filter((k) => graph.degree(k) >= 3).length);
+  for (const k of keys) {
+    let anchor = null;
+    if (graph.degree(k) < 3 || pos.size > nHubs) graph.forEachNeighbor(k, (nb) => { if (!anchor && pos.has(nb)) anchor = nb; });
+    let x, y;
+    if (anchor) { const p = pos.get(anchor), a = Math.random() * 6.283, r = Rr * (0.02 + Math.random() * 0.05); x = p[0] + Math.cos(a) * r; y = p[1] + Math.sin(a) * r; }
+    else { const a = Math.random() * 6.283, r = Rr * Math.sqrt(Math.random()); x = Math.cos(a) * r; y = Math.sin(a) * r; }
+    pos.set(k, [x, y]);
+  }
+  graph.updateEachNodeAttributes((k, a) => { const p = pos.get(k); a.x = p[0]; a.y = p[1]; return a; }, { attributes: ['x', 'y'] });
+}
+function placeNear(keys) {
+  if (!keys.length) return;
+  const set = new Set(keys);
+  let cx = 0, cy = 0, c = 0, span = 1;
+  graph.forEachNode((k, a) => { if (!set.has(k)) { cx += a.x; cy += a.y; c++; } });
+  if (c) { cx /= c; cy /= c; graph.forEachNode((k, a) => { if (!set.has(k)) span = Math.max(span, Math.abs(a.x - cx), Math.abs(a.y - cy)); }); }
+  const placed = new Set();
+  for (let pass = 0; pass < 3; pass++) for (const k of keys) {
+    if (placed.has(k)) continue;
+    let anchor = null; graph.forEachNeighbor(k, (nb) => { if (!anchor && (!set.has(nb) || placed.has(nb))) anchor = nb; });
+    const a = Math.random() * 6.283;
+    if (anchor) { const p = graph.getNodeAttributes(anchor); graph.mergeNodeAttributes(k, { x: p.x + Math.cos(a) * span * 0.06, y: p.y + Math.sin(a) * span * 0.06 }); placed.add(k); }
+    else if (pass === 2) { const r = span * 0.4 * Math.sqrt(Math.random()); graph.mergeNodeAttributes(k, { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r }); placed.add(k); }
+  }
+}
+function viewCenter() {
+  const { width, height } = renderer.getDimensions();
+  return renderer.viewportToGraph({ x: width / 2, y: height / 2 });
+}
+
+// ---------- hover label ----------
+function drawHover(ctx, d, st) {
+  const size = st.labelSize;
+  ctx.font = `${st.labelWeight} ${size}px ${st.labelFont}`;
+  const label = d.label || '';
+  const w = label ? ctx.measureText(label).width + 14 : 0, h = size + 10;
+  ctx.fillStyle = T.dark ? '#1e252d' : '#ffffff';
+  ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 10;
+  ctx.beginPath();
+  if (label) ctx.roundRect(d.x + d.size + 4, d.y - h / 2, w, h, 5);
+  ctx.arc(d.x, d.y, d.size + 3, 0, Math.PI * 2);
+  ctx.fill(); ctx.shadowBlur = 0;
+  ctx.fillStyle = d.color; ctx.beginPath(); ctx.arc(d.x, d.y, d.size, 0, Math.PI * 2); ctx.fill();
+  if (label) { ctx.fillStyle = T.label; ctx.fillText(label, d.x + d.size + 11, d.y + size / 3); }
+}
+
+// ---------- reducers ----------
+function nodeReducer(k, a) {
+  if (hiddenNodes.has(k)) return { ...a, hidden: true };
+  const r = { ...a };
+  const bn = bundles.get(k);
+  if (bn) { r.label = (a.label || '') + '  +' + fmt(bn); r.size = a.size + 2; }
+  if (pathNodes) {
+    if (pathNodes.has(k)) { r.forceLabel = true; r.zIndex = 2; r.highlighted = k === selected || k === hovered; if (k === pathEnds[0] || k === pathEnds[1]) r.color = T.acc; }
+    else { r.color = T.dim; r.label = ''; r.zIndex = 0; }
+    return r;
+  }
+  if (!$('showLabels').checked) r.label = '';
+  if (k === linkFrom) { r.highlighted = true; r.forceLabel = true; r.color = T.acc; r.label = a.label; return r; }
+  if (!focusSet && labelSet && r.label) { if (labelSet.has(k)) r.forceLabel = true; else r.label = ''; }
+  if (focusSet) {
+    if (k === selected || k === hovered) { r.highlighted = true; r.forceLabel = true; r.zIndex = 2; if (k === selected) r.color = T.acc; r.label = a.label; }
+    else if (focusSet.has(k)) { r.zIndex = 1; if (labelSet) { if (labelSet.has(k)) r.forceLabel = true; else r.label = ''; } }
+    else { r.color = T.dim; r.label = ''; r.zIndex = 0; }
+  }
+  return r;
+}
+function edgeReducer(k, a) {
+  const [s, t] = graph.extremities(k);
+  if (hiddenNodes.has(s) || hiddenNodes.has(t) || hiddenEdges.has(a.pdup || k)) return { ...a, hidden: true };
+  const mode = $('edgeLabelMode').value;
+  if (pathEdges) {
+    if (pathEdges.has(k)) return { ...a, color: T.acc, size: 3.5, zIndex: 2, label: mode === 'off' ? '' : a.pn ? a.plabel : a.dlabel === 'link' ? '' : a.dlabel };
+    if (graph.size > 3000 || a.pdup) return { ...a, hidden: true };
+    return { ...a, color: T.dim, label: '' };
+  }
+  if (k === selectedEdge) return { ...a, color: T.edgeSel, size: 3, zIndex: 2, label: a.dlabel === 'link' ? '' : a.dlabel };
+  if (a.pdup) return { ...a, hidden: true };
+  const lab = a.pn ? a.plabel : a.dlabel === 'link' ? '' : a.dlabel;
+  if (a.pn) a = { ...a, size: Math.min(6, 1 + Math.log2(a.pn)) };
+  if (a.w && $('widthAmt').checked && !$('widthAmtL').hidden) a = { ...a, size: a.w };
+  const active = hovered || selected;
+  if (active) {
+    if (s === active || t === active) return { ...a, color: T.edgeHi, size: a.pn || (a.w && $('widthAmt').checked && !$('widthAmtL').hidden) ? a.size + 0.6 : activeDeg > 60 ? 0.8 : 1.6, zIndex: 1, label: mode !== 'off' && (activeDeg <= 40 || a.pn) ? lab : '' };
+    if (!$('showEdges').checked || graph.size > 3000) return { ...a, hidden: true };
+    return { ...a, color: T.dim, label: '' };
+  }
+  if (!$('showEdges').checked) return { ...a, hidden: true };
+  return { ...a, color: a.note ? T.edgeHi : T.edge, size: a.note ? 2 : a.size, label: mode === 'always' || (a.note && mode !== 'off') ? lab : '' };
+}
+
+function setFocus() {
+  if (!renderer) return;
+  const active = hovered || selected;
+  activeDeg = active && graph.hasNode(active) ? graph.degree(active) : 0;
+  if (!active || !graph.hasNode(active)) focusSet = null;
+  else { focusSet = new Set(graph.neighbors(active)); focusSet.add(active); if (selected) focusSet.add(selected); }
+  pickFocusLabels();
+  refresh();
+}
+
+// Label the neighbours of the focused entity only where the label has room:
+// neighbours packed in a tight ring would otherwise print on top of each other.
+function pickFocusLabels() {
+  labelSet = null;
+  if (!renderer || !graph || !$('showLabels').checked || pathNodes) return;
+  const active = hovered || selected;
+  if (!focusSet || !active) { pickGlobalLabels(); return; }
+  if (focusSet.size > 400) return;
+  const boxes = [], set = new Set();
+  const fits = (b) => boxes.every((o) => b.x1 < o.x0 || b.x0 > o.x1 || b.y1 < o.y0 || b.y0 > o.y1);
+  const boxFor = (k, pad) => {
+    const a = graph.getNodeAttributes(k), p = renderer.graphToViewport(a), r = renderer.scaleSize(a.size) + 2;
+    const w = String(a.label || '').length * 7 + pad;
+    return { x0: p.x - r, x1: p.x + r + 4 + w, y0: p.y - 10, y1: p.y + 10 };
+  };
+  for (const k of [selected, hovered]) if (k && graph.hasNode(k)) boxes.push(boxFor(k, 16));
+  const rest = [...focusSet].filter((k) => k !== selected && k !== hovered && !hiddenNodes.has(k) && graph.hasNode(k));
+  const ties = (k) => { let n = 0; for (const f of [selected, hovered]) if (f && f !== k && graph.hasNode(f)) n += graph.edges(f, k).length + graph.edges(k, f).length; return n; };
+  const w = new Map(rest.map((k) => [k, ties(k)]));
+  rest.sort((x, y) => w.get(y) - w.get(x) || graph.degree(y) - graph.degree(x));
+  for (const k of rest) { const b = boxFor(k, 4); if (fits(b)) { boxes.push(b); set.add(k); } }
+  labelSet = set;
+}
+// With nothing focused, label the biggest entities on screen whose labels don't
+// collide (sigma's own grid lets long hashes from neighbouring cells overlap).
+function pickGlobalLabels() {
+  if (graph.order > 20000) return;
+  const { width, height } = renderer.getDimensions(), boxes = [], set = new Set(), cand = [];
+  const fits = (b) => boxes.every((o) => b.x1 < o.x0 || b.x0 > o.x1 || b.y1 < o.y0 || b.y0 > o.y1);
+  graph.forEachNode((k, a) => {
+    if (hiddenNodes.has(k) || !a.label) return;
+    const p = renderer.graphToViewport(a);
+    if (p.x < -50 || p.y < -20 || p.x > width + 10 || p.y > height + 20) return;
+    cand.push([k, a, p]);
+  });
+  cand.sort((x, y) => y[1].size - x[1].size || graph.degree(y[0]) - graph.degree(x[0]));
+  for (const [k, a, p] of cand) {
+    const r = renderer.scaleSize(a.size) + 2, w = String(a.label).length * 7 + 4;
+    const b = { x0: p.x - r, x1: p.x + r + 4 + w, y0: p.y - 10, y1: p.y + 10 };
+    if (fits(b)) { boxes.push(b); set.add(k); if (set.size >= 250) break; }
+  }
+  labelSet = set;
+}
+// Re-pick labels shortly after the view changes (pan, zoom, force layout ticks).
+// Only refresh when the picked set changes, so this settles instead of looping.
+let labelTimer = 0;
+const setKey = () => (labelSet ? [...labelSet].join('|') : '');
+function relabelSoon() {
+  if (labelTimer) return;
+  labelTimer = setTimeout(() => {
+    labelTimer = 0;
+    const before = setKey();
+    pickFocusLabels();
+    if (setKey() !== before) refresh();
+  }, focusSet ? 30 : 180);
+}
+
+function bindRenderer() {
+  renderer.on('afterRender', relabelSoon);
+  renderer.on('enterNode', ({ node }) => { if (dragging) return; hovered = node; $('sigma').style.cursor = 'pointer'; setFocus(); });
+  renderer.on('leaveNode', () => { if (dragging) return; hovered = null; $('sigma').style.cursor = ''; setFocus(); });
+  renderer.on('enterEdge', () => { $('sigma').style.cursor = 'pointer'; });
+  renderer.on('leaveEdge', () => { $('sigma').style.cursor = ''; });
+  renderer.on('clickNode', ({ node }) => {
+    if (dragMoved) return;
+    if (pathFrom) { const from = pathFrom; endPathMode(); if (from !== node) tracePath(from, node); return; }
+    if (linkFrom === '__pick') { startLinkMode(node); return; }
+    if (linkFrom) { const from = linkFrom; endLinkMode(); if (from !== node) askLink(from, node); return; }
+    select(node, false);
+  });
+  renderer.on('clickEdge', ({ edge }) => { if (!linkFrom) selectEdge(edge); });
+  renderer.on('clickStage', () => { if (dragMoved) return; if (pathFrom) { endPathMode(); return; } if (linkFrom) { endLinkMode(); return; } if (pathNodes) { clearPath(); return; } selected = null; selectedEdge = null; closeDetails(); setFocus(); });
+  renderer.on('doubleClickNode', ({ node, preventSigmaDefault }) => { preventSigmaDefault(); select(node, true); });
+  renderer.on('downNode', ({ node }) => { dragging = node; dragMoved = false; const a = graph.getNodeAttributes(node); dragging0 = [a.x, a.y]; });
+  renderer.getMouseCaptor().on('mousemovebody', (e) => {
+    if (!dragging) return;
+    dragMoved = true;
+    const p = renderer.viewportToGraph(e);
+    graph.mergeNodeAttributes(dragging, { x: p.x, y: p.y });
+    e.preventSigmaDefault(); e.original.preventDefault(); e.original.stopPropagation();
+  });
+  renderer.getMouseCaptor().on('mouseup', () => {
+    if (dragging && dragMoved) { const k = dragging, [x, y] = dragging0, was = !!graph.getNodeAttribute(k, 'fixed'); graph.setNodeAttribute(k, 'fixed', true); pushUndo('Move entity', () => graph.hasNode(k) && graph.mergeNodeAttributes(k, { x, y, fixed: was })); pinsChanged(); scheduleSave(); if (k === selected) renderDetails(k); }
+    dragging = null; setTimeout(() => (dragMoved = false), 0);
+  });
+}
+
+// ---------- filters ----------
+function renderTypes() {
+  const keys = [...typeInfo.keys()];
+  $('types').innerHTML = keys.length ? keys.map((t, idx) => { const i = typeInfo.get(t); return `<label title="${esc(t)}"><input type="checkbox" data-t="${idx}" ${hiddenTypes.has(t) ? '' : 'checked'}><span class="dot" style="background:${i.color}"></span><span class="nm">${esc(i.name)}</span><span class="n">${fmt(i.count)}</span></label>`; }).join('') : '<p class="small">No entities yet.</p>';
+  $('types').querySelectorAll('input').forEach((el) => el.addEventListener('change', () => { const t = keys[+el.dataset.t]; el.checked ? hiddenTypes.delete(t) : hiddenTypes.add(t); applyFilters(); }));
+  let maxDeg = 0; graph.forEachNode((k) => { maxDeg = Math.max(maxDeg, graph.degree(k)); });
+  $('minDeg').max = String(Math.max(5, Math.min(50, maxDeg)));
+}
+function applyFilters() {
+  if (!graph) return;
+  const minDeg = +$('minDeg').value, notes = $('onlyNotes').checked, leaves = $('hideLeaves').checked;
+  hiddenNodes = new Set(); hiddenEdges = new Set();
+  const minAmt = parseFloat($('minAmt').value) || 0;
+  const day0 = $('dateFilter').hidden ? NaN : Date.parse($('dFrom').value), day1 = $('dateFilter').hidden ? NaN : Date.parse($('dTo').value) + 864e5;
+  const dayStart = (t) => Date.parse(new Date(t).toISOString().slice(0, 10));
+  const dates = !isNaN(flow.t0) && ((!isNaN(day0) && day0 > dayStart(flow.t0)) || (!isNaN(day1) && day1 < dayStart(flow.t1) + 864e5));
+  if (minAmt > 0 || dates) {
+    const ok = (a) => (!(minAmt > 0) || isNaN(a.amt) || a.amt >= minAmt) && (!dates || isNaN(a.t0) || ((isNaN(day1) || a.t0 < day1) && (isNaN(day0) || a.t1 >= day0)));
+    graph.forEachEdge((e, a) => { if (a.pdup) return; const list = parallel.get(e) || [e]; if (!list.some((x) => ok(graph.getEdgeAttributes(x)))) hiddenEdges.add(e); });
+    graph.forEachNode((k) => { if (k === selected || graph.degree(k) === 0) return; let vis = false; graph.forEachEdge(k, (e, a) => { if (!vis && !hiddenEdges.has(a.pdup || e)) vis = true; }); if (!vis) hiddenNodes.add(k); });
+  }
+  graph.forEachNode((k, a) => {
+    const d = graph.degree(k);
+    if (hiddenTypes.has(a.d.type) || d < minDeg || (leaves && d <= 1) || (notes && !a.d.notes)) hiddenNodes.add(k);
+  });
+  // Bundle fan-outs: hide the single-link entities around a hub behind a "+N" count.
+  bundles = new Map(); leavesOf = new Map();
+  graph.forEachNode((k) => { const nb = graph.neighbors(k); if (nb.length === 1) { const h = nb[0]; if (!leavesOf.has(h)) leavesOf.set(h, []); leavesOf.get(h).push(k); } });
+  for (const [h, list] of leavesOf) {
+    if (graph.neighbors(h).length < 2) continue;
+    const on = forcedHubs.has(h) || ($('bundleAuto').checked && list.length >= BUNDLE_MIN && !expandedHubs.has(h));
+    if (!on) continue;
+    let n = 0;
+    for (const k of list) if (k !== selected && !(pathNodes && pathNodes.has(k)) && !hiddenNodes.has(k)) { hiddenNodes.add(k); n++; }
+    if (n) bundles.set(h, n);
+  }
+  if (selected && hiddenNodes.has(selected)) { selected = null; closeDetails(); }
+  setFocus(); stats();
+}
+['onlyNotes', 'hideLeaves', 'dFrom', 'dTo', 'bundleAuto'].forEach((id) => $(id).addEventListener('change', applyFilters));
+let amtT = 0; $('minAmt').addEventListener('input', () => { clearTimeout(amtT); amtT = setTimeout(applyFilters, 250); });
+$('dReset').onclick = () => { if (isNaN(flow.t0)) return; const day = (t) => new Date(t).toISOString().slice(0, 10); $('dFrom').value = day(flow.t0); $('dTo').value = day(flow.t1); applyFilters(); };
+$('widthAmt').addEventListener('change', refresh);
+$('minDeg').addEventListener('input', () => { $('minDegL').textContent = 'Minimum links: ' + $('minDeg').value; applyFilters(); });
+['showLabels', 'showEdges', 'edgeLabelMode'].forEach((id) => $(id).addEventListener('change', refresh));
+$('allT').onclick = () => { if (!graph) return; hiddenTypes.clear(); renderTypes(); applyFilters(); };
+$('noneT').onclick = () => { if (!graph) return; hiddenTypes = new Set(typeInfo.keys()); renderTypes(); applyFilters(); };
+
+// ---------- layouts ----------
+function setLayoutButton(name) { document.querySelectorAll('#layouts button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.l === name))); $('layoutMaltego').disabled = !hasSavedLayout; }
+function stopForce() {
+  if (fa2) { fa2.kill(); fa2 = null; scheduleSave(); }
+  clearTimeout(stopForce.t);
+  const b = document.querySelector('#layouts [data-l=force]'); if (b) b.textContent = 'Force';
+}
+function startForce(ms) {
+  stopForce();
+  if (!graph || graph.order < 2) return;
+  const L = graphologyLibrary;
+  const settings = L.layoutForceAtlas2.inferSettings(graph);
+  settings.barnesHutOptimize = graph.order > 1500;
+  settings.slowDown = graph.order > 20000 ? 4 : 2;
+  fa2 = new L.FA2Layout(graph, { settings });
+  fa2.start();
+  setLayoutButton('force');
+  document.querySelector('#layouts [data-l=force]').textContent = 'Stop';
+  if (ms) stopForce.t = setTimeout(stopForce, ms);
+}
+
+// pinned entities: dragged by hand, left in place by every layout
+function pinCount() { let n = 0; graph && graph.forEachNode((k, a) => { if (a.fixed) n++; }); return n; }
+function pinsChanged() { const n = pinCount(); $('unpinAll').hidden = !n; $('unpinAll').textContent = n === 1 ? 'Unpin 1 entity' : `Unpin ${fmt(n)} entities`; }
+function setPinned(k, on) { const was = !!graph.getNodeAttribute(k, 'fixed'); graph.setNodeAttribute(k, 'fixed', on); pushUndo(on ? 'Pin' : 'Unpin', () => graph.hasNode(k) && graph.setNodeAttribute(k, 'fixed', was)); pinsChanged(); }
+$('unpinAll').onclick = () => { const was = []; graph.forEachNode((k, a) => { if (a.fixed) was.push(k); }); graph.updateEachNodeAttributes((k, a) => { a.fixed = false; return a; }, { attributes: ['fixed'] }); pushUndo('Unpin all', () => { for (const k of was) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'fixed', true); }); pinsChanged(); if (selected) renderDetails(selected); };
+
+// animate to target positions (Map key -> [x,y])
+function moveTo(target, name) {
+  stopForce();
+  for (const k of [...target.keys()]) if (graph.hasNode(k) && graph.getNodeAttribute(k, 'fixed')) target.delete(k);
+  const before = new Map(); graph.forEachNode((k, a) => before.set(k, [a.x, a.y]));
+  pushUndo('Layout', () => { stopForce(); graph.updateEachNodeAttributes((k, a) => { const p = before.get(k); if (p) { a.x = p[0]; a.y = p[1]; } return a; }, { attributes: ['x', 'y'] }); });
+  setLayoutButton(name);
+  const fit = () => setTimeout(() => renderer.getCamera().animatedReset({ duration: 300 }), 20);
+  if (graph.order > 15000 || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    graph.updateEachNodeAttributes((k, a) => { const p = target.get(k); if (p) { a.x = p[0]; a.y = p[1]; } return a; }, { attributes: ['x', 'y'] });
+    fit(); scheduleSave(); return;
+  }
+  const t0 = performance.now(), dur = 450;
+  const step = (now) => {
+    const t = Math.min(1, (now - t0) / dur), e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+    graph.updateEachNodeAttributes((k, a) => { const p = target.get(k), q0 = before.get(k); if (p && q0) { a.x = q0[0] + (p[0] - q0[0]) * e; a.y = q0[1] + (p[1] - q0[1]) * e; } return a; }, { attributes: ['x', 'y'] });
+    if (t < 1) requestAnimationFrame(step); else { fit(); scheduleSave(); }
+  };
+  requestAnimationFrame(step);
+}
+
+const byTypeThenDegree = (a, b) => { const ta = graph.getNodeAttribute(a, 'd').type, tb = graph.getNodeAttribute(b, 'd').type; return ta === tb ? graph.degree(b) - graph.degree(a) : (typeInfo.get(tb)?.count || 0) - (typeInfo.get(ta)?.count || 0) || (ta < tb ? -1 : 1); };
+
+function rootsFor() {
+  if (selected && graph.hasNode(selected)) return [selected];
+  const seeds = graph.filterNodes((k, a) => a.d.type === 'SEED');
+  if (seeds.length) return seeds;
+  const src = graph.filterNodes((k) => graph.inDegree(k) === 0 && graph.outDegree(k) > 0);
+  if (src.length && src.length < graph.order / 3) return src;
+  return [graph.nodes().sort((a, b) => graph.degree(b) - graph.degree(a))[0]];
+}
+
+// layers by distance from roots (following link direction first), long layers wrapped into columns
+function layoutHierarchy() {
+  const depth = new Map();
+  const bfs = (starts, dirOnly) => {
+    const qq = [];
+    for (const s of starts) { if (!depth.has(s)) depth.set(s, 0); qq.push(s); }
+    for (let i = 0; i < qq.length; i++) {
+      const k = qq[i], d = depth.get(k);
+      const next = dirOnly ? graph.outNeighbors(k) : graph.neighbors(k);
+      for (const nb of next) if (!depth.has(nb)) { depth.set(nb, d + 1); qq.push(nb); }
+    }
+  };
+  bfs(rootsFor(), true);
+  bfs([...depth.keys()], false);
+  for (const k of graph.nodes()) if (!depth.has(k)) { bfs([k], true); bfs([k], false); }
+  const layers = [];
+  for (const [k, d] of depth) (layers[d] ||= []).push(k);
+  const maxCol = Math.max(30, Math.round(Math.sqrt(graph.order) * 2.5));
+  const gapY = 30, gapX = 260, sub = 70;
+  const pos = new Map(); let x = 0;
+  layers.forEach((layer, li) => {
+    if (!layer) return;
+    if (li > 0) {
+      const bc = new Map(layer.map((k) => { let s = 0, c = 0; graph.forEachNeighbor(k, (nb) => { const p = pos.get(nb); if (p && depth.get(nb) < li) { s += p[1]; c++; } }); return [k, c ? s / c : 0]; }));
+      layer.sort((a, b) => bc.get(b) - bc.get(a));
+    } else layer.sort(byTypeThenDegree);
+    const cols = Math.ceil(layer.length / maxCol), per = Math.ceil(layer.length / cols);
+    layer.forEach((k, i) => { const c = Math.floor(i / per), r = i % per; pos.set(k, [x + c * sub, -(r - (per - 1) / 2) * gapY]); });
+    x += (cols - 1) * sub + gapX;
+  });
+  moveTo(pos, 'hierarchy');
+}
+
+function layoutRadial() {
+  const roots = rootsFor(), depth = new Map(), parent = new Map(), qq = [];
+  roots.forEach((r) => { depth.set(r, 0); qq.push(r); });
+  for (let i = 0; i < qq.length; i++) { const k = qq[i]; for (const nb of graph.neighbors(k)) if (!depth.has(nb)) { depth.set(nb, depth.get(k) + 1); parent.set(nb, k); qq.push(nb); } }
+  const rest = graph.nodes().filter((k) => !depth.has(k));
+  const rings = []; for (const [k, d] of depth) (rings[d] ||= []).push(k);
+  const pos = new Map(), angle = new Map();
+  const step = 140; let lastR = 0;
+  rings.forEach((ring, d) => {
+    if (d === 0) { ring.forEach((k, i) => { const a = (i / ring.length) * 6.283; angle.set(k, a); pos.set(k, ring.length === 1 ? [0, 0] : [Math.cos(a) * 40, Math.sin(a) * 40]); }); return; }
+    ring.sort((a, b) => angle.get(parent.get(a)) - angle.get(parent.get(b)));
+    const r = Math.max(lastR + step, (ring.length * 14) / 6.283); lastR = r;
+    ring.forEach((k, i) => { const a = (i / ring.length) * 6.283; angle.set(k, a); pos.set(k, [Math.cos(a) * r, Math.sin(a) * r]); });
+  });
+  const outer = lastR + step;
+  rest.forEach((k, i) => { const a = (i / Math.max(1, rest.length)) * 6.283, r = outer + (i % 5) * 18; pos.set(k, [Math.cos(a) * r, Math.sin(a) * r]); });
+  moveTo(pos, 'radial');
+}
+
+function layoutCircle() {
+  const keys = graph.nodes().sort(byTypeThenDegree), n = keys.length, r = Math.max(200, (n * 12) / 6.283);
+  moveTo(new Map(keys.map((k, i) => [k, [Math.cos((i / n) * 6.283) * r, Math.sin((i / n) * 6.283) * r]])), 'circle');
+}
+
+function layoutByType() {
+  const groups = new Map();
+  graph.forEachNode((k, a) => { if (!groups.has(a.d.type)) groups.set(a.d.type, []); groups.get(a.d.type).push(k); });
+  const list = [...groups.values()].sort((a, b) => b.length - a.length);
+  const pos = new Map(), sp = 11;
+  const cols = Math.ceil(Math.sqrt(list.length)); let x = 0, y = 0, rowH = 0;
+  list.forEach((g, gi) => {
+    if (gi && gi % cols === 0) { x = 0; y -= rowH * 2 + 120; rowH = 0; }
+    const r = Math.sqrt(g.length) * sp + 30, cx = x + r, cy = y - r;
+    g.sort((a, b) => graph.degree(b) - graph.degree(a));
+    g.forEach((k, i) => { const a = i * 2.39996, d = Math.sqrt(i) * sp; pos.set(k, [cx + Math.cos(a) * d, cy + Math.sin(a) * d]); });
+    x += r * 2 + 120; rowH = Math.max(rowH, r);
+  });
+  moveTo(pos, 'type');
+}
+
+function layoutGrid() {
+  const keys = graph.nodes().sort(byTypeThenDegree), c = Math.ceil(Math.sqrt(keys.length * 1.6)), g = 40;
+  moveTo(new Map(keys.map((k, i) => [k, [(i % c) * g, -Math.floor(i / c) * g]])), 'grid');
+}
+
+function layoutSpread() {
+  if (graph.order > 20000) { toast('Spread works on graphs up to 20,000 entities'); return; }
+  busy('Spreading overlapping entities');
+  setTimeout(() => {
+    const L = graphologyLibrary;
+    const p = L.layoutNoverlap(graph, { maxIterations: 80, settings: { margin: 3, ratio: 1.3 } });
+    busy('');
+    moveTo(new Map(Object.entries(p).map(([k, v]) => [k, [v.x, v.y]])), 'spread');
+  }, 20);
+}
+
+function layoutMaltego() {
+  if (!hasSavedLayout) return;
+  const pos = new Map(); graph.forEachNode((k, a) => { if (a.mx !== undefined) pos.set(k, [a.mx, a.my]); });
+  moveTo(pos, 'maltego');
+}
+
+const LAYOUTS = { force: () => (fa2 ? stopForce() : startForce(0)), maltego: layoutMaltego, hierarchy: layoutHierarchy, radial: layoutRadial, circle: layoutCircle, type: layoutByType, grid: layoutGrid, spread: layoutSpread };
+document.querySelectorAll('#layouts button').forEach((b) => (b.onclick = () => { if (graph && graph.order) LAYOUTS[b.dataset.l](); }));
+
+// ---------- camera ----------
+$('fit').onclick = () => renderer && renderer.getCamera().animatedReset({ duration: 300 });
+$('zin').onclick = () => renderer && renderer.getCamera().animatedZoom({ duration: 200 });
+$('zout').onclick = () => renderer && renderer.getCamera().animatedUnzoom({ duration: 200 });
+function goTo(k) {
+  const p = renderer.getNodeDisplayData(k); if (!p) return;
+  const cam = renderer.getCamera();
+  cam.animate({ x: p.x, y: p.y, ratio: Math.min(cam.ratio, graph.order > 5000 ? 0.12 : 0.3) }, { duration: 450 });
+}
+
+// ---------- undo ----------
+function pushUndo(name, fn) { undoStack.push({ name, fn }); if (undoStack.length > 100) undoStack.shift(); $('undo').disabled = false; $('undo').title = 'Undo ' + name.toLowerCase() + ' (Ctrl+Z)'; }
+function undo() {
+  const u = undoStack.pop(); if (!u) return;
+  u.fn(); restyle(); toast('Undid ' + u.name.toLowerCase());
+  $('undo').disabled = !undoStack.length; scheduleSave();
+}
+$('undo').onclick = undo;
+
+// ---------- editing ----------
+function addEntity({ type, value, notes }) {
+  ensureGraph(); stopForce();
+  value = value.trim(); if (!value) return null;
+  const ex = graph.findNode((k, a) => a.d.label.toLowerCase() === value.toLowerCase());
+  if (ex) { toast('That entity is already in the graph'); select(ex, true); return ex; }
+  const c = graph.order ? viewCenter() : { x: 0, y: 0 };
+  const k = uid(), jitter = () => (Math.random() - 0.5) * graphRadius() * 0.05;
+  graph.addNode(k, { x: c.x + jitter(), y: c.y + jitter(), size: 4, d: { label: value, type: type || 'Address', props: [], notes: notes || '', bookmark: -1 } });
+  if (!meta.label) meta.label = 'New graph';
+  pushUndo('Add entity', () => graph.hasNode(k) && graph.dropNode(k));
+  $('empty').style.display = 'none';
+  restyle(); select(k, false); scheduleSave();
+  return k;
+}
+function addLink(s, t, label, props = []) {
+  stopForce();
+  const e = graph.addEdge(s, t, { label: label || '', size: 1, p: props });
+  pushUndo('Add link', () => graph.hasEdge(e) && graph.dropEdge(e));
+  restyle(); scheduleSave();
+  return e;
+}
+function deleteNode(k) {
+  stopForce();
+  const a = { ...graph.getNodeAttributes(k) }, edges = [];
+  graph.forEachEdge(k, (e, ea, s, t) => edges.push([e, s, t, { ...ea }]));
+  graph.dropNode(k);
+  pushUndo('Delete entity', () => { if (graph.hasNode(k)) return; graph.addNode(k, a); for (const [e, s, t, ea] of edges) if (graph.hasNode(s) && graph.hasNode(t) && !graph.hasEdge(e)) graph.addEdgeWithKey(e, s, t, ea); });
+  selected = null; closeDetails(); restyle(); scheduleSave();
+}
+function deleteEdge(e) {
+  const [s, t] = graph.extremities(e), a = { ...graph.getEdgeAttributes(e) };
+  graph.dropEdge(e);
+  pushUndo('Delete link', () => { if (!graph.hasEdge(e) && graph.hasNode(s) && graph.hasNode(t)) graph.addEdgeWithKey(e, s, t, a); });
+  selectedEdge = null; closeDetails(); restyle(); scheduleSave();
+}
+function editNode(k, nd) {
+  const old = JSON.parse(JSON.stringify(graph.getNodeAttribute(k, 'd')));
+  graph.setNodeAttribute(k, 'd', nd);
+  pushUndo('Edit entity', () => graph.hasNode(k) && graph.setNodeAttribute(k, 'd', old));
+  restyle(); scheduleSave();
+}
+function editEdge(e, label, note, props) {
+  const old = { label: graph.getEdgeAttribute(e, 'label'), note: graph.getEdgeAttribute(e, 'note'), p: graph.getEdgeAttribute(e, 'p') };
+  graph.mergeEdgeAttributes(e, { label, note: note || undefined, p: props });
+  pushUndo('Edit link', () => graph.hasEdge(e) && graph.mergeEdgeAttributes(e, old));
+  restyle(); scheduleSave();
+}
+
+function startLinkMode(from) {
+  linkFrom = from; $('modeBar').classList.add('on');
+  $('modeText').textContent = from === '__pick' ? 'Click the entity the link starts from' : 'Now click the entity to link to (Esc cancels)';
+  refresh();
+}
+function endLinkMode() { linkFrom = null; $('modeBar').classList.remove('on'); refresh(); }
+$('modeCancel').onclick = () => (pathFrom ? endPathMode() : endLinkMode());
+
+// ---------- follow the money: shortest path between two entities ----------
+function startPathMode(from) {
+  endLinkMode(); pathFrom = from; $('modeBar').classList.add('on');
+  $('modeText').textContent = 'Click or search the entity to trace the money to (Esc cancels)';
+}
+function endPathMode() { pathFrom = null; $('modeBar').classList.remove('on'); }
+function bfs(a, b, dir) {
+  const prev = new Map([[a, null]]), q = [a];
+  for (let i = 0; i < q.length; i++) {
+    const u = q[i];
+    if (u === b) break;
+    const each = dir === 'out' ? graph.forEachOutNeighbor : graph.forEachNeighbor;
+    each.call(graph, u, (v) => { if (!prev.has(v) && !hiddenNodes.has(v)) { prev.set(v, u); q.push(v); } });
+  }
+  if (!prev.has(b)) return null;
+  const path = []; for (let x = b; x !== null; x = prev.get(x)) path.push(x);
+  return path.reverse();
+}
+function pathLink(u, v) {
+  const pick = (list) => list.find((e) => !graph.getEdgeAttribute(e, 'pdup')) || list[0];
+  const f = graph.outEdges(u, v); if (f.length) return [pick(f), true];
+  const r = graph.outEdges(v, u); return r.length ? [pick(r), false] : [null, true];
+}
+function tracePath(a, b) {
+  let nodes = bfs(a, b, 'out'), how = 'forward';
+  if (!nodes) { const back = bfs(b, a, 'out'); if (back) { nodes = back; how = 'backward'; } }
+  if (!nodes) { nodes = bfs(a, b, 'any'); how = 'mixed'; }
+  if (!nodes) { toast('These two entities are not connected by the links shown'); return; }
+  const edges = [];
+  for (let i = 0; i + 1 < nodes.length; i++) edges.push(pathLink(nodes[i], nodes[i + 1]));
+  pathNodes = new Set(nodes); pathEdges = new Set(edges.map((x) => x[0]).filter(Boolean)); pathEnds = [nodes[0], nodes[nodes.length - 1]];
+  selected = null; selectedEdge = null; hovered = null; focusSet = null; labelSet = null;
+  refresh(); renderPath(nodes, edges, how); fitNodes(nodes);
+}
+function clearPath() { pathNodes = pathEdges = null; pathEnds = []; closeDetails(); setFocus(); }
+function fitNodes(list) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const k of list) { const d = renderer.getNodeDisplayData(k); if (!d) continue; x0 = Math.min(x0, d.x); x1 = Math.max(x1, d.x); y0 = Math.min(y0, d.y); y1 = Math.max(y1, d.y); }
+  if (x0 === Infinity) return;
+  const { width, height } = renderer.getDimensions(), aspect = Math.max(width, height) / Math.min(width, height);
+  const ratio = Math.min(1.2, Math.max(0.02, Math.max(x1 - x0, (y1 - y0)) * 1.35 * (width > height ? 1 : aspect)));
+  renderer.getCamera().animate({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, ratio }, { duration: 450 });
+}
+function renderPath(nodes, edges, how) {
+  const D = $('details'), hops = nodes.length - 1;
+  const note = how === 'forward' ? 'Money flows along every link, in order.' : how === 'backward' ? 'No forward route, so this is the route the money took the other way, from the second entity back to the first.' : 'No route follows the money in one direction, so some links are walked against their arrow.';
+  const steps = nodes.map((k, i) => {
+    const a = graph.getNodeAttributes(k), n = a.d;
+    let hop = '';
+    if (i < edges.length) {
+      const [e, fwd] = edges[i], ea = e ? graph.getEdgeAttributes(e) : {};
+      const lab = ea.pn ? ea.plabel : ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '';
+      const when = !isNaN(ea.t0) && ea.t0 !== undefined ? new Date(ea.t0).toISOString().slice(0, 10) : '';
+      hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}</div>`;
+    }
+    return `<li><button class="nb" data-k="${esc(k)}"><span class="dot" style="background:${a.color}"></span><span class="l">${esc(a.label)}</span>${n.notes ? `<span class="e tag">${esc(n.notes)}</span>` : ''}</button>${hop}</li>`;
+  }).join('');
+  D.innerHTML = `
+    <div class="dhead"><span class="pill">Path · ${fmt(hops)} ${hops === 1 ? 'hop' : 'hops'}</span><button class="x" id="closeD" aria-label="Close path">×</button></div>
+    <p class="small">${note}</p>
+    <ol class="path">${steps}</ol>
+    <div class="acts"><button class="btn sm" id="pCopy">Copy as text</button><button class="btn sm" id="pClear">Clear path</button></div>`;
+  D.classList.add('on'); D.scrollTop = 0;
+  $('closeD').onclick = clearPath; $('pClear').onclick = clearPath;
+  $('pCopy').onclick = async (ev) => {
+    const lines = nodes.map((k, i) => { const d = graph.getNodeAttribute(k, 'd'); let t = (i + 1) + '. ' + d.label + (d.notes ? ' (' + d.notes + ')' : ''); if (i < edges.length && edges[i][0]) { const ea = graph.getEdgeAttributes(edges[i][0]); const l = ea.pn ? ea.plabel : ea.dlabel; if (l && l !== 'link') t += '\n   ' + (edges[i][1] ? '-> ' : '<- ') + l; } return t; });
+    try { await navigator.clipboard.writeText(lines.join('\n')); ev.target.textContent = 'Copied'; } catch { ev.target.textContent = 'Copy blocked'; }
+  };
+  D.querySelectorAll('.nb').forEach((b) => { b.onclick = () => goTo(b.dataset.k); b.onmouseenter = () => { hovered = b.dataset.k; refresh(); }; b.onmouseleave = () => { hovered = null; refresh(); }; });
+}
+
+function askLink(s, t) {
+  const d = $('dLink');
+  $('linkFromTo').textContent = shorten(graph.getNodeAttribute(s, 'd').label) + '  →  ' + shorten(graph.getNodeAttribute(t, 'd').label);
+  $('linkLabel').value = ''; $('linkNote').value = '';
+  d.showModal(); $('linkNote').focus();
+  $('linkSave').onclick = (ev) => { ev.preventDefault(); const e = addLink(s, t, $('linkLabel').value.trim()); const n = $('linkNote').value.trim(); if (n) { graph.setEdgeAttribute(e, 'note', n); restyle(); } d.close(); selectEdge(e); };
+}
+$('linkCancel').onclick = (ev) => { ev.preventDefault(); $('dLink').close(); };
+
+$('addEnt').onclick = () => {
+  $('entValue').value = ''; $('entNote').value = '';
+  typeOptions();
+  if (!$('entType').value) $('entType').value = 'Address';
+  $('entLinkRow').style.display = selected ? '' : 'none';
+  $('entLink').checked = !!selected;
+  $('dEntity').showModal(); $('entValue').focus();
+};
+$('entSave').onclick = (ev) => {
+  ev.preventDefault();
+  if (!$('entValue').value.trim()) { $('entValue').focus(); return; }
+  const linkTo = selected;
+  const k = addEntity({ type: $('entType').value.trim() || 'Address', value: $('entValue').value, notes: $('entNote').value.trim() });
+  $('dEntity').close();
+  if (k && $('entLink').checked && linkTo && linkTo !== k && graph.hasNode(linkTo)) { addLink(linkTo, k, ''); select(k, false); }
+};
+$('entCancel').onclick = (ev) => { ev.preventDefault(); $('dEntity').close(); };
+$('addLink').onclick = () => {
+  if (!graph || graph.order < 2) { toast('Add at least two entities first'); return; }
+  startLinkMode(selected || '__pick');
+};
+$('newGraph').onclick = () => {
+  const b = $('newGraph');
+  if (graph && graph.order && b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to clear'; setTimeout(() => { b.dataset.armed = ''; b.textContent = 'New graph'; }, 3000); return; }
+  b.dataset.armed = ''; b.textContent = 'New graph';
+  merge({ nodes: [], edges: [], types: {}, format: '' }, 'New graph', 'replace');
+  $('empty').style.display = 'none';
+  setTimeout(() => $('addEnt').click(), 60);
+};
+
+// ---------- selection & details ----------
+function select(k, zoom) {
+  if (!graph.hasNode(k)) return;
+  if (pathFrom) { const f = pathFrom; endPathMode(); if (f !== k) { tracePath(f, k); return; } }
+  pathNodes = pathEdges = null; pathEnds = [];
+  if (hiddenNodes.has(k)) { selected = k; hiddenTypes.delete(graph.getNodeAttribute(k, 'd').type); renderTypes(); applyFilters(); }
+  selected = k; selectedEdge = null; hovered = null;
+  setFocus(); renderDetails(k);
+  if (zoom) goTo(k);
+}
+function selectEdge(e) {
+  pathNodes = pathEdges = null; pathEnds = [];
+  selectedEdge = e; selected = null; hovered = null;
+  setFocus(); renderEdgeDetails(e);
+}
+function closeDetails() { $('details').classList.remove('on'); $('details').innerHTML = ''; }
+
+function neighborRows(list) {
+  return list.slice(0, 300).map(([nk, ea, e]) => {
+    const a = graph.getNodeAttributes(nk), tip = (ea.p || []).map((p) => p[0] + ': ' + p[1]).join('\n');
+    const lab = ea.dlabel === 'link' ? '' : ea.dlabel;
+    return `<div class="nbr"><button class="nb" data-k="${esc(nk)}" title="${esc(tip)}"><span class="dot" style="background:${a.color}"></span><span class="l">${esc(a.label)}</span><span class="e${ea.note ? ' tag' : ''}">${esc(lab)}</span></button><button class="ib" data-e="${esc(e)}" aria-label="Open link" title="Open link to label it">✎</button></div>`;
+  }).join('') + (list.length > 300 ? `<p class="small">and ${fmt(list.length - 300)} more</p>` : '');
+}
+
+function propsEditor(props) {
+  return `<div class="pe">${props.map((p, i) => `<div class="pr"><input value="${esc(p[0])}" aria-label="Property name"><textarea rows="1" aria-label="Property value">${esc(p[1])}</textarea><button class="ib" data-pdel aria-label="Remove property">×</button></div>`).join('')}</div><button class="btn sm" data-padd>+ Property</button>`;
+}
+function readProps(root) {
+  const out = [];
+  root.querySelectorAll('.pr').forEach((r) => { const k = r.querySelector('input').value.trim(), v = r.querySelector('textarea').value; if (k || v) out.push([k || 'Property', v, k]); });
+  return out;
+}
+function wireProps(root) {
+  root.querySelector('[data-padd]').onclick = () => { const pe = root.querySelector('.pe'); const div = document.createElement('div'); div.className = 'pr'; div.innerHTML = '<input placeholder="Name" aria-label="Property name"><textarea rows="1" placeholder="Value" aria-label="Property value"></textarea><button class="ib" aria-label="Remove property">×</button>'; div.querySelector('button').onclick = () => div.remove(); pe.appendChild(div); div.querySelector('input').focus(); };
+  root.querySelectorAll('[data-pdel]').forEach((b) => (b.onclick = () => b.closest('.pr').remove()));
+}
+
+function renderDetails(k, editing) {
+  const a = graph.getNodeAttributes(k), n = a.d, ti = typeInfo.get(n.type) || { color: a.color, name: typeName(n.type) };
+  const D = $('details');
+  const close = () => { selected = null; closeDetails(); setFocus(); };
+  if (editing) {
+    D.innerHTML = `
+      <div class="dhead"><b>Edit entity</b><button class="x" id="closeD" aria-label="Close details">×</button></div>
+      <label class="fl">Value<input id="eVal" value="${esc(n.label)}"></label>
+      <label class="fl">Type<input id="eType" list="entTypes" value="${esc(n.type)}"></label>
+      <label class="fl">Label<input id="eNote" value="${esc(n.notes)}" placeholder="e.g. Binance hot wallet"></label>
+      <h2>Properties</h2>${propsEditor(n.props)}
+      <div class="acts"><button class="btn pri" id="eSave">Save</button><button class="btn" id="eCancel">Cancel</button></div>`;
+    typeOptions(); wireProps(D);
+    $('eCancel').onclick = () => renderDetails(k);
+    $('eSave').onclick = () => { const v = $('eVal').value.trim() || n.label; editNode(k, { ...n, label: v, type: $('eType').value.trim() || n.type, notes: $('eNote').value.trim(), props: readProps(D) }); renderDetails(k); toast('Entity saved'); };
+    $('closeD').onclick = close;
+    D.classList.add('on'); $('eNote').focus();
+    return;
+  }
+  const out = [], inc = [];
+  graph.forEachOutEdge(k, (e, ea, s, t) => out.push([t, ea, e]));
+  graph.forEachInEdge(k, (e, ea, s) => inc.push([s, ea, e]));
+  const link = explorerLink(n), chain = chainOf(n.label);
+  const props = n.props.filter((p) => p[1] !== n.label);
+  D.innerHTML = `
+    <div class="dhead"><span class="pill"><span class="dot" style="background:${ti.color}"></span>${esc(ti.name)}</span>
+      <button class="x" id="closeD" aria-label="Close details">×</button></div>
+    ${n.notes ? `<div class="note">${esc(n.notes)}</div>` : ''}
+    <div class="val">${esc(n.label)}</div>
+    <form class="quick" id="qNote"><input id="qNoteIn" value="${esc(n.notes)}" placeholder="Add a label, e.g. Exchange deposit" aria-label="Label"><button class="btn sm">${n.notes ? 'Update' : 'Add label'}</button></form>
+    <div class="acts">
+      <button class="btn sm" id="editV">Edit</button>
+      <button class="btn sm" id="pathV" title="Find the shortest money trail to another entity">Trace to…</button>
+      <button class="btn sm" id="linkV">Link to…</button>
+      <button class="btn sm" id="copyV">Copy</button>
+      <button class="btn sm" id="zoomV">Zoom to</button>
+      <button class="btn sm" id="pinV" aria-pressed="${a.fixed ? 'true' : 'false'}" title="Pinned entities stay put when you run a layout">${a.fixed ? 'Unpin' : 'Pin'}</button>
+      ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k) ? 'Show ' + fmt(bundles.get(k)) + ' bundled' : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
+      ${chain ? `<button class="btn sm" id="crawlV">Crawl from here</button>` : ''}
+      ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}
+      <button class="btn sm danger" id="delV">Delete</button>
+    </div>
+    ${props.length ? `<h2>Properties</h2><dl>${props.map((p) => `<dt>${esc(p[0])}</dt><dd>${esc(p[1])}</dd>`).join('')}</dl>` : ''}
+    ${n.bookmark >= 0 ? `<p class="small">Bookmarked in Maltego (colour ${n.bookmark})</p>` : ''}
+    <h2>Incoming links · ${fmt(inc.length)}</h2>${inc.length ? neighborRows(inc) : '<p class="small">None</p>'}
+    <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}`;
+  D.classList.add('on'); D.scrollTop = 0;
+  $('closeD').onclick = close;
+  $('qNote').onsubmit = (ev) => { ev.preventDefault(); const v = $('qNoteIn').value.trim(); editNode(k, { ...n, notes: v }); toast(v ? 'Label saved' : 'Label removed'); };
+  $('editV').onclick = () => renderDetails(k, true);
+  $('linkV').onclick = () => startLinkMode(k);
+  $('pathV').onclick = () => startPathMode(k);
+  $('zoomV').onclick = () => goTo(k);
+  $('pinV').onclick = () => { setPinned(k, !graph.getNodeAttribute(k, 'fixed')); renderDetails(k); };
+  if ($('bundleV')) $('bundleV').onclick = () => { if (bundles.has(k)) { expandedHubs.add(k); forcedHubs.delete(k); } else { forcedHubs.add(k); expandedHubs.delete(k); } applyFilters(); renderDetails(k); };
+  if (chain) $('crawlV').onclick = () => openCrawler(chain, n.label);
+  $('copyV').onclick = async (ev) => { try { await navigator.clipboard.writeText(n.label); ev.target.textContent = 'Copied'; } catch { ev.target.textContent = 'Blocked'; } setTimeout(() => (ev.target.textContent = 'Copy'), 1400); };
+  $('delV').onclick = (ev) => { if (ev.target.dataset.armed) deleteNode(k); else { ev.target.dataset.armed = '1'; ev.target.textContent = 'Click to confirm'; } };
+  D.querySelectorAll('.nb').forEach((b) => { b.onclick = () => select(b.dataset.k, true); b.onmouseenter = () => { hovered = b.dataset.k; setFocus(); }; b.onmouseleave = () => { hovered = null; setFocus(); }; });
+  D.querySelectorAll('[data-e]').forEach((b) => (b.onclick = () => selectEdge(b.dataset.e)));
+}
+
+function renderEdgeDetails(e) {
+  const [s, t] = graph.extremities(e), a = graph.getEdgeAttributes(e), sa = graph.getNodeAttributes(s), ta = graph.getNodeAttributes(t);
+  const D = $('details');
+  D.innerHTML = `
+    <div class="dhead"><span class="pill">Link</span><button class="x" id="closeD" aria-label="Close details">×</button></div>
+    <div class="ends"><button class="nb" data-k="${esc(s)}"><span class="dot" style="background:${sa.color}"></span><span class="l">${esc(sa.label)}</span></button><div class="arrow">↓</div><button class="nb" data-k="${esc(t)}"><span class="dot" style="background:${ta.color}"></span><span class="l">${esc(ta.label)}</span></button></div>
+    ${parallelList(e, s, t)}
+    <label class="fl">Transaction label<input id="lNote" value="${esc(a.note || '')}" placeholder="e.g. Ransom payment, peel chain hop"></label>
+    <label class="fl">Value or link text<input id="lLab" value="${esc(a.label || '')}"></label>
+    <h2>Properties</h2>${propsEditor(a.p || [])}
+    <div class="acts"><button class="btn pri" id="lSave">Save</button><button class="btn sm danger" id="lDel">Delete link</button></div>`;
+  wireProps(D);
+  D.classList.add('on'); D.scrollTop = 0;
+  $('closeD').onclick = () => { selectedEdge = null; closeDetails(); setFocus(); };
+  $('lNote').onkeydown = (ev) => { if (ev.key === 'Enter') $('lSave').click(); };
+  $('lSave').onclick = () => { editEdge(e, $('lLab').value.trim(), $('lNote').value.trim(), readProps(D)); toast('Link saved'); };
+  $('lDel').onclick = (ev) => { if (ev.target.dataset.armed) deleteEdge(e); else { ev.target.dataset.armed = '1'; ev.target.textContent = 'Click to confirm'; } };
+  D.querySelectorAll('.nb').forEach((b) => (b.onclick = () => select(b.dataset.k, true)));
+  D.querySelectorAll('[data-pe]').forEach((b) => (b.onclick = () => selectEdge(b.dataset.pe)));
+}
+
+// The other links drawn on the same line as this one, so each can be opened.
+function parallelList(e, s, t) {
+  const list = graph.outEdges(s, t);
+  if (list.length < 2) return '';
+  const rows = list.slice(0, 300).map((x, i) => {
+    const a = graph.getEdgeAttributes(x), lab = a.dlabel && a.dlabel !== 'link' ? a.dlabel : 'Link ' + (i + 1);
+    return `<button class="nb${x === e ? ' cur' : ''}" data-pe="${esc(x)}"${x === e ? ' aria-current="true"' : ''}><span class="l">${esc(lab)}</span></button>`;
+  }).join('');
+  return `<p class="small">One of ${fmt(list.length)} links between these two entities, drawn as one line.</p><div class="plist">${rows}</div>${list.length > 300 ? `<p class="small">and ${fmt(list.length - 300)} more</p>` : ''}`;
+}
+
+// ---------- search ----------
+let hits = [], cursor = -1, searchT = 0;
+function runSearch() {
+  const qs = $('q').value.trim().toLowerCase();
+  if (!qs || !graph) { hideResults(); return; }
+  if (!searchIndex) { searchIndex = []; graph.forEachNode((k, a) => searchIndex.push([k, (a.d.label + ' ' + a.d.notes + ' ' + a.d.type + ' ' + a.d.props.map((p) => p[1]).join(' ')).toLowerCase()])); }
+  const terms = qs.split(/\s+/);
+  hits = [];
+  for (const [k, s] of searchIndex) { if (graph.hasNode(k) && terms.every((t) => s.includes(t))) { hits.push(k); if (hits.length >= 60) break; } }
+  hits.sort((x, y) => graph.degree(y) - graph.degree(x));
+  cursor = hits.length ? 0 : -1;
+  drawResults();
+}
+function drawResults() {
+  const r = $('results');
+  r.innerHTML = hits.length ? hits.map((k, i) => { const a = graph.getNodeAttributes(k); return `<button role="option" data-k="${esc(k)}" aria-selected="${i === cursor}"><span class="dot" style="background:${a.color}"></span><span class="l">${esc(a.d.notes ? a.d.notes + ' · ' + a.d.label : a.d.label)}</span><span class="t">${fmt(graph.degree(k))} links</span></button>`; }).join('') : '<p>No matching entities</p>';
+  r.classList.add('on');
+  r.querySelectorAll('button').forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); pick(b.dataset.k); }));
+}
+function hideResults() { $('results').classList.remove('on'); hits = []; cursor = -1; }
+function pick(k) { hideResults(); $('q').blur(); select(k, true); }
+$('q').addEventListener('input', () => { clearTimeout(searchT); searchT = setTimeout(runSearch, 90); });
+$('q').addEventListener('focus', () => { if ($('q').value.trim()) runSearch(); });
+$('q').addEventListener('blur', () => setTimeout(hideResults, 120));
+$('q').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!hits.length) return; cursor = (cursor + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length; drawResults(); $('results').querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }); }
+  else if (e.key === 'Enter') { if (hits[cursor] !== undefined) pick(hits[cursor]); }
+  else if (e.key === 'Escape') { $('q').value = ''; hideResults(); $('q').blur(); }
+});
+
+// ---------- help ----------
+function openHelp() { if (!$('dHelp').open) $('dHelp').showModal(); try { localStorage.setItem('gv-help-seen', '1'); } catch {} }
+$('helpBtn').onclick = openHelp;
+$('helpClose').onclick = (ev) => { ev.preventDefault(); $('dHelp').close(); };
+setTimeout(() => { let seen = '1'; try { seen = localStorage.getItem('gv-help-seen'); } catch {} if (!seen && !document.querySelector('dialog[open]')) openHelp(); }, 1200);
+
+// ---------- keyboard ----------
+addEventListener('keydown', (e) => {
+  if (e.target.matches('input,textarea,select') || document.querySelector('dialog[open]')) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  else if (e.ctrlKey || e.metaKey || e.altKey) return;
+  else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+  else if (e.key === '?') { e.preventDefault(); openHelp(); }
+  else if (e.key === 'Escape') { if (pathFrom) endPathMode(); else if (pathNodes) clearPath(); else if (linkFrom) endLinkMode(); else { selected = null; selectedEdge = null; closeDetails(); setFocus(); } }
+  else if (e.key === 'Delete' && selectedEdge) deleteEdge(selectedEdge);
+  else if ((e.key === 'f' || e.key === 'F') && renderer) renderer.getCamera().animatedReset({ duration: 300 });
+  else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); $('addEnt').click(); }
+  else if (e.key === 'l' || e.key === 'L') $('addLink').click();
+});
+
+// ---------- import dialog ----------
+const KINDS = [['links', 'Links between entities (from → to)'], ['entities', 'Entities (one per row)'], ['labels', 'Labels for entities (value → label)'], ['txlabels', 'Labels for transactions (hash → label)'], ['skip', 'Skip this file']];
+let pending = []; // [{name, kind:'csv'|'graph', buf?, rows?, map?}]
+
+async function readPicked(fileList) {
+  const td = new TextDecoder(), out = [];
+  for (const f of fileList) {
+    const buf = await f.arrayBuffer(), b = new Uint8Array(buf.slice(0, 4)), n = f.name.toLowerCase();
+    if ((b[0] === 0x50 && b[1] === 0x4b) || /\.(json|graphml|xml|mtgl|mtgx)$/.test(n)) out.push({ name: f.name, kind: 'graph', buf });
+    else { const c = csvItem(f.name, td.decode(buf)); if (c) out.push(c); }
+  }
+  return out;
+}
+function csvItem(name, text) {
+  const first = text.split('\n')[0];
+  const delim = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : first.includes('\t') && !first.includes(',') ? '\t' : ',';
+  let rows = R.parseCsv(delim === ',' ? text : text.replace(new RegExp(delim === '\t' ? '\t' : ';', 'g'), ','));
+  if (!rows.length) return null;
+  // a pasted list without a header row: treat as value[,label]
+  const looksValue = (c) => /^(0x[0-9a-f]{6,}|[13][a-z0-9]{20,}|bc1[a-z0-9]{10,}|[0-9a-f]{64})$/i.test(c.trim());
+  if (looksValue(rows[0][0]) || rows[0].every((c) => !/^[a-z_ ]+$/i.test(c.trim()))) rows = [rows[0].length > 1 ? ['value', 'label', ...rows[0].slice(2).map((_, i) => 'column ' + (i + 3))] : ['value'], ...rows];
+  return { name, kind: 'csv', rows, map: R.guessMapping(rows[0], name) };
+}
+async function openFiles(fileList) {
+  const files = [...fileList]; if (!files.length) return;
+  busy('Reading ' + files.map((f) => f.name).join(', '));
+  try {
+    const items = await readPicked(files);
+    busy('');
+    // a lone Maltego file opens straight away when nothing is loaded yet
+    if (items.length === 1 && items[0].kind === 'graph' && !(graph && graph.order) && !$('dImport').open) {
+      const g = await parseFiles([{ name: items[0].name, buf: items[0].buf }], items[0].name); load(g, items[0].name, 'replace'); return;
+    }
+    pending = $('dImport').open ? [...pending, ...items] : items;
+    showImport();
+  } catch (e) { fail(e); }
+}
+
+function colSelect(f, key, header, optional) {
+  return `<select data-map="${key}">${optional ? '<option value="-1">(none)</option>' : ''}${header.map((h, i) => `<option value="${i}" ${f.map[key] === i ? 'selected' : ''}>${esc(h || 'column ' + (i + 1))}</option>`).join('')}</select>`;
+}
+function mappingFields(f) {
+  const h = f.rows[0], m = f.map;
+  const row = (label, html) => `<label class="fl">${label}${html}</label>`;
+  if (m.kind === 'links') return row('From', colSelect(f, 'from', h)) + row('To', colSelect(f, 'to', h)) + row('Value on the link', colSelect(f, 'value', h, true)) + row('Transaction hash', colSelect(f, 'hash', h, true)) + row('Date', colSelect(f, 'time', h, true)) + row('Type of new entities', `<input data-text="fromType" list="entTypes" value="${esc(m.fromType)}">`);
+  if (m.kind === 'entities') return row('Value (address, hash, name…)', colSelect(f, 'id', h)) + row('Type column', colSelect(f, 'type', h, true)) + row('Label column', colSelect(f, 'label', h, true)) + row('Type when there is no type column', `<input data-text="typeText" list="entTypes" value="${esc(m.typeText)}">`);
+  if (m.kind === 'labels') return row('Value (address)', colSelect(f, 'id', h)) + row('Label', colSelect(f, 'label', h)) + row('Category', colSelect(f, 'cat', h, true));
+  if (m.kind === 'txlabels') return row('Transaction hash', colSelect(f, 'hash', h)) + row('Label', colSelect(f, 'label', h));
+  return '';
+}
+function previewTable(rows) {
+  const r = rows.slice(0, 5);
+  return `<div class="scroll prev"><table><thead><tr>${r[0].map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${r.slice(1).map((x) => `<tr>${x.map((c) => `<td>${esc(String(c).length > 24 ? String(c).slice(0, 22) + '…' : c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+function showImport() {
+  typeOptions();
+  $('impList').innerHTML = pending.length ? pending.map((f, i) => f.kind === 'graph'
+    ? `<div class="imp"><div class="imph"><b>${esc(f.name)}</b><button class="ib" data-rm="${i}" aria-label="Remove file">×</button></div><p class="small">Maltego, GraphML or workspace file. It is read as is.</p></div>`
+    : `<div class="imp" data-i="${i}"><div class="imph"><b>${esc(f.name)}</b><span class="small">${fmt(f.rows.length - 1)} rows</span><button class="ib" data-rm="${i}" aria-label="Remove file">×</button></div>
+        <label class="fl">These rows are<select data-kind>${KINDS.map(([k, l]) => `<option value="${k}" ${f.map.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <div class="grid2">${mappingFields(f)}</div>${previewTable(f.rows)}</div>`).join('') : '';
+  $('impList').querySelectorAll('.imp[data-i]').forEach((el) => {
+    const f = pending[+el.dataset.i];
+    el.querySelector('[data-kind]').onchange = (ev) => {
+      f.map.kind = ev.target.value;
+      if (f.map.kind === 'txlabels' && f.map.hash < 0) f.map.hash = f.map.id;
+      if (f.map.label < 0 && /labels/.test(f.map.kind)) f.map.label = Math.min(1, f.rows[0].length - 1);
+      if (f.map.kind === 'links' && (f.map.from < 0 || f.map.to < 0)) { f.map.from = 0; f.map.to = Math.min(1, f.rows[0].length - 1); }
+      showImport();
+    };
+    el.querySelectorAll('[data-map]').forEach((s) => (s.onchange = () => (f.map[s.dataset.map] = +s.value)));
+    el.querySelectorAll('[data-text]').forEach((s) => (s.oninput = () => { f.map[s.dataset.text] = s.value; if (s.dataset.text === 'fromType') f.map.toType = s.value; }));
+  });
+  $('impList').querySelectorAll('[data-rm]').forEach((b) => (b.onclick = (ev) => { ev.preventDefault(); pending.splice(+b.dataset.rm, 1); showImport(); }));
+  const has = graph && graph.order > 0;
+  $('impMode').style.display = has ? '' : 'none';
+  if (has) { const onlyLabels = pending.length && pending.every((f) => f.kind === 'csv' && /labels/.test(f.map.kind)); if (onlyLabels) $('modeAdd').checked = true; }
+  $('impGo').disabled = !pending.length;
+  $('impEmpty').style.display = pending.length ? 'none' : '';
+  if (!$('dImport').open) $('dImport').showModal();
+}
+$('impGo').onclick = async (ev) => {
+  ev.preventDefault();
+  const mode = graph && graph.order && $('modeAdd').checked ? 'add' : 'replace';
+  $('dImport').close();
+  const items = pending; pending = [];
+  try {
+    const graphs = items.filter((f) => f.kind === 'graph'), csvs = items.filter((f) => f.kind === 'csv' && f.map.kind !== 'skip');
+    let m = mode;
+    for (const f of graphs) { const g = await parseFiles([{ name: f.name, buf: f.buf }], f.name); busy(''); merge(g, f.name, m); m = 'add'; }
+    if (csvs.length) {
+      busy('Reading CSV rows');
+      await new Promise((r) => setTimeout(r, 20));
+      const g = R.readCsvs(csvs.map((f) => ({ name: f.name, rows: f.rows, map: f.map })));
+      const onlyLabels = !g.nodes.length;
+      if (onlyLabels) {
+        if (!graph || !graph.order) { busy(''); toast('Load a graph first, then add labels to it'); return; }
+        const n = applyLabels(g.labels, g.txLabels); busy(''); restyle(); scheduleSave(); toast(n ? `Labelled ${fmt(n)} entities or links` : 'No entity or transaction in the graph matched these labels');
+      } else merge(g, csvs.map((f) => f.name).join(' + '), m);
+    }
+  } catch (e) { fail(e); }
+};
+$('impFiles').onclick = (ev) => { ev.preventDefault(); $('file').click(); };
+$('impPaste').onclick = (ev) => {
+  ev.preventDefault();
+  const t = $('pasteText').value.trim(); if (!t) { $('pasteText').focus(); return; }
+  const c = csvItem('Pasted rows', t); if (c) pending.push(c);
+  $('pasteText').value = ''; showImport();
+};
+$('impCancel').onclick = (ev) => { ev.preventDefault(); pending = []; $('dImport').close(); };
+$('open').onclick = () => { pending = []; showImport(); };
+$('open2').onclick = () => $('file').click();
+$('file').onchange = () => { const files = $('file').files; openFiles([...files]); $('file').value = ''; };
+
+let dragDepth = 0;
+addEventListener('dragenter', (e) => { if ([...e.dataTransfer.types].includes('Files')) { dragDepth++; document.body.classList.add('dropping'); e.preventDefault(); } });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dropping'); } });
+addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; document.body.classList.remove('dropping'); openFiles(e.dataTransfer.files); });
+$('toggleSide').onclick = () => $('side').classList.toggle('open');
+
+// ---------- export ----------
+function compactJson() {
+  const idx = new Map(), n = [], e = [];
+  graph.forEachNode((k, a) => { idx.set(k, n.length); n.push([a.d.label, a.d.type, Math.round(a.x * 100) / 100, Math.round(a.y * 100) / 100, a.d.props.map((p) => [p[0], p[1]]), a.d.notes, a.d.bookmark]); });
+  graph.forEachEdge((k, a, s, t) => { const p = (a.p || []).map((x) => [x[0], x[1]]); if (a.note) p.unshift(['Transaction label', a.note]); e.push([idx.get(s), idx.get(t), a.label, p]); });
+  return { format: 'Graph viewer workspace', types: meta.types, n, e };
+}
+const csvCell = (v) => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+function entitiesCsv() {
+  const keys = new Set(); graph.forEachNode((k, a) => a.d.props.forEach((p) => { if (keys.size < 60) keys.add(p[0]); }));
+  const cols = [...keys];
+  const lines = [['value', 'type', 'label', 'links', ...cols].map(csvCell).join(',')];
+  graph.forEachNode((k, a) => { const pm = new Map(a.d.props.map((p) => [p[0], p[1]])); lines.push([a.d.label, a.d.type, a.d.notes, graph.degree(k), ...cols.map((c) => pm.get(c) ?? '')].map(csvCell).join(',')); });
+  return lines.join('\n');
+}
+function linksCsv() {
+  const keys = new Set(); graph.forEachEdge((k, a) => (a.p || []).forEach((p) => { if (keys.size < 30) keys.add(p[0]); }));
+  const cols = [...keys];
+  const lines = [['from', 'to', 'from_type', 'to_type', 'value', 'transaction_label', ...cols].map(csvCell).join(',')];
+  graph.forEachEdge((k, a, s, t, sa, ta) => { const pm = new Map((a.p || []).map((p) => [p[0], p[1]])); lines.push([sa.d.label, ta.d.label, sa.d.type, ta.d.type, a.label, a.note || '', ...cols.map((c) => pm.get(c) ?? '')].map(csvCell).join(',')); });
+  return lines.join('\n');
+}
+function labelsCsv() {
+  const lines = ['address,label'];
+  graph.forEachNode((k, a) => { if (a.d.notes) lines.push([a.d.label, a.d.notes].map(csvCell).join(',')); });
+  return lines.join('\n');
+}
+function graphml() {
+  const out = ['<?xml version="1.0" encoding="UTF-8"?>', '<graphml xmlns="http://graphml.graphdrawing.org/xmlns">',
+    '<key id="label" for="node" attr.name="label" attr.type="string"/>', '<key id="type" for="node" attr.name="type" attr.type="string"/>', '<key id="note" for="node" attr.name="note" attr.type="string"/>',
+    '<key id="x" for="node" attr.name="x" attr.type="double"/>', '<key id="y" for="node" attr.name="y" attr.type="double"/>',
+    '<key id="elabel" for="edge" attr.name="label" attr.type="string"/>', '<key id="enote" for="edge" attr.name="note" attr.type="string"/>', '<graph id="G" edgedefault="directed">'];
+  const idx = new Map(); let i = 0;
+  graph.forEachNode((k, a) => { const id = 'n' + i++; idx.set(k, id); out.push(`<node id="${id}"><data key="label">${esc(a.d.label)}</data><data key="type">${esc(a.d.type)}</data>${a.d.notes ? `<data key="note">${esc(a.d.notes)}</data>` : ''}<data key="x">${a.x}</data><data key="y">${-a.y}</data></node>`); });
+  graph.forEachEdge((k, a, s, t) => out.push(`<edge source="${idx.get(s)}" target="${idx.get(t)}">${a.label ? `<data key="elabel">${esc(a.label)}</data>` : ''}${a.note ? `<data key="enote">${esc(a.note)}</data>` : ''}</edge>`));
+  out.push('</graph>', '</graphml>');
+  return out.join('\n');
+}
+const EXPORTS = {
+  json: ['graph.json', compactJson, 'Workspace (.json)', 'Everything, with your labels and positions. Open it here again later.'],
+  ents: ['entities.csv', entitiesCsv, 'Entities (.csv)', 'One row per entity with type, label and properties.'],
+  links: ['links.csv', linksCsv, 'Links (.csv)', 'One row per link with value and transaction label.'],
+  labels: ['labels.csv', labelsCsv, 'Labels (.csv)', 'address,label, the format your crawlers take with --label-csv.'],
+  graphml: ['graph.graphml', graphml, 'GraphML', 'For Gephi, yEd and other graph tools.'],
+};
+// Picture of the view as it is on screen: every sigma layer drawn onto one canvas.
+// The WebGL layers are read right after a synchronous render, before the browser clears them.
+function snapshotPng() {
+  renderer.refresh();
+  const layers = [...$('sigma').querySelectorAll('canvas')].filter((c) => c.width && c.height);
+  const W = layers[0].width, H = layers[0].height, out = document.createElement('canvas');
+  out.width = W; out.height = H;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = getComputedStyle(document.body).backgroundColor; ctx.fillRect(0, 0, W, H);
+  for (const c of layers) ctx.drawImage(c, 0, 0, W, H);
+  ctx.font = `600 ${Math.round(12 * W / renderer.getDimensions().width)}px Manrope, system-ui, sans-serif`; ctx.fillStyle = T.label; ctx.globalAlpha = 0.7;
+  ctx.fillText((meta.label || 'Graph') + ' · ' + new Date().toISOString().slice(0, 10), 12 * W / renderer.getDimensions().width, H - 12 * W / renderer.getDimensions().width);
+  return new Promise((res, rej) => out.toBlob((b) => (b ? res(b) : rej(new Error('No image'))), 'image/png'));
+}
+let downloads = null;
+$('exportBtn').onclick = () => {
+  if (!graph || !graph.order) { toast('Nothing to export yet'); return; }
+  const png = `<div class="exp"><div><b>Image of this view (.png)</b><p class="small">Exactly what is on screen now, with the selection, path and filters, for a report.</p></div><div class="row nw">${downloads ? `<button class="btn sm pri" id="pngDl">Download</button>` : ''}<button class="btn sm" id="pngCp">Copy</button></div></div>`;
+  $('expList').innerHTML = png + Object.entries(EXPORTS).map(([k, [, , t, d]]) => `<div class="exp"><div><b>${t}</b><p class="small">${d}</p></div><div class="row nw">${downloads ? `<button class="btn sm pri" data-dl="${k}">Download</button>` : ''}<button class="btn sm" data-cp="${k}">Copy</button></div></div>`).join('');
+  const get = (k) => { const d = EXPORTS[k][1](); return typeof d === 'string' ? d : JSON.stringify(d); };
+  $('expList').querySelectorAll('[data-dl]').forEach((b) => (b.onclick = async () => {
+    const base = (meta.label || 'graph').replace(/\(sample\)/g, '').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'graph';
+    try { await downloads.save({ filename: base + '_' + EXPORTS[b.dataset.dl][0], data: get(b.dataset.dl) }); b.textContent = 'Saved'; } catch (e) { b.textContent = 'Not saved'; }
+  }));
+  $('expList').querySelectorAll('[data-cp]').forEach((b) => (b.onclick = async () => {
+    try { await navigator.clipboard.writeText(get(b.dataset.cp)); b.textContent = 'Copied'; } catch { b.textContent = 'Copy blocked'; }
+  }));
+  const base = () => (meta.label || 'graph').replace(/\(sample\)/g, '').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'graph';
+  if ($('pngDl')) $('pngDl').onclick = async (ev) => { const b = ev.currentTarget; try { await downloads.save({ filename: base() + '.png', data: await snapshotPng() }); b.textContent = 'Saved'; } catch (e) { b.textContent = 'Not saved'; } };
+  $('pngCp').onclick = async (ev) => { const b = ev.currentTarget; try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': snapshotPng() })]); b.textContent = 'Copied'; } catch { b.textContent = 'Copy blocked'; } };
+  $('dExport').showModal();
+};
+$('expClose').onclick = (ev) => { ev.preventDefault(); $('dExport').close(); };
+
+// ---------- autosave (this browser only) ----------
+const DBN = 'graph-viewer', STORE = 'ws';
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open(DBN, 1); r.onupgradeneeded = () => r.result.createObjectStore(STORE); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function idbSet(v) { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction(STORE, 'readwrite'); tx.objectStore(STORE).put(v, 'current'); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+async function idbGet() { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction(STORE, 'readonly'); const r = tx.objectStore(STORE).get('current'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+let saveT = 0;
+function scheduleSave() {
+  clearTimeout(saveT);
+  saveT = setTimeout(async () => {
+    if (!graph) return;
+    if (fa2) { scheduleSave(); return; }
+    try { await idbSet({ label: meta.label, format: meta.format, saved: Date.now(), g: compactJson() }); $('saved').textContent = 'Saved'; } catch (e) { $('saved').textContent = ''; }
+  }, 1500);
+}
+async function restore() {
+  try {
+    const w = await idbGet();
+    if (w && w.g && w.g.n && w.g.n.length) {
+      const g = R.readJson(w.g); g.format = w.format;
+      merge(g, w.label, 'replace');
+      stopForce(); setLayoutButton('');
+      $('saved').textContent = 'Restored your last session';
+      return true;
+    }
+  } catch (e) { console.warn(e); }
+  return false;
+}
+
+// ---------- crawler ----------
+let desktop = null, proc = null, lastRun = null;
+const store = { get: (k, d) => { try { return localStorage.getItem('gv.' + k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('gv.' + k, v); } catch {} } };
+function crawlArgs(dir) {
+  const chain = $('cChain').value, A = [];
+  const v = (id) => $(id).value.trim();
+  if (chain === 'eth') A.push('--api-key', v('cKey') ? '__KEY__' : 'YOUR_ETHERSCAN_KEY');
+  const resume = $('cResume').checked && lastRun && lastRun.chain === chain;
+  if (resume) A.push('--resume-from-nodes', lastRun.nodes, '--resume-from-edges', lastRun.edges);
+  else A.push('--seed', v('cSeed') || 'SEED_ADDRESS');
+  A.push('--depth', v('cDepth') || '3', '--max-addresses', v('cMax') || '150', '--window-days', v('cWin') || '270', '--direction', $('cDir').value);
+  if (v('cStart')) A.push('--start-date', v('cStart'));
+  if (v('cAnchor')) A.push('--anchor-date', v('cAnchor'));
+  if (v('cHub')) A.push('--hub-fanout-threshold', v('cHub'));
+  A.push('--rate-sleep', v('cSleep') || (chain === 'eth' ? '0.35' : '0.5'));
+  const ex = v('cExclude').split(/[\s,]+/).filter(Boolean); if (ex.length) A.push('--exclude', ...ex);
+  const pre = dir ? dir + '/' : '';
+  A.push('--out', pre + chain + '_graph.csv', '--nodes-out', pre + chain + '_nodes_out.csv');
+  if ($('cLabels').checked) A.push('--label-csv', pre + 'labels.csv');
+  return A;
+}
+const shq = (s) => (/^[\w./:@=~-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'");
+function updateCmd() {
+  const chain = $('cChain').value;
+  $('cKeyRow').style.display = chain === 'eth' ? '' : 'none';
+  $('cResumeRow').style.display = lastRun && lastRun.chain === chain ? '' : 'none';
+  const args = crawlArgs(null).map((a) => (a === '__KEY__' ? '"$ETHERSCAN_KEY"' : shq(a)));
+  $('cCmd').textContent = 'graph-viewer ' + chain + ' ' + args.join(' ');
+}
+function openCrawler(chain, seed) {
+  if (chain) $('cChain').value = chain;
+  if (seed) $('cSeed').value = seed;
+  if (!$('cKey').value) $('cKey').value = store.get('ethKey', '');
+  $('cRemember').checked = !!store.get('ethKey', '');
+  $('cAddRow').style.display = graph && graph.order ? '' : 'none';
+  updateCmd();
+  $('dCrawl').showModal();
+}
+$('crawlBtn').onclick = () => { const v = selected ? graph.getNodeAttribute(selected, 'd').label : null; openCrawler(v ? chainOf(v) : null, v && chainOf(v) ? v : null); };
+$('dCrawl').addEventListener('input', updateCmd);
+$('dCrawl').addEventListener('change', updateCmd);
+$('cCopy').onclick = async (ev) => { ev.preventDefault(); try { await navigator.clipboard.writeText($('cCmd').textContent); ev.target.textContent = 'Copied'; } catch { ev.target.textContent = 'Copy blocked'; } };
+$('cCopyLabels').onclick = async (ev) => { ev.preventDefault(); if (!graph) return; try { await navigator.clipboard.writeText(labelsCsv()); ev.target.textContent = 'Copied labels.csv'; } catch { ev.target.textContent = 'Copy blocked'; } };
+$('cClose').onclick = (ev) => { ev.preventDefault(); $('dCrawl').close(); };
+function log(t) { const l = $('cLog'); l.style.display = ''; l.textContent += t; if (l.textContent.length > 60000) l.textContent = l.textContent.slice(-50000); l.scrollTop = l.scrollHeight; }
+
+// The crawlers are built into the app (Go). StartCrawl runs one in the
+// background, streams its output as "crawl:log" events and ends with "crawl:done".
+let crawlEnd = null;
+if (GV.native) {
+  GV.on('crawl:log', log);
+  GV.on('crawl:done', (d) => { if (crawlEnd) crawlEnd(d); });
+}
+async function runCrawler() {
+  const chain = $('cChain').value;
+  const resume = $('cResume').checked && lastRun && lastRun.chain === chain;
+  if (!$('cSeed').value.trim() && !resume) { $('cSeed').focus(); toast('Enter a seed address or transaction'); return; }
+  const key = $('cKey').value.trim();
+  if (chain === 'eth' && !key) { $('cKey').focus(); toast('The Ethereum crawler needs an Etherscan API key'); return; }
+  store.set('ethKey', $('cRemember').checked ? key : '');
+  $('cLog').textContent = '';
+  const setRun = (on) => { $('cRun').textContent = on ? 'Stop' : 'Run crawler'; $('cRun').classList.toggle('danger', on); };
+  try {
+    const dir = await GV.app.NewRunDir(chain);
+    if ($('cLabels').checked) await GV.app.WriteTextFile(dir + '/labels.csv', graph && graph.order ? labelsCsv() : 'address,label\n');
+    const args = crawlArgs(dir);
+    log('$ graph-viewer ' + chain + ' ' + args.map((a) => (a === '__KEY__' ? '***' : shq(a))).join(' ') + '\n\n');
+    setRun(true); proc = true;
+    crawlEnd = async (d) => {
+      crawlEnd = null; proc = null; setRun(false);
+      const edges = d.edges, nodes = d.nodes;
+      log('\n' + (d.stopped ? 'Stopped.' : d.error ? 'Failed: ' + d.error : 'Finished.') + (d.have ? ' Loading the results…\n' : ' No output file was written.\n'));
+      if (!d.have) return;
+      lastRun = { chain, nodes, edges, dir };
+      store.set('lastRun', JSON.stringify(lastRun));
+      const files = [];
+      for (const f of [edges, nodes]) {
+        let text = ''; try { text = await GV.app.ReadTextFile(f); } catch { continue; }
+        const rows = R.parseCsv(text); if (rows.length) files.push({ name: f.split('/').pop(), rows, map: R.guessMapping(rows[0], f) });
+      }
+      const g = R.readCsvs(files);
+      if (!g.nodes.length) { log('The crawl found no transactions in the time window.\n'); return; }
+      merge(g, chain.toUpperCase() + ' crawl', $('cAdd').checked && graph && graph.order ? 'add' : 'replace');
+      $('dCrawl').close();
+    };
+    await GV.app.StartCrawl(chain, args, key);
+  } catch (e) { log('\n' + (e.message || e) + '\n'); setRun(false); proc = null; crawlEnd = null; }
+}
+$('cRun').onclick = (ev) => { ev.preventDefault(); if (proc) { GV.app.StopCrawl(); log('\nStopping, saving what was found so far…\n'); } else runCrawler(); };
+$('cShow').onclick = async (ev) => { ev.preventDefault(); if (lastRun) GV.app.ShowInFolder(lastRun.edges).catch((e) => toast(e.message || e)); else GV.app.ShowInFolder('').catch((e) => toast(e.message || e)); };
+$('crawl2').onclick = () => openCrawler(null, null);
+try { lastRun = JSON.parse(store.get('lastRun', 'null')); } catch {}
+
+async function initCapabilities() {
+  if (!GV.native) return;
+  downloads = { save: GV.save };
+  GV.app.RunsDir().then((d) => { $('cRunsDir').textContent = d; }).catch(() => {});
+}
+
+// ---------- samples & start ----------
+$('samples').innerHTML = SAMPLES.map((s, i) => `<button data-s="${i}"><b>${esc(s.name)}</b><span>${esc(s.note)}</span></button>`).join('');
+$('sideSamples').innerHTML = SAMPLES.map((s, i) => `<button class="btn sm" data-s="${i}" title="${esc(s.note)}">${esc(s.name)}</button>`).join('');
+document.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { $('side').classList.remove('open'); openSample(SAMPLES[+b.dataset.s]); }));
+$('undo').disabled = true;
+setLayoutButton('');
+initCapabilities();
+restore().then((ok) => { if (!ok && SAMPLES.length) openSample(SAMPLES[0]); });
+}

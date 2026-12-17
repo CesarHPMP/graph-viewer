@@ -1,0 +1,11 @@
+# name | chain | arguments  (run in an empty folder holding testdata/labels_*.csv)
+btc_forward    | btc | --seed bc1qseed0000000000000000000000000000000 --depth 3 --max-addresses 50 --hub-scan-max-pages 4 --rate-sleep 0 --label-csv labels_btc.csv
+btc_tx_both    | btc | --seed BTC_SEED_TX --depth 3 --direction both --hub-scan-max-pages 4 --rate-sleep 0 --out g.csv --nodes-out n.csv
+btc_resume     | btc | --resume-from-nodes ../btc_forward/btc_nodes_out.csv --resume-from-edges ../btc_forward/btc_graph.csv --depth 2 --max-addresses 80 --hub-scan-max-pages 4 --rate-sleep 0
+btc_backward   | btc | --seed bc1qecho0000000000000000000000000000000 --anchor-date 2023-11-16 --direction backward --depth 2 --hub-scan-max-pages 4 --rate-sleep 0 --exclude bc1qfunder00000000000000000000000000000
+btc_start_nohub| btc | --seed bc1qseed0000000000000000000000000000000 --start-date 2023-11-15 --no-hub-detection --depth 2 --max-addresses 6 --window-days 3 --rate-sleep 0
+eth_forward    | eth | --api-key test --seed 0x5EED000000000000000000000000000000000001 --depth 3 --max-addresses 50 --rate-sleep 0 --label-csv labels_eth.csv
+eth_both_inbound | eth | --api-key test --seed 0x5eed000000000000000000000000000000000001 --direction both --terminal-mode inbound_only --anchor-date 2023-11-14 --depth 2 --rate-sleep 0
+eth_resume     | eth | --api-key test --resume-from-nodes ../eth_forward/eth_nodes_out.csv --resume-from-edges ../eth_forward/eth_graph.csv --reexpand-hubs --hub-fanout-threshold 2000 --depth 1 --max-addresses 80 --rate-sleep 0
+eth_backward   | eth | --api-key test --seed 0xdddd000000000000000000000000000000000006 --direction backward --start-date 2023-11-15 --exclude 0xF00D000000000000000000000000000000000002 --depth 3 --rate-sleep 0
+eth_nohub      | eth | --api-key test --seed 0x5eed000000000000000000000000000000000001 --no-hub-detection --depth 2 --max-addresses 5 --window-days 1 --rate-sleep 0

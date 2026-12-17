@@ -1,0 +1,11 @@
+[seed] fetching transactions for bc1qseed0000000000000000000000000000000 ...
+[seed] fetched 5 transaction(s)
+[anchor] seed received_at = 2023-11-15T01:00:00+00:00  (most recent INCOMING tx on/after --start-date 2023-11-15)
+
+[depth 0] bc1qseed0000000000000000000000000000000  received_at=2023-11-15T01:00:00+00:00  window=[2023-11-15T01:00:00+00:00 .. 2023-11-18T01:00:00+00:00]  (1/6 visited)
+
+Wrote 4 edge rows (0 in-window, 1 change-flagged) -> btc_graph.csv
+  expanded: 1   hub/terminal: 0
+Node summary -> btc_nodes_out.csv
+
+No strongly regular timing patterns detected.

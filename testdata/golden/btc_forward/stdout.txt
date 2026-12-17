@@ -1,0 +1,17 @@
+[seed] fetching transactions for bc1qseed0000000000000000000000000000000 ...
+[seed] fetched 5 transaction(s)
+[anchor] seed received_at = 2023-11-14T23:13:20+00:00  (median of seed's INCOMING tx timestamps)
+
+[depth 0] bc1qseed0000000000000000000000000000000  received_at=2023-11-14T23:13:20+00:00  window=[2023-11-14T23:13:20+00:00 .. 2024-08-10T23:13:20+00:00]  (1/50 visited)
+[depth 1] bc1qalpha000000000000000000000000000000  received_at=2023-11-14T23:13:20+00:00  window=[2023-11-14T23:13:20+00:00 .. 2024-08-10T23:13:20+00:00]  (2/50 visited)
+[depth 2] bc1qecho0000000000000000000000000000000  received_at=2023-11-15T00:26:40+00:00  window=[2023-11-15T00:26:40+00:00 .. 2024-08-11T00:26:40+00:00]  (3/50 visited)
+[depth 2] bc1qfoxtrot0000000000000000000000000000  received_at=2023-11-15T00:26:40+00:00  window=[2023-11-15T00:26:40+00:00 .. 2024-08-11T00:26:40+00:00]  (4/50 visited)
+[depth 2] bc1qcharlie0000000000000000000000000000  received_at=2023-11-15T00:13:20+00:00  window=[2023-11-15T00:13:20+00:00 .. 2024-08-11T00:13:20+00:00]  (5/50 visited)
+[depth 2] bc1qdelta000000000000000000000000000000  received_at=2023-11-15T00:13:20+00:00  window=[2023-11-15T00:13:20+00:00 .. 2024-08-11T00:13:20+00:00]  (6/50 visited)
+[labels] loaded 2 label(s) (2 match discovered nodes)
+
+Wrote 18 edge rows (17 in-window, 2 change-flagged) -> btc_graph.csv
+  expanded: 6   hub/terminal: 3
+Node summary -> btc_nodes_out.csv
+
+No strongly regular timing patterns detected.

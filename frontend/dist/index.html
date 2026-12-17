@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graph Viewer</title>
+<style>
+@font-face{font-family:Manrope;font-weight:400;font-display:swap;src:url(vendor/fonts/manrope-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:Manrope;font-weight:500;font-display:swap;src:url(vendor/fonts/manrope-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:Manrope;font-weight:600;font-display:swap;src:url(vendor/fonts/manrope-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:Manrope;font-weight:700;font-display:swap;src:url(vendor/fonts/manrope-latin-700-normal.woff2) format("woff2")}
+</style>
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#101418);--panel:light-dark(#f5f6f8,#161b21);--line:light-dark(#e1e4e8,#262d36);
+  --ink:light-dark(#101418,#e9ecef);--mute:light-dark(#5d6670,#8d97a3);--hover:light-dark(#eceef1,#1e252d);
+  --acc:#ffd84a;--acc-ink:#101418;--field:light-dark(#ffffff,#0d1115)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Manrope,system-ui,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.app{display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh}
+header{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--bg);flex-wrap:wrap;position:relative;z-index:5}
+h1{font-size:17px;font-weight:700;margin:0;white-space:nowrap;display:flex;align-items:center;gap:8px}
+h1 i{width:14px;height:14px;border-radius:50%;background:var(--acc);box-shadow:9px 6px 0 -3px #4e9cf5,-2px 10px 0 -4px #3cc48a}
+.stats{color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 160px}
+.stats b{color:var(--ink);font-weight:600}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:0 14px;min-height:38px;font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{background:var(--hover)}
+.btn.pri{background:var(--acc);color:var(--acc-ink);border-color:transparent}
+.btn.pri:hover{filter:brightness(.96)}
+.btn[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:2px solid #4e9cf5;outline-offset:2px}
+.search{position:relative;flex:1 1 260px;max-width:460px}
+.search input{width:100%;min-height:38px;border:1px solid var(--line);background:var(--field);border-radius:8px;padding:0 12px 0 34px;font-size:16px}
+.search svg{position:absolute;left:11px;top:11px;color:var(--mute)}
+.results{position:absolute;left:0;right:0;top:44px;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgb(0 0 0/.25);max-height:min(60vh,420px);overflow:auto;display:none;padding:4px}
+.results.on{display:block}
+.results button{display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:0;background:none;padding:8px 10px;border-radius:7px}
+.results button[aria-selected=true],.results button:hover{background:var(--hover)}
+.results .t{font-size:12px;color:var(--mute);margin-left:auto;white-space:nowrap}
+.results .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.results p{margin:8px 10px;color:var(--mute);font-size:14px}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+main{position:relative;display:grid;grid-template-columns:250px minmax(0,1fr) auto;min-height:0}
+aside{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:14px;min-height:0}
+aside h2,#details h2{font-size:12px;font-weight:600;color:var(--mute);margin:18px 0 8px}
+aside h2:first-child{margin-top:0}
+.types label{display:flex;align-items:center;gap:9px;padding:5px 6px;border-radius:6px;cursor:pointer;font-size:14px}
+.types label:hover{background:var(--hover)}
+.types input{accent-color:var(--ink);width:16px;height:16px;margin:0}
+.types .n{margin-left:auto;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
+.types .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.row .btn{flex:1 1 auto;justify-content:center;min-height:36px;padding:0 10px;font-size:13px}
+.check{display:flex;gap:8px;align-items:center;font-size:14px;padding:4px 0;cursor:pointer}
+.check input{width:16px;height:16px;accent-color:var(--ink);margin:0}
+input[type=range]{width:100%;accent-color:var(--ink)}
+.small{font-size:12px;color:var(--mute);margin:4px 0 0}
+#stage{position:relative;min-height:0;background:var(--bg);overflow:hidden}
+#sigma{position:absolute;inset:0}
+#details{width:360px;background:var(--bg);border-left:1px solid var(--line);overflow:auto;padding:16px;display:none}
+#details.on{display:block}
+.dhead{display:flex;align-items:flex-start;gap:8px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--panel);border:1px solid var(--line)}
+.x{margin-left:auto;border:0;background:none;width:36px;height:36px;border-radius:8px;font-size:20px;line-height:1;color:var(--mute);flex:none}
+.x:hover{background:var(--hover)}
+.val{font-size:17px;font-weight:700;margin:10px 0 4px;overflow-wrap:anywhere;line-height:1.35}
+.note{background:var(--acc);color:var(--acc-ink);padding:6px 10px;border-radius:6px;font-weight:600;display:inline-block;margin:6px 0}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px}
+.acts .btn{min-height:34px;font-size:13px;padding:0 10px;text-decoration:none}
+dl{margin:0;display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr);gap:0;font-size:13px}
+dt,dd{padding:6px 0;border-bottom:1px solid var(--line);margin:0}
+dt{color:var(--mute);padding-right:10px}
+dd{overflow-wrap:anywhere;white-space:pre-wrap}
+.nb{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;text-align:left;padding:6px 6px;border-radius:6px;font-size:13px}
+.nb:hover{background:var(--hover)}
+.nb .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.nb .e{color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
+.empty{position:absolute;inset:0;display:grid;place-items:center;padding:24px;overflow:auto}
+.drop{max-width:620px;width:100%;text-align:center}
+.drop h2{font-size:clamp(28px,4vw,44px);line-height:1.05;margin:0 0 12px;font-weight:700}
+.drop p{color:var(--mute);margin:0 auto 22px;max-width:480px}
+.samples{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:18px;text-align:left}
+.samples button{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:12px 14px;min-height:44px}
+.samples button:hover{background:var(--hover)}
+.samples b{display:block;font-size:14px}.samples span{font-size:12px;color:var(--mute)}
+.dropping::after{content:"Drop to open";position:fixed;inset:10px;border:3px dashed var(--acc);border-radius:16px;display:grid;place-items:center;font-size:28px;font-weight:700;background:rgb(16 20 24/.55);color:#fff;z-index:50}
+.busy{position:absolute;left:50%;top:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:99px;font-size:13px;font-weight:600;display:none;z-index:4;white-space:nowrap}
+.busy.on{display:block}
+.err{color:#e5484d;font-weight:600}
+.hud{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;gap:6px;z-index:3}
+.hud button{width:40px;height:40px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-size:18px;display:grid;place-items:center}
+.hud button:hover{background:var(--hover)}
+.legend{position:absolute;left:12px;bottom:12px;font-size:12px;color:var(--mute);z-index:3;pointer-events:none}
+.only-m{display:none}
+
+.btn.sm{min-height:34px;font-size:13px;padding:0 10px;text-decoration:none}
+.btn.danger{color:#e5484d}
+.btn:disabled{opacity:.45;cursor:default}
+.tools{position:absolute;left:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;z-index:3}
+.tools .btn{background:var(--bg);box-shadow:0 2px 10px rgb(0 0 0/.12)}
+.modebar{position:absolute;left:50%;top:60px;transform:translateX(-50%);background:var(--acc);color:var(--acc-ink);border-radius:99px;padding:6px 8px 6px 16px;font-weight:600;font-size:14px;display:none;align-items:center;gap:10px;z-index:4;box-shadow:0 6px 20px rgb(0 0 0/.25)}
+.modebar.on{display:flex}
+.modebar button{border:0;background:rgb(0 0 0/.12);border-radius:99px;padding:4px 12px;font-weight:600;color:inherit}
+.toast{position:absolute;left:50%;bottom:22px;transform:translate(-50%,20px);opacity:0;background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:10px;font-size:14px;font-weight:600;transition:.2s;pointer-events:none;z-index:7;max-width:90%}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.lay{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.lay .btn{justify-content:center;min-height:36px;font-size:13px;padding:0 8px}
+select{min-height:38px;border:1px solid var(--line);background:var(--field);border-radius:8px;padding:0 8px;font-size:15px;max-width:100%}
+.fl{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--mute);margin:8px 0}
+.fl input,.fl select,.fl textarea,dialog textarea{font-size:15px;font-weight:500;color:var(--ink);border:1px solid var(--line);background:var(--field);border-radius:8px;padding:8px 10px;min-height:38px;width:100%}
+.quick{display:flex;gap:6px;margin:8px 0}
+.quick input{flex:1;font-size:15px;border:1px solid var(--line);background:var(--field);border-radius:8px;padding:0 10px;min-height:34px}
+.nbr{display:flex;align-items:center}
+.plist{max-height:180px;overflow:auto;margin:4px 0 10px;border:1px solid var(--line);border-radius:8px;padding:2px}
+.plist .nb.cur{background:var(--hover);font-weight:700}
+.nbr .nb{flex:1}
+.ib{border:0;background:none;width:32px;height:32px;border-radius:6px;color:var(--mute);flex:none;font-size:15px}
+.ib:hover{background:var(--hover);color:var(--ink)}
+.e.tag{background:var(--acc);color:var(--acc-ink);padding:1px 7px;border-radius:5px;font-weight:600}
+.pe{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}
+.pr{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) auto;gap:6px;align-items:start}
+.pr input,.pr textarea{font-size:14px;border:1px solid var(--line);background:var(--field);border-radius:6px;padding:6px 8px;min-height:34px;width:100%;resize:vertical}
+.ends{display:flex;flex-direction:column;gap:2px;margin:10px 0;border:1px solid var(--line);border-radius:8px;padding:4px}
+.ends .arrow{padding-left:12px;color:var(--mute)}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);padding:0;width:min(760px,95vw);max-height:90dvh;box-shadow:0 30px 80px rgb(0 0 0/.4)}
+dialog.narrow{width:min(440px,95vw)}
+dialog::backdrop{background:rgb(10 12 16/.55)}
+dialog form{display:flex;flex-direction:column;max-height:90dvh}
+.dh{padding:16px 18px 6px;font-size:20px;font-weight:700;margin:0}
+.db{padding:4px 18px 12px;overflow:auto}
+.df{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding:12px 18px;border-top:1px solid var(--line);align-items:center}
+.df .sp{margin-right:auto;font-size:13px;color:var(--mute)}
+.imp{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0;background:var(--panel)}
+.imph{display:flex;align-items:center;gap:8px}.imph b{overflow-wrap:anywhere}.imph .ib{margin-left:auto}
+.help h3{font-size:14px;margin:12px 0 2px}.help p{margin:0;font-size:14px;color:var(--mute)}
+.keys{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:4px 14px;margin:6px 0 0;font-size:14px}.keys dt{font-weight:700;font-family:ui-monospace,monospace}.keys dd{margin:0;color:var(--mute)}
+#unpinAll{margin-top:6px}
+.dates{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dates input{min-height:34px;border:1px solid var(--line);background:var(--field);border-radius:8px;padding:0 6px;font-size:13px}
+#amtFilter input{min-height:34px;border:1px solid var(--line);background:var(--field);border-radius:8px;padding:0 10px;font-size:14px}
+.path{list-style:none;margin:8px 0;padding:0}
+.path li{position:relative;padding-left:18px}
+.path li::before{content:'';position:absolute;left:6px;top:0;bottom:0;border-left:2px solid var(--acc)}
+.path li:first-child::before{top:18px}.path li:last-child::before{bottom:calc(100% - 18px)}
+.path .hop{font-size:12px;color:var(--mute);padding:2px 0 2px 10px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));column-gap:10px}
+.prev{margin-top:6px;border:1px solid var(--line);border-radius:6px;max-height:150px}
+.prev table{border-collapse:collapse;font-size:12px;white-space:nowrap}
+.prev th,.prev td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:left}
+.prev th{color:var(--mute);font-weight:600;position:sticky;top:0;background:var(--panel)}
+.pick{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start}
+.pick textarea{flex:1 1 260px;min-height:76px;font:13px/1.4 ui-monospace,Menlo,monospace}
+.radios{display:flex;gap:14px;flex-wrap:wrap;margin:6px 0}
+.radios label,.cb{display:flex;gap:6px;align-items:center;font-size:14px;cursor:pointer}
+.exp{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.exp p{margin:2px 0 0}
+.row.nw{flex-wrap:nowrap}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+pre.cmd,pre.log{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;margin:6px 0;max-height:220px;overflow:auto}
+.note2{background:var(--panel);border-left:4px solid var(--acc);padding:10px 12px;border-radius:6px;font-size:14px;margin:8px 0}
+details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
+.saved{font-size:12px;color:var(--mute);margin-top:10px}
+@media(max-width:900px){.tools{top:8px;left:8px}.tools .btn{min-height:36px;padding:0 10px}}
+@media(max-width:900px){
+  main{grid-template-columns:minmax(0,1fr)}
+  aside{position:absolute;z-index:6;left:0;top:0;bottom:0;width:min(300px,86vw);transform:translateX(-102%);transition:transform .2s;box-shadow:0 0 40px rgb(0 0 0/.3)}
+  aside.open{transform:none}
+  #details{position:absolute;z-index:6;left:0;right:0;bottom:0;width:auto;max-height:58%;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0;box-shadow:0 -10px 40px rgb(0 0 0/.25)}
+  .only-m{display:inline-flex}
+  .stats{order:5;flex-basis:100%}
+}
+@media(prefers-reduced-motion:reduce){aside{transition:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1><i></i>Graph Viewer</h1>
+    <button class="btn only-m" id="toggleSide" aria-label="Show filters">Filters</button>
+    <div class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="Search addresses, hashes, labels…  ( / )" autocomplete="off" aria-label="Search entities">
+      <div class="results" id="results" role="listbox"></div>
+    </div>
+    <div class="stats" id="stats">No graph open</div>
+    <button class="btn" id="helpBtn" aria-label="Help and shortcuts" title="Help and shortcuts">?</button>
+    <button class="btn" id="crawlBtn">Crawl</button>
+    <button class="btn" id="exportBtn">Export</button>
+    <button class="btn pri" id="open">Import</button>
+    <input id="file" type="file" multiple accept=".mtgl,.mtgx,.graphml,.xml,.csv,.tsv,.txt,.json" hidden>
+  </header>
+  <main>
+    <aside id="side">
+      <h2>Entity types</h2>
+      <div class="types" id="types"><p class="small">Open a graph to see its entity types.</p></div>
+      <div class="row" style="margin-top:8px"><button class="btn" id="allT">Show all</button><button class="btn" id="noneT">Hide all</button></div>
+      <h2>Filters</h2>
+      <label class="check"><input type="checkbox" id="onlyNotes"> Only labelled entities</label>
+      <label class="check"><input type="checkbox" id="hideLeaves"> Hide single-link entities</label>
+      <label for="minDeg" class="small" id="minDegL">Minimum links: 0</label>
+      <input type="range" id="minDeg" min="0" max="20" value="0">
+      <label class="check"><input type="checkbox" id="bundleAuto" checked> Bundle big fan-outs</label>
+      <div id="amtFilter" hidden><label class="fl">Hide links below this amount<input type="number" id="minAmt" min="0" step="any" placeholder="e.g. 0.001" inputmode="decimal"></label></div>
+      <div id="dateFilter" hidden><div class="dates"><label class="fl">Links from<input type="date" id="dFrom"></label><label class="fl">to<input type="date" id="dTo"></label></div><button class="btn sm" id="dReset" type="button">All dates</button></div>
+      <h2>Layout</h2>
+      <div class="lay" id="layouts">
+        <button class="btn" data-l="force" title="Live force-directed layout">Force</button>
+        <button class="btn" data-l="hierarchy" title="Columns from the seed or selected entity, following the money">Hierarchy</button>
+        <button class="btn" data-l="radial" title="Rings around the selected entity or seed">Radial</button>
+        <button class="btn" data-l="type" title="One cluster per entity type">By type</button>
+        <button class="btn" data-l="circle">Circle</button>
+        <button class="btn" data-l="grid">Grid</button>
+        <button class="btn" data-l="spread" title="Push overlapping entities apart">Spread out</button>
+        <button class="btn" data-l="maltego" id="layoutMaltego" title="Positions saved in the Maltego file">Maltego</button>
+      </div>
+      <p class="small">Hierarchy and Radial start from the selected entity, or from the seed. Dragging an entity pins it, and layouts leave pinned entities where they are. Undo with Ctrl+Z.</p>
+      <button class="btn sm" id="unpinAll" type="button" hidden>Unpin all</button>
+      <h2>Display</h2>
+      <label class="check"><input type="checkbox" id="showLabels" checked> Entity labels</label>
+      <label class="check"><input type="checkbox" id="showEdges" checked> Links</label>
+      <label class="check" id="widthAmtL" hidden><input type="checkbox" id="widthAmt" checked> Thicker links for bigger amounts</label>
+      <label class="fl">Link values<select id="edgeLabelMode"><option value="select">On the selected entity</option><option value="always">Always</option><option value="off">Never</option></select></label>
+      <div id="sideSamples" class="row"></div>
+      <p class="small" style="margin-top:14px">Drop .mtgl, .mtgx, GraphML or any CSV anywhere. Files stay on this computer.</p>
+      <p class="saved" id="saved"></p>
+    </aside>
+    <section id="stage">
+      <div id="sigma"></div>
+      <div class="tools">
+        <button class="btn sm" id="addEnt" title="Add entity (N)">+ Entity</button>
+        <button class="btn sm" id="addLink" title="Add link (L)">+ Link</button>
+        <button class="btn sm" id="undo" title="Undo (Ctrl+Z)">Undo</button>
+        <button class="btn sm" id="newGraph">New graph</button>
+      </div>
+      <div class="modebar" id="modeBar"><span id="modeText"></span><button id="modeCancel">Cancel</button></div>
+      <div class="toast" id="toast" role="status"></div>
+      <div class="empty" id="empty">
+        <div class="drop">
+          <h2>Drop a Maltego graph or a CSV here</h2>
+          <p>Opens .mtgl and .mtgx files from Maltego, GraphML and any CSV. Build graphs by hand, label entities and transactions, or crawl Bitcoin and Ethereum fund flows. Everything stays on this computer.</p>
+          <div class="row" style="justify-content:center"><button class="btn pri" id="open2" style="min-height:44px;padding:0 22px">Choose files</button><button class="btn" id="crawl2" style="min-height:44px;padding:0 22px">Run a crawler</button></div>
+          <div class="samples" id="samples"></div>
+        </div>
+      </div>
+      <div class="busy" id="busy"></div>
+      <div class="legend" id="legend"></div>
+      <div class="hud">
+        <button id="zin" aria-label="Zoom in">+</button>
+        <button id="zout" aria-label="Zoom out">−</button>
+        <button id="fit" aria-label="Fit graph to screen" title="Fit (F)">⤢</button>
+      </div>
+    </section>
+    <section id="details" aria-live="polite"></section>
+  </main>
+</div>
+
+<datalist id="entTypes"></datalist>
+<dialog id="dEntity" class="narrow"><form>
+  <h2 class="dh">Add entity</h2>
+  <div class="db">
+    <label class="fl">Value<input id="entValue" placeholder="Address, transaction hash, name…" autocomplete="off"></label>
+    <label class="fl">Type<input id="entType" list="entTypes" value="Address"></label>
+    <label class="fl">Label (optional)<input id="entNote" placeholder="e.g. Suspect wallet"></label>
+    <label class="cb" id="entLinkRow"><input type="checkbox" id="entLink"> Link it from the selected entity</label>
+  </div>
+  <div class="df"><button class="btn" id="entCancel">Cancel</button><button class="btn pri" id="entSave">Add</button></div>
+</form></dialog>
+
+<dialog id="dLink" class="narrow"><form>
+  <h2 class="dh">New link</h2>
+  <div class="db">
+    <p class="small" id="linkFromTo"></p>
+    <label class="fl">Transaction label (optional)<input id="linkNote" placeholder="e.g. First hop after the hack"></label>
+    <label class="fl">Value or text on the link (optional)<input id="linkLabel" placeholder="e.g. 0.5 BTC"></label>
+  </div>
+  <div class="df"><button class="btn" id="linkCancel">Cancel</button><button class="btn pri" id="linkSave">Add link</button></div>
+</form></dialog>
+
+<dialog id="dImport"><form>
+  <h2 class="dh">Import data</h2>
+  <div class="db">
+    <div class="pick">
+      <button class="btn pri" id="impFiles">Choose files</button>
+      <textarea id="pasteText" placeholder="Or paste rows here: CSV with a header, or one address per line with an optional label after a comma"></textarea>
+      <button class="btn" id="impPaste">Use pasted rows</button>
+    </div>
+    <p class="small" id="impEmpty">Maltego .mtgl/.mtgx, GraphML, saved workspaces and any CSV. For each CSV, say what its rows are and which columns to use: links (from, to, value, hash), entities, labels for addresses, or labels for transactions.</p>
+    <div id="impList"></div>
+    <div id="impMode">
+      <h2 class="small" style="margin:12px 0 2px;font-weight:600">The graph already open</h2>
+      <div class="radios"><label><input type="radio" name="impm" id="modeAdd" checked> Add to it (same values merge)</label><label><input type="radio" name="impm" id="modeReplace"> Replace it</label></div>
+    </div>
+  </div>
+  <div class="df"><button class="btn" id="impCancel">Cancel</button><button class="btn pri" id="impGo">Import</button></div>
+</form></dialog>
+
+<dialog id="dHelp"><form>
+  <h2 class="dh">How to use the viewer</h2>
+  <div class="db help">
+    <div class="grid2">
+      <section><h3>Open a graph</h3><p>Drop a Maltego .mtgl or .mtgx file, GraphML or your crawler CSVs anywhere, or press Import. Several files at once are merged, and the same address becomes one entity.</p></section>
+      <section><h3>Move around</h3><p>Scroll to zoom, drag the background to pan, press F to fit everything. Drag an entity to move it; it stays pinned until you unpin it.</p></section>
+      <section><h3>Inspect</h3><p>Click an entity to see its properties and every link in and out with its amount. Press / to search by address, hash or label.</p></section>
+      <section><h3>Follow the money</h3><p>Open an entity, press Trace to…, then click or search the second entity. The shortest trail is highlighted, hop by hop, and can be copied for a report.</p></section>
+      <section><h3>Cut the clutter</h3><p>Bundle big fan-outs hides the single-link addresses around an entity behind a “+N” count. Hide small amounts, narrow the dates, or hide entity types on the left.</p></section>
+      <section><h3>Build and share</h3><p>Label entities and links, add your own with N and L, and export CSV, GraphML, a workspace you can reopen, or a PNG image of the view.</p></section>
+    </div>
+    <h3>Keyboard</h3>
+    <dl class="keys"><dt>/</dt><dd>Search</dd><dt>F</dt><dd>Fit the graph</dd><dt>Esc</dt><dd>Clear the selection, path or mode</dd><dt>Ctrl+Z</dt><dd>Undo</dd><dt>N</dt><dd>New entity</dd><dt>L</dt><dd>New link</dd><dt>Delete</dt><dd>Delete the selected link</dd><dt>?</dt><dd>This help</dd></dl>
+  </div>
+  <div class="df"><button class="btn pri" id="helpClose">Got it</button></div>
+</form></dialog>
+
+<dialog id="dExport" class="narrow"><form>
+  <h2 class="dh">Export</h2>
+  <div class="db" id="expList"></div>
+  <div class="df"><span class="sp">Your edits are also kept in the app automatically.</span><button class="btn" id="expClose">Done</button></div>
+</form></dialog>
+
+<dialog id="dCrawl"><form>
+  <h2 class="dh">Run a crawler</h2>
+  <div class="db">
+    <div class="grid2">
+      <label class="fl">Chain<select id="cChain"><option value="btc">Bitcoin</option><option value="eth">Ethereum</option></select></label>
+      <label class="fl">Seed address or transaction<input id="cSeed" autocomplete="off" placeholder="bc1… / 0x…"></label>
+      <label class="fl">Depth (hops)<input id="cDepth" type="number" min="1" max="10" value="3"></label>
+      <label class="fl">Max addresses<input id="cMax" type="number" min="1" value="150"></label>
+      <label class="fl">Window (days after receipt)<input id="cWin" type="number" min="1" value="270"></label>
+      <label class="fl">Direction<select id="cDir"><option value="forward">Forward: where the money went</option><option value="backward">Backward: where it came from</option><option value="both">Both</option></select></label>
+    </div>
+    <div id="cKeyRow"><label class="fl">Etherscan API key<input id="cKey" type="password" autocomplete="off"></label><label class="cb"><input type="checkbox" id="cRemember"> Remember the key on this computer</label></div>
+    <details class="adv"><summary>More options</summary>
+      <div class="grid2">
+        <label class="fl">Start date (YYYY-MM-DD)<input id="cStart" placeholder="optional"></label>
+        <label class="fl">Anchor date (YYYY-MM-DD)<input id="cAnchor" placeholder="optional"></label>
+        <label class="fl">Hub fan-out threshold<input id="cHub" type="number" min="1" placeholder="50"></label>
+        <label class="fl">Seconds between API calls<input id="cSleep" type="number" min="0" step="0.05" placeholder="ETH 0.35 / BTC 0.5"></label>
+      </div>
+      <label class="fl">Addresses never to expand<textarea id="cExclude" rows="2" placeholder="Separate with spaces or commas"></textarea></label>
+    </details>
+    <label class="cb"><input type="checkbox" id="cLabels" checked> Pass the labels in this graph to the crawler (--label-csv)</label>
+    <label class="cb" id="cResumeRow"><input type="checkbox" id="cResume"> Continue the last crawl instead of a new seed</label>
+    <label class="cb" id="cAddRow"><input type="checkbox" id="cAdd" checked> Add the results to the open graph</label>
+    <p class="small">The crawlers are built into this app, so nothing else needs installing. Bitcoin uses the free Blockstream API; Ethereum needs a free Etherscan API key. Results are saved in <code id="cRunsDir">~/.graph-viewer/runs</code>.</p>
+    <details class="adv"><summary>Same crawl from a terminal</summary><pre class="cmd" id="cCmd"></pre><div class="row"><button class="btn sm" id="cCopy">Copy command</button><button class="btn sm" id="cCopyLabels">Copy labels.csv</button></div></details>
+    <pre class="log" id="cLog" style="display:none"></pre>
+  </div>
+  <div class="df"><button class="btn sm" id="cShow">Show last results</button><button class="btn" id="cClose">Close</button><button class="btn pri" id="cRun">Run crawler</button></div>
+</form></dialog>
+<script src="vendor/graphology.umd.min.js"></script>
+<script src="vendor/sigma.min.js"></script>
+<script src="vendor/graphology-library.min.js"></script>
+<script src="vendor/fflate.min.js"></script>
+<script src="bridge.js"></script>
+<script src="readers.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

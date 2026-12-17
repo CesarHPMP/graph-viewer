@@ -1,0 +1,16 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "graph-viewer",
+  "outputfilename": "graph-viewer",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dir": "frontend",
+  "wailsjsdir": "",
+  "author": { "name": "CesarHPMP" },
+  "info": {
+    "companyName": "",
+    "productName": "Graph Viewer",
+    "productVersion": "0.1.0",
+    "comments": "Graph viewer for Maltego graphs and BTC/ETH fund-flow crawls"
+  }
+}

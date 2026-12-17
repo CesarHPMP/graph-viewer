@@ -1,0 +1,70 @@
+// Graph Viewer: a desktop viewer for Maltego graphs and BTC/ETH fund-flow
+// crawls, with the crawlers built in.
+//
+//	graph-viewer                 open the app
+//	graph-viewer eth|btc [opts]  run a crawler in the terminal (see --help)
+package main
+
+import (
+	"embed"
+	"fmt"
+	"io/fs"
+	"os"
+
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
+
+	"github.com/CesarHPMP/graph-viewer/internal/cli"
+)
+
+//go:embed all:frontend/dist
+var assets embed.FS
+
+//go:embed build/appicon.png
+var icon []byte
+
+// Version is set at build time with -ldflags "-X main.Version=v1.2.3".
+var Version = "dev"
+
+func main() {
+	args := os.Args[1:]
+	if cli.IsCrawlCommand(args) {
+		os.Exit(cli.Main("graph-viewer", args, os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && (args[0] == "--version" || args[0] == "version") {
+		fmt.Println("graph-viewer", Version)
+		return
+	}
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+		fmt.Println("usage: graph-viewer               open the app\n       graph-viewer eth [options]  crawl Ethereum (Etherscan)\n       graph-viewer btc [options]  crawl Bitcoin (Blockstream)\n       graph-viewer --version")
+		return
+	}
+	page, err := fs.Sub(assets, "frontend/dist")
+	if err != nil {
+		panic(err)
+	}
+	app := NewApp()
+	err = wails.Run(&options.App{
+		Title:            "Graph Viewer",
+		Width:            1440,
+		Height:           900,
+		MinWidth:         900,
+		MinHeight:        600,
+		BackgroundColour: &options.RGBA{R: 16, G: 20, B: 24, A: 255},
+		AssetServer:      &assetserver.Options{Assets: page},
+		OnStartup:        app.startup,
+		OnShutdown:       app.shutdown,
+		OnDomReady:       app.domReady,
+		Bind:             []any{app},
+		Linux: &linux.Options{
+			Icon:        icon,
+			ProgramName: "graph-viewer",
+		},
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
+	}
+}
