@@ -46,17 +46,39 @@ type Config struct {
 	LabelCSV           string
 	ResumeFromNodes    string
 	ResumeFromEdges    string
+	ResumeUnexpanded   bool
+	// APIBase picks the Esplora server: "" or "blockstream" for
+	// blockstream.info, "mempool" for mempool.space, or a full URL.
+	APIBase string
+}
+
+// apiBaseFor resolves the --api-base option.
+func apiBaseFor(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "blockstream":
+		return APIBase
+	case "mempool", "mempool.space":
+		return "https://mempool.space/api"
+	}
+	return strings.TrimRight(strings.TrimSpace(v), "/")
 }
 
 // ErrFetchFailed means the server never gave a real answer (rate limiting or
 // network errors through every retry). It is never treated as "no data".
 var ErrFetchFailed = errors.New("fetch failed")
 
+// errBadRequest is the server rejecting an address or transaction as invalid.
+// It counts as a failed fetch, so other addresses are marked FETCH_FAILED.
+var errBadRequest = fmt.Errorf("%w: the Bitcoin API rejected the request", ErrFetchFailed)
+
 // ---- API ------------------------------------------------------------------
 
 type client struct {
+	base  string
 	http  *http.Client
 	sleep float64
+	floor float64 // the --rate-sleep asked for; sleep returns to it
+	okRun int     // calls in a row without a 429
 	log   crawl.Log
 	ctx   context.Context
 }
@@ -76,6 +98,13 @@ func (c *client) get(url string) (any, error) {
 			io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 			n429++
+			c.okRun = 0
+			// Public Esplora servers throttle per client: wait longer between
+			// calls for the rest of the run, so later calls stop hitting the limit.
+			if c.sleep < 4 {
+				c.sleep = min(max(c.sleep*2, 1), 4)
+				c.log.Errorf("  [!] slowing down: now waiting %ss between calls", strconv.FormatFloat(c.sleep, 'f', -1, 64))
+			}
 			if n429 >= sustained {
 				c.log.Errorf("  [!] sustained rate-limiting detected (%d consecutive 429s). Pausing %ds to let the session recover ...", n429, int(cooldown))
 				if err := crawl.Sleep(c.ctx, cooldown); err != nil {
@@ -93,11 +122,21 @@ func (c *client) get(url string) (any, error) {
 		}
 		if err == nil {
 			n429 = 0
+			// After a long stretch without 429s, speed back up step by step.
+			if c.okRun++; c.sleep > c.floor && c.okRun >= 25 {
+				c.sleep, c.okRun = max(c.floor, c.sleep/2), 0
+				c.log.Errorf("  [i] no rate limits lately: now waiting %ss between calls", strconv.FormatFloat(c.sleep, 'f', -1, 64))
+			}
 			var data any
 			func() {
 				defer resp.Body.Close()
 				if resp.StatusCode == 404 {
 					data, err = nil, nil
+					return
+				}
+				if resp.StatusCode == 400 { // a malformed address or txid: retrying can't help
+					b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+					err = fmt.Errorf("%w: %s", errBadRequest, strings.TrimSpace(string(b)))
 					return
 				}
 				if resp.StatusCode >= 400 {
@@ -108,6 +147,9 @@ func (c *client) get(url string) (any, error) {
 				d.UseNumber()
 				err = d.Decode(&data)
 			}()
+			if errors.Is(err, errBadRequest) {
+				return nil, err
+			}
 			if err == nil {
 				if resp.StatusCode == 404 {
 					return nil, nil
@@ -142,7 +184,7 @@ func num(v any) int64 {
 
 // addressStats returns the total tx count, or -1 for a 404.
 func (c *client) addressStats(addr string) (int64, error) {
-	data, err := c.get(APIBase + "/address/" + addr)
+	data, err := c.get(c.base + "/address/" + addr)
 	if err != nil {
 		return 0, err
 	}
@@ -160,7 +202,7 @@ func (c *client) addressStats(addr string) (int64, error) {
 // addressTxs fetches up to maxPages pages; truncated means more likely exist.
 func (c *client) addressTxs(addr string, maxPages int) ([]Tx, bool, error) {
 	var all []Tx
-	url := APIBase + "/address/" + addr + "/txs"
+	url := c.base + "/address/" + addr + "/txs"
 	truncated := false
 	for page := 0; page < maxPages; {
 		data, err := c.get(url)
@@ -181,7 +223,7 @@ func (c *client) addressTxs(addr string, maxPages int) ([]Tx, bool, error) {
 		}
 		last, _ := list[len(list)-1].(map[string]any)
 		txid, _ := last["txid"].(string)
-		url = APIBase + "/address/" + addr + "/txs/chain/" + txid
+		url = c.base + "/address/" + addr + "/txs/chain/" + txid
 		page++
 		if page >= maxPages {
 			truncated = true
@@ -327,12 +369,14 @@ type queued struct {
 	hasTxs     bool // Python: cached_txs is not None (an empty list still counts)
 	ancestors  map[string]bool
 	truncated  bool
+	base       int64 // depth offset of the frontier entry this came from
 }
 
 type frontierItem struct {
 	addr       string
 	receivedAt int64
 	role       string
+	base       int64 // depth of this address in the earlier run
 }
 
 type crawler struct {
@@ -346,6 +390,7 @@ type crawler struct {
 	nodes       map[string]*Node
 	nodeOrder   []string
 	depthOffset int64
+	unfinished  string // address being expanded when the run was stopped
 	exclude     map[string]bool
 }
 
@@ -461,7 +506,7 @@ var txHashRe = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 func (k *crawler) resolveSeedTx(txid string) ([]frontierItem, error) {
 	k.log.Printf("[seed-tx] resolving transaction %s ...", txid)
-	data, err := k.c.get(APIBase + "/tx/" + txid)
+	data, err := k.c.get(k.c.base + "/tx/" + txid)
 	if err != nil {
 		return nil, err
 	}
@@ -482,7 +527,7 @@ func (k *crawler) resolveSeedTx(txid string) ([]frontierItem, error) {
 	var f []frontierItem
 	for _, p := range outs {
 		k.log.Printf("  -> output: %s  (%.8f BTC)", p.addr, satToBTC(p.sat))
-		f = append(f, frontierItem{p.addr, ts, "SEED"})
+		f = append(f, frontierItem{p.addr, ts, "SEED", 0})
 	}
 	if len(f) == 0 {
 		k.log.Errorf("  [!] no spendable output addresses found in %s", txid)
@@ -501,7 +546,15 @@ func withAncestor(a map[string]bool, addr string) map[string]bool {
 	return n
 }
 
-func (k *crawler) run(frontier []frontierItem) error {
+func (k *crawler) run(frontier []frontierItem) (err error) {
+	// When the run is stopped halfway through an address, remember it: the
+	// partial result is still saved, and --resume-unexpanded expands it again.
+	current := ""
+	defer func() {
+		if current != "" && errors.Is(err, context.Canceled) {
+			k.unfinished = current
+		}
+	}()
 	var queue []queued
 	if frontier == nil {
 		seed := k.cfg.Seed
@@ -517,7 +570,7 @@ func (k *crawler) run(frontier []frontierItem) error {
 			k.log.Printf("")
 			for _, it := range f {
 				k.recordNode(it.addr, "SEED", 0, it.receivedAt, "", nil, nil, false)
-				queue = append(queue, queued{it.addr, 0, it.receivedAt, nil, false, map[string]bool{it.addr: true}, false})
+				queue = append(queue, queued{it.addr, 0, it.receivedAt, nil, false, map[string]bool{it.addr: true}, false, 0})
 			}
 		} else {
 			k.log.Printf("[seed] fetching transactions for %s ...", seed)
@@ -539,7 +592,7 @@ func (k *crawler) run(frontier []frontierItem) error {
 			if txs == nil {
 				txs = []Tx{}
 			}
-			queue = append(queue, queued{seed, 0, recv, txs, true, map[string]bool{seed: true}, truncated})
+			queue = append(queue, queued{seed, 0, recv, txs, true, map[string]bool{seed: true}, truncated, 0})
 		}
 	} else {
 		k.log.Printf("[resume] re-queuing %d frontier address(es) as new depth 0 (depth_offset=%d)\n", len(frontier), k.depthOffset)
@@ -552,7 +605,7 @@ func (k *crawler) run(frontier []frontierItem) error {
 				delete(k.visited, f.addr)
 				k.visitedN--
 			}
-			queue = append(queue, queued{f.addr, 0, f.receivedAt, nil, false, map[string]bool{f.addr: true}, false})
+			queue = append(queue, queued{f.addr, 0, f.receivedAt, nil, false, map[string]bool{f.addr: true}, false, f.base})
 		}
 	}
 
@@ -560,10 +613,13 @@ func (k *crawler) run(frontier []frontierItem) error {
 		q := queue[0]
 		queue = queue[1:]
 		addr, depth := q.addr, q.depth
+		k.depthOffset = q.base
+		current = ""
 		if k.visited[addr] || k.exclude[addr] {
 			continue
 		}
 		k.visit(addr)
+		current = addr
 		w := k.cfg.WindowDays * day
 		lo, hi := q.receivedAt-w, q.receivedAt+w
 		switch k.cfg.Direction {
@@ -701,7 +757,7 @@ func (k *crawler) run(frontier []frontierItem) error {
 						k.log.Printf("  [change] %s flagged as change candidate (%s), not expanding", a, reason)
 						continue
 					}
-					queue = append(queue, queued{a, depth + 1, ts, otxs, has, newAnc, trunc})
+					queue = append(queue, queued{a, depth + 1, ts, otxs, has, newAnc, trunc, q.base})
 				}
 			}
 			if (k.cfg.Direction == "backward" || k.cfg.Direction == "both") && isRecipient {
@@ -724,7 +780,7 @@ func (k *crawler) run(frontier []frontierItem) error {
 						continue
 					}
 					k.recordNode(a, "PATH", depth+1, ts, "", hh.dSend, hh.dRecv, false)
-					queue = append(queue, queued{a, depth + 1, ts, itxs, has, newAnc, trunc})
+					queue = append(queue, queued{a, depth + 1, ts, itxs, has, newAnc, trunc, q.base})
 				}
 			}
 		}
@@ -797,6 +853,9 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 	if len(k.nodes) == 0 {
 		return []frontierItem{}, nil
 	}
+	if k.cfg.ResumeUnexpanded {
+		return k.unexpandedFrontier(func(r *pycsv.Row) bool { return true }), nil
+	}
 	var deepest int64 = -1 << 62
 	for _, n := range k.nodes {
 		if n.MinDepth > deepest {
@@ -807,7 +866,7 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 	for _, a := range k.nodeOrder {
 		if n := k.nodes[a]; n.MinDepth == deepest {
 			recv, _ := n.ReceivedAt.(int64)
-			frontier = append(frontier, frontierItem{a, recv, n.Role})
+			frontier = append(frontier, frontierItem{a, recv, n.Role, deepest})
 		}
 	}
 	k.depthOffset = deepest
@@ -828,7 +887,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	}
 	k := &crawler{
 		cfg: cfg, log: log,
-		c:       &client{http: &http.Client{Timeout: 30 * time.Second}, sleep: cfg.RateSleep, log: log, ctx: ctx},
+		c:       &client{base: apiBaseFor(cfg.APIBase), http: &http.Client{Timeout: 30 * time.Second}, sleep: cfg.RateSleep, floor: cfg.RateSleep, log: log, ctx: ctx},
 		visited: map[string]bool{}, hubCache: map[string]hubResult{}, nodes: map[string]*Node{}, exclude: map[string]bool{},
 	}
 	for _, a := range cfg.Exclude {
@@ -850,7 +909,10 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	crawlErr := k.run(frontier)
 	stopped := errors.Is(crawlErr, context.Canceled) || errors.Is(crawlErr, context.DeadlineExceeded)
 	if crawlErr != nil && !stopped {
-		if errors.Is(crawlErr, ErrFetchFailed) {
+		if errors.Is(crawlErr, errBadRequest) {
+			log.Errorf("\n[!] FATAL: %v", crawlErr)
+			log.Errorf("    Check the seed: it should be a Bitcoin address or a 64-character transaction hash.")
+		} else if errors.Is(crawlErr, ErrFetchFailed) {
 			log.Errorf("\n[!] FATAL: %v", crawlErr)
 			log.Errorf("    The seed address could not be fetched -- this is NOT the same as 'no transactions.' Try raising --rate-sleep, waiting a bit, or checking your network/Blockstream's status before retrying.")
 		}
@@ -936,6 +998,9 @@ func (k *crawler) write(interrupted bool) error {
 	if err := pycsv.WriteFile(cfg.NodesOut, nodeFields, nrows); err != nil {
 		return err
 	}
+	if err := crawl.WriteUnfinished(cfg.NodesOut, k.unfinished); err != nil {
+		return err
+	}
 	inWin, changed := 0, 0
 	for _, r := range k.rows {
 		if b, _ := r.Get("in_window").(bool); b {
@@ -989,6 +1054,8 @@ var Options = []crawl.Opt{
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
 	{Name: "--resume-from-nodes", Kind: "str"},
 	{Name: "--resume-from-edges", Kind: "str"},
+	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level"},
+	{Name: "--api-base", Kind: "str", Help: "Bitcoin data source: blockstream (default), mempool, or the URL of an Esplora API"},
 }
 
 // ConfigFrom converts parsed arguments into a Config.
@@ -999,6 +1066,68 @@ func ConfigFrom(a crawl.Args) Config {
 		Direction: a.Str("--direction"), AnchorDate: a.Str("--anchor-date"), StartDate: a.Str("--start-date"),
 		NoHubDetection: a.Flag("--no-hub-detection"), HubFanoutThreshold: a.Int("--hub-fanout-threshold"),
 		HubScanMaxPages: a.Int("--hub-scan-max-pages"), LabelCSV: a.Str("--label-csv"),
-		ResumeFromNodes: a.Str("--resume-from-nodes"), ResumeFromEdges: a.Str("--resume-from-edges"),
+		ResumeFromNodes: a.Str("--resume-from-nodes"), ResumeFromEdges: a.Str("--resume-from-edges"), ResumeUnexpanded: a.Flag("--resume-unexpanded"),
+		APIBase: a.Str("--api-base"),
 	}
+}
+
+// unexpandedFrontier is the --resume-unexpanded frontier: every address the
+// earlier run found but never expanded (for example because it was stopped or
+// hit --max-addresses), each continuing from its own depth. Hubs stay frozen;
+// addresses that failed to fetch are retried.
+func (k *crawler) unexpandedFrontier(isExpansion func(*pycsv.Row) bool) []frontierItem {
+	// An address the earlier run was stopped in the middle of is expanded
+	// again from scratch, so its partial rows go.
+	// Addresses only that one had found are forgotten too: expanding it
+	// again finds them, as an uninterrupted run would have.
+	unfinished := crawl.ReadUnfinished(k.cfg.ResumeFromNodes)
+	if _, known := k.nodes[unfinished]; unfinished != "" && known {
+		kept := k.rows[:0]
+		found, stillSeen := map[string]bool{}, map[string]bool{}
+		for _, r := range k.rows {
+			if isExpansion(r) && r.String("node_address") == unfinished {
+				found[r.String("from")], found[r.String("to")] = true, true
+				continue
+			}
+			kept = append(kept, r)
+			stillSeen[r.String("from")], stillSeen[r.String("to")] = true, true
+		}
+		k.rows = kept
+		order := k.nodeOrder[:0]
+		for _, a := range k.nodeOrder {
+			if a != unfinished && found[a] && !stillSeen[a] {
+				delete(k.nodes, a)
+				if k.visited[a] {
+					delete(k.visited, a)
+					k.visitedN--
+				}
+				continue
+			}
+			order = append(order, a)
+		}
+		k.nodeOrder = order
+	}
+	expanded := map[string]bool{}
+	for _, r := range k.rows {
+		if isExpansion(r) {
+			expanded[r.String("node_address")] = true
+		}
+	}
+	frontier := []frontierItem{}
+	k.depthOffset = -1
+	for _, a := range k.nodeOrder {
+		n := k.nodes[a]
+		if expanded[a] || n.Role == "HUB_TERMINAL" || n.ChangeCandidate == true {
+			continue // change outputs are never expanded, by design
+		}
+		recv, _ := n.ReceivedAt.(int64)
+		frontier = append(frontier, frontierItem{a, recv, n.Role, n.MinDepth})
+		if k.depthOffset < 0 || n.MinDepth < k.depthOffset {
+			k.depthOffset = n.MinDepth
+		}
+	}
+	if k.depthOffset < 0 {
+		k.depthOffset = 0
+	}
+	return frontier
 }

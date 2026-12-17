@@ -46,6 +46,7 @@ type Config struct {
 	TerminalMode       string // leaf | inbound_only
 	ResumeFromNodes    string
 	ResumeFromEdges    string
+	ResumeUnexpanded   bool
 	ReexpandHubs       bool
 	LabelCSV           string
 }
@@ -111,11 +112,12 @@ func tsOf(t Tx) int64 {
 }
 
 type client struct {
-	http  *http.Client
-	key   string
-	sleep float64
-	log   crawl.Log
-	ctx   context.Context
+	lastAPIError string // the last refusal from Etherscan, e.g. "Invalid API Key"
+	http         *http.Client
+	key          string
+	sleep        float64
+	log          crawl.Log
+	ctx          context.Context
 }
 
 func (c *client) get(params url.Values) (map[string]any, error) {
@@ -164,6 +166,7 @@ func (c *client) txlist(address string) ([]Tx, error) {
 		if data["status"] != "1" {
 			msg, _ := data["message"].(string)
 			if msg != "No transactions found" {
+				c.lastAPIError = fmt.Sprint(data["result"])
 				c.log.Errorf("  [!] API message for %s: %s -> %v", address, msg, data["result"])
 			}
 			break
@@ -292,6 +295,7 @@ type frontierItem struct {
 	addr       string
 	receivedAt int64
 	role       string
+	base       int64 // depth of this address in the earlier run
 }
 
 type queued struct {
@@ -300,6 +304,7 @@ type queued struct {
 	receivedAt int64
 	txs        []Tx
 	hasTxs     bool
+	base       int64 // depth offset of the frontier entry this came from
 }
 
 type crawler struct {
@@ -315,6 +320,7 @@ type crawler struct {
 	nodes       map[string]*Node
 	nodeOrder   []string
 	depthOffset int64
+	unfinished  string // address being expanded when the run was stopped
 	exclude     map[string]bool
 }
 
@@ -469,7 +475,15 @@ func (k *crawler) window(receivedAt int64) (int64, int64) {
 	return receivedAt - w, receivedAt + w
 }
 
-func (k *crawler) run(frontier []frontierItem) error {
+func (k *crawler) run(frontier []frontierItem) (err error) {
+	// When the run is stopped halfway through an address, remember it: the
+	// partial result is still saved, and --resume-unexpanded expands it again.
+	current := ""
+	defer func() {
+		if current != "" && errors.Is(err, context.Canceled) {
+			k.unfinished = current
+		}
+	}()
 	seed := strings.ToLower(k.cfg.Seed)
 	var queue []queued
 	forced := map[string]bool{}
@@ -482,13 +496,16 @@ func (k *crawler) run(frontier []frontierItem) error {
 		if err := crawl.Sleep(k.c.ctx, k.cfg.RateSleep); err != nil {
 			return err
 		}
+		if len(txs) == 0 && k.c.lastAPIError != "" {
+			return fmt.Errorf("Etherscan refused the seed lookup: %s", k.c.lastAPIError)
+		}
 		recv, source, err := determineSeedReceivedAt(seed, txs, k.cfg.AnchorDate, k.cfg.StartDate, k.log)
 		if err != nil {
 			return err
 		}
 		k.log.Printf("[anchor] seed received_at = %s  (%s)\n", crawl.ISO(recv), source)
 		k.recordNode(seed, "SEED", 0, recv, nil, "", nil, nil)
-		queue = append(queue, queued{seed, 0, recv, txs, true})
+		queue = append(queue, queued{seed, 0, recv, txs, true, 0})
 	} else {
 		k.log.Printf("[resume] re-queuing %d frontier address(es) as new depth 0 (depth_offset=%d)\n", len(frontier), k.depthOffset)
 		for _, f := range frontier {
@@ -501,7 +518,7 @@ func (k *crawler) run(frontier []frontierItem) error {
 			if f.role == "HUB_TERMINAL" {
 				forced[a] = true
 			}
-			queue = append(queue, queued{a, 0, f.receivedAt, nil, false})
+			queue = append(queue, queued{a, 0, f.receivedAt, nil, false, f.base})
 		}
 	}
 
@@ -509,10 +526,13 @@ func (k *crawler) run(frontier []frontierItem) error {
 		q := queue[0]
 		queue = queue[1:]
 		addr, depth := q.addr, q.depth
+		k.depthOffset = q.base
+		current = ""
 		if k.visited[addr] || k.exclude[addr] {
 			continue
 		}
 		k.visit(addr)
+		current = addr
 
 		if forced[addr] {
 			delete(k.hubCache, addr)
@@ -589,7 +609,7 @@ func (k *crawler) run(frontier []frontierItem) error {
 					continue
 				}
 				k.recordNode(newAddr, "PATH", depth+1, ts, h.isContract, "", h.dSend, h.dRecv)
-				queue = append(queue, queued{newAddr, depth + 1, ts, nil, false})
+				queue = append(queue, queued{newAddr, depth + 1, ts, nil, false, q.base})
 			}
 		}
 	}
@@ -673,6 +693,9 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 	if len(k.nodes) == 0 {
 		return []frontierItem{}, nil
 	}
+	if k.cfg.ResumeUnexpanded {
+		return k.unexpandedFrontier(func(r *pycsv.Row) bool { return r.String("edge_relation") == "expansion" }), nil
+	}
 	var deepest int64 = -1 << 62
 	for _, n := range k.nodes {
 		if n.MinDepth > deepest {
@@ -684,7 +707,7 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 		n := k.nodes[a]
 		if n.MinDepth == deepest {
 			recv, _ := n.ReceivedAt.(int64)
-			frontier = append(frontier, frontierItem{n.Address, recv, n.Role})
+			frontier = append(frontier, frontierItem{n.Address, recv, n.Role, deepest})
 		}
 	}
 	k.depthOffset = deepest
@@ -808,6 +831,9 @@ func (k *crawler) write() error {
 	if err := pycsv.WriteFile(cfg.NodesOut, nodeFields, nrows); err != nil {
 		return err
 	}
+	if err := crawl.WriteUnfinished(cfg.NodesOut, k.unfinished); err != nil {
+		return err
+	}
 	for _, r := range k.rows {
 		if b, _ := r.Get("in_window").(bool); b {
 			inWin++
@@ -847,6 +873,7 @@ var Options = []crawl.Opt{
 	{Name: "--terminal-mode", Kind: "str", Default: "leaf", Choices: []string{"leaf", "inbound_only"}},
 	{Name: "--resume-from-nodes", Kind: "str"},
 	{Name: "--resume-from-edges", Kind: "str"},
+	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level"},
 	{Name: "--reexpand-hubs", Kind: "flag"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
 }
@@ -858,7 +885,68 @@ func ConfigFrom(a crawl.Args) Config {
 		RateSleep: a.Float("--rate-sleep"), Out: a.Str("--out"), NodesOut: a.Str("--nodes-out"), Exclude: a.List("--exclude"),
 		WindowDays: int64(a.Int("--window-days")), Direction: a.Str("--direction"), AnchorDate: a.Str("--anchor-date"),
 		StartDate: a.Str("--start-date"), NoHubDetection: a.Flag("--no-hub-detection"), HubFanoutThreshold: a.Int("--hub-fanout-threshold"),
-		TerminalMode: a.Str("--terminal-mode"), ResumeFromNodes: a.Str("--resume-from-nodes"), ResumeFromEdges: a.Str("--resume-from-edges"),
+		TerminalMode: a.Str("--terminal-mode"), ResumeFromNodes: a.Str("--resume-from-nodes"), ResumeFromEdges: a.Str("--resume-from-edges"), ResumeUnexpanded: a.Flag("--resume-unexpanded"),
 		ReexpandHubs: a.Flag("--reexpand-hubs"), LabelCSV: a.Str("--label-csv"),
 	}
+}
+
+// unexpandedFrontier is the --resume-unexpanded frontier: every address the
+// earlier run found but never expanded (for example because it was stopped or
+// hit --max-addresses), each continuing from its own depth. Hubs stay frozen;
+// addresses that failed to fetch are retried.
+func (k *crawler) unexpandedFrontier(isExpansion func(*pycsv.Row) bool) []frontierItem {
+	// An address the earlier run was stopped in the middle of is expanded
+	// again from scratch, so its partial rows go.
+	// Addresses only that one had found are forgotten too: expanding it
+	// again finds them, as an uninterrupted run would have.
+	unfinished := crawl.ReadUnfinished(k.cfg.ResumeFromNodes)
+	if _, known := k.nodes[unfinished]; unfinished != "" && known {
+		kept := k.rows[:0]
+		found, stillSeen := map[string]bool{}, map[string]bool{}
+		for _, r := range k.rows {
+			if isExpansion(r) && r.String("node_address") == unfinished {
+				found[r.String("from")], found[r.String("to")] = true, true
+				continue
+			}
+			kept = append(kept, r)
+			stillSeen[r.String("from")], stillSeen[r.String("to")] = true, true
+		}
+		k.rows = kept
+		order := k.nodeOrder[:0]
+		for _, a := range k.nodeOrder {
+			if a != unfinished && found[a] && !stillSeen[a] {
+				delete(k.nodes, a)
+				if k.visited[a] {
+					delete(k.visited, a)
+					k.visitedN--
+				}
+				continue
+			}
+			order = append(order, a)
+		}
+		k.nodeOrder = order
+	}
+	expanded := map[string]bool{}
+	for _, r := range k.rows {
+		if isExpansion(r) {
+			expanded[r.String("node_address")] = true
+		}
+	}
+	frontier := []frontierItem{}
+	k.depthOffset = -1
+	for _, a := range k.nodeOrder {
+		n := k.nodes[a]
+		if expanded[a] || n.Role == "HUB_TERMINAL" {
+			continue
+		}
+		recv, _ := n.ReceivedAt.(int64)
+		frontier = append(frontier, frontierItem{a, recv, n.Role, n.MinDepth})
+		if k.depthOffset < 0 || n.MinDepth < k.depthOffset {
+			k.depthOffset = n.MinDepth
+		}
+	}
+	if k.depthOffset < 0 {
+		k.depthOffset = 0
+	}
+	return frontier
 }

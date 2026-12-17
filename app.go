@@ -125,6 +125,13 @@ type eventWriter struct {
 	buf  strings.Builder
 	stop chan struct{}
 	done chan struct{}
+	seq  int // events sent; the page puts them back in order
+}
+
+// LogChunk is one "crawl:log" event.
+type LogChunk struct {
+	Seq  int    `json:"seq"`
+	Text string `json:"text"`
 }
 
 func newEventWriter(ctx context.Context) *eventWriter {
@@ -159,7 +166,8 @@ func (w *eventWriter) flush() {
 	w.buf.Reset()
 	w.mu.Unlock()
 	if s != "" {
-		runtime.EventsEmit(w.ctx, "crawl:log", s)
+		w.seq++
+		runtime.EventsEmit(w.ctx, "crawl:log", LogChunk{w.seq, s})
 	}
 }
 
@@ -173,6 +181,7 @@ type CrawlDone struct {
 	Have    bool   `json:"have"`
 	Stopped bool   `json:"stopped"`
 	Error   string `json:"error"`
+	Logs    int    `json:"logs"` // how many "crawl:log" events came before this one
 }
 
 // StartCrawl runs the eth or btc crawler in the background with the given
@@ -221,7 +230,7 @@ func (a *App) StartCrawl(chain string, args []string, apiKey string) error {
 		started := time.Now()
 		err := run(ctx, crawl.Log{Out: w, Err: w})
 		w.Close()
-		d := CrawlDone{Edges: out, Nodes: nodes}
+		d := CrawlDone{Edges: out, Nodes: nodes, Logs: w.seq}
 		if st, e := os.Stat(out); e == nil && st.ModTime().After(started.Add(-time.Second)) {
 			d.Have = true
 		}

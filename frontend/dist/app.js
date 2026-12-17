@@ -1353,13 +1353,17 @@ function crawlArgs(dir) {
   const v = (id) => $(id).value.trim();
   if (chain === 'eth') A.push('--api-key', v('cKey') ? '__KEY__' : 'YOUR_ETHERSCAN_KEY');
   const resume = $('cResume').checked && lastRun && lastRun.chain === chain;
-  if (resume) A.push('--resume-from-nodes', lastRun.nodes, '--resume-from-edges', lastRun.edges);
+  // Continuing picks up every address the last run found but didn't expand,
+  // and "Max addresses" counts new ones (the crawler's cap includes the old ones).
+  if (resume) A.push('--resume-from-nodes', lastRun.nodes, '--resume-from-edges', lastRun.edges, '--resume-unexpanded');
   else A.push('--seed', v('cSeed') || 'SEED_ADDRESS');
-  A.push('--depth', v('cDepth') || '3', '--max-addresses', v('cMax') || '150', '--window-days', v('cWin') || '270', '--direction', $('cDir').value);
+  const maxA = (+v('cMax') || 150) + (resume ? lastRun.count || 0 : 0);
+  A.push('--depth', v('cDepth') || '3', '--max-addresses', String(maxA), '--window-days', v('cWin') || '270', '--direction', $('cDir').value);
   if (v('cStart')) A.push('--start-date', v('cStart'));
   if (v('cAnchor')) A.push('--anchor-date', v('cAnchor'));
   if (v('cHub')) A.push('--hub-fanout-threshold', v('cHub'));
   A.push('--rate-sleep', v('cSleep') || (chain === 'eth' ? '0.35' : '0.5'));
+  if (chain === 'btc' && $('cSrc').value !== 'blockstream') A.push('--api-base', $('cSrc').value);
   const ex = v('cExclude').split(/[\s,]+/).filter(Boolean); if (ex.length) A.push('--exclude', ...ex);
   const pre = dir ? dir + '/' : '';
   A.push('--out', pre + chain + '_graph.csv', '--nodes-out', pre + chain + '_nodes_out.csv');
@@ -1370,6 +1374,7 @@ const shq = (s) => (/^[\w./:@=~-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''"
 function updateCmd() {
   const chain = $('cChain').value;
   $('cKeyRow').style.display = chain === 'eth' ? '' : 'none';
+  $('cSrcRow').style.display = chain === 'btc' ? '' : 'none';
   $('cResumeRow').style.display = lastRun && lastRun.chain === chain ? '' : 'none';
   const args = crawlArgs(null).map((a) => (a === '__KEY__' ? '"$ETHERSCAN_KEY"' : shq(a)));
   $('cCmd').textContent = 'graph-viewer ' + chain + ' ' + args.join(' ');
@@ -1378,6 +1383,7 @@ function openCrawler(chain, seed) {
   if (chain) $('cChain').value = chain;
   if (seed) $('cSeed').value = seed;
   if (!$('cKey').value) $('cKey').value = store.get('ethKey', '');
+  $('cSrc').value = store.get('btcSrc', 'blockstream');
   $('cRemember').checked = !!store.get('ethKey', '');
   $('cAddRow').style.display = graph && graph.order ? '' : 'none';
   updateCmd();
@@ -1395,16 +1401,33 @@ function log(t) { const l = $('cLog'); l.style.display = ''; l.textContent += t;
 // background, streams its output as "crawl:log" events and ends with "crawl:done".
 let crawlEnd = null;
 if (GV.native) {
-  GV.on('crawl:log', log);
-  GV.on('crawl:done', (d) => { if (crawlEnd) crawlEnd(d); });
+  // Events can arrive out of order, so chunks carry a number and "done" says
+  // how many there were; the end waits until all of them are shown.
+  let got = 0, pending = new Map(), doneMsg = null;
+  const drain = () => {
+    while (pending.has(got + 1)) { log(pending.get(got + 1)); pending.delete(++got); }
+    if (doneMsg && got >= doneMsg.logs) { const d = doneMsg; doneMsg = null; got = 0; pending = new Map(); if (crawlEnd) crawlEnd(d); }
+  };
+  GV.on('crawl:log', (c) => { pending.set(c.seq, c.text); drain(); });
+  GV.on('crawl:done', (d) => {
+    doneMsg = d; drain();
+    setTimeout(() => { if (doneMsg === d) { for (const k of [...pending.keys()].sort((a, b) => a - b)) log(pending.get(k)); got = d.logs; pending = new Map(); drain(); } }, 2000);
+  });
 }
 async function runCrawler() {
   const chain = $('cChain').value;
   const resume = $('cResume').checked && lastRun && lastRun.chain === chain;
-  if (!$('cSeed').value.trim() && !resume) { $('cSeed').focus(); toast('Enter a seed address or transaction'); return; }
+  const seed = $('cSeed').value.trim();
+  if (!seed && !resume) { $('cSeed').focus(); toast('Enter a seed address or transaction'); return; }
+  if (!resume) {
+    const ok = chain === 'eth' ? /^0x[0-9a-fA-F]{40}$/.test(seed) : /^([13][1-9A-HJ-NP-Za-km-z]{25,34}|(bc1|tb1)[02-9ac-hj-np-z]{8,87}|[0-9a-fA-F]{64})$/.test(seed);
+    if (!ok) { $('cSeed').focus(); toast(chain === 'eth' ? 'That is not an Ethereum address (0x followed by 40 hex characters)' : 'That is not a Bitcoin address or transaction hash'); return; }
+  }
+  for (const id of ['cStart', 'cAnchor']) if ($(id).value.trim() && !/^\d{4}-\d{2}-\d{2}$/.test($(id).value.trim())) { $(id).focus(); toast('Write dates as YYYY-MM-DD'); return; }
   const key = $('cKey').value.trim();
   if (chain === 'eth' && !key) { $('cKey').focus(); toast('The Ethereum crawler needs an Etherscan API key'); return; }
   store.set('ethKey', $('cRemember').checked ? key : '');
+  store.set('btcSrc', $('cSrc').value);
   $('cLog').textContent = '';
   const setRun = (on) => { $('cRun').textContent = on ? 'Stop' : 'Run crawler'; $('cRun').classList.toggle('danger', on); };
   try {
@@ -1425,6 +1448,8 @@ async function runCrawler() {
         let text = ''; try { text = await GV.app.ReadTextFile(f); } catch { continue; }
         const rows = R.parseCsv(text); if (rows.length) files.push({ name: f.split('/').pop(), rows, map: R.guessMapping(rows[0], f) });
       }
+      lastRun.count = files[1] ? files[1].rows.length - 1 : 0;
+      store.set('lastRun', JSON.stringify(lastRun));
       const g = R.readCsvs(files);
       if (!g.nodes.length) { log('The crawl found no transactions in the time window.\n'); return; }
       merge(g, chain.toUpperCase() + ' crawl', $('cAdd').checked && graph && graph.order ? 'add' : 'replace');

@@ -339,11 +339,12 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
         <label class="fl">Anchor date (YYYY-MM-DD)<input id="cAnchor" placeholder="optional"></label>
         <label class="fl">Hub fan-out threshold<input id="cHub" type="number" min="1" placeholder="50"></label>
         <label class="fl">Seconds between API calls<input id="cSleep" type="number" min="0" step="0.05" placeholder="ETH 0.35 / BTC 0.5"></label>
+        <label class="fl" id="cSrcRow">Bitcoin data source<select id="cSrc"><option value="blockstream">Blockstream</option><option value="mempool">mempool.space</option></select></label>
       </div>
       <label class="fl">Addresses never to expand<textarea id="cExclude" rows="2" placeholder="Separate with spaces or commas"></textarea></label>
     </details>
     <label class="cb"><input type="checkbox" id="cLabels" checked> Pass the labels in this graph to the crawler (--label-csv)</label>
-    <label class="cb" id="cResumeRow"><input type="checkbox" id="cResume"> Continue the last crawl instead of a new seed</label>
+    <label class="cb" id="cResumeRow"><input type="checkbox" id="cResume"> Continue the last crawl: expand what it found but did not reach (Max addresses then counts new ones)</label>
     <label class="cb" id="cAddRow"><input type="checkbox" id="cAdd" checked> Add the results to the open graph</label>
     <p class="small">The crawlers are built into this app, so nothing else needs installing. Bitcoin uses the free Blockstream API; Ethereum needs a free Etherscan API key. Results are saved in <code id="cRunsDir">~/.graph-viewer/runs</code>.</p>
     <details class="adv"><summary>Same crawl from a terminal</summary><pre class="cmd" id="cCmd"></pre><div class="row"><button class="btn sm" id="cCopy">Copy command</button><button class="btn sm" id="cCopyLabels">Copy labels.csv</button></div></details>

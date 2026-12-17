@@ -4,9 +4,11 @@ package crawl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -323,4 +325,26 @@ func Parse(prog string, argv []string, opts []Opt) (Args, error) {
 		}
 	}
 	return out, nil
+}
+
+// WriteUnfinished records, next to a nodes CSV, the address a stopped run was
+// in the middle of ("<nodes>.unfinished"), or removes a stale record.
+func WriteUnfinished(nodesPath, addr string) error {
+	p := nodesPath + ".unfinished"
+	if addr == "" {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return os.WriteFile(p, []byte(addr+"\n"), 0o644)
+}
+
+// ReadUnfinished returns the address recorded by WriteUnfinished, or "".
+func ReadUnfinished(nodesPath string) string {
+	b, err := os.ReadFile(nodesPath + ".unfinished")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }

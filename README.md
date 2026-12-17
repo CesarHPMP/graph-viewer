@@ -43,7 +43,9 @@ Debian/Ubuntu it's in the `libwebkit2gtk-4.1-0` package (Debian 12+, Ubuntu
 In the app, click **Run a crawler**, pick the chain, paste a seed address (or a
 Bitcoin transaction hash) and press **Run crawler**. Results load straight
 into the graph and are saved in `~/.graph-viewer/runs/`. **Stop** keeps what
-was found so far, and **Continue the last crawl** resumes it deeper.
+was found so far, and **Continue the last crawl** picks up every address it
+found but didn't get to, including the one it was in the middle of. Stopping
+and continuing gives the same graph as one uninterrupted crawl.
 
 The same crawlers also run in a terminal, through either the app binary or
 the standalone `gv-crawl` (a static binary that runs on any Linux):
@@ -56,11 +58,21 @@ graph-viewer eth --help
 
 The options and output CSVs (`*_graph.csv`, `*_nodes_out.csv`) are the same
 as the original Python crawlers. Anything written for those files, such as
-resume runs, label CSVs or Maltego imports, keeps working.
+resume runs, label CSVs or Maltego imports, keeps working. A few options are
+new in the Go version:
+
+- `--resume-unexpanded` (with `--resume-from-nodes/-edges`) continues from
+  every address the earlier run found but didn't expand, not only its
+  deepest level. A stopped run leaves a `*_nodes_out.csv.unfinished` file
+  naming the address it was in the middle of, which this redoes in full.
+- `--api-base` (Bitcoin) picks the API: `blockstream` (default), `mempool`
+  for mempool.space, or the URL of any Esplora server, such as your own.
 
 Etherscan's free tier allows about 3 calls a second, so the app waits 0.35 s
-between Ethereum calls by default. Blockstream rate-limits busy clients, and
-the Bitcoin crawler backs off and retries by itself.
+between Ethereum calls by default. Blockstream and mempool.space rate-limit
+busy clients: the Bitcoin crawler then waits longer between calls, retries,
+and speeds up again once the limits stop. If one service keeps refusing you,
+switch to the other under **Bitcoin data source**.
 
 If you tick **Remember the key**, your Etherscan key is stored only in the
 app's local storage on your computer. It's never written to logs or result
