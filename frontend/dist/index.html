@@ -137,6 +137,7 @@ dialog form{display:flex;flex-direction:column;max-height:90dvh}
 #unpinAll{margin-top:6px}
 .dates{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .dates input{min-height:34px;border:1px solid var(--line);background:var(--field);border-radius:8px;padding:0 6px;font-size:13px}
+#amtFilter select{margin-top:6px}
 #amtFilter input{min-height:34px;border:1px solid var(--line);background:var(--field);border-radius:8px;padding:0 10px;font-size:14px}
 .path{list-style:none;margin:8px 0;padding:0}
 .path li{position:relative;padding-left:18px}
@@ -223,7 +224,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <label for="minDeg" class="small" id="minDegL">Minimum links: 0</label>
       <input type="range" id="minDeg" min="0" max="20" value="0">
       <label class="check"><input type="checkbox" id="bundleAuto" checked> Bundle big fan-outs</label>
-      <div id="amtFilter" hidden><label class="fl">Hide links below this amount<input type="number" id="minAmt" min="0" step="any" placeholder="e.g. 0.001" inputmode="decimal"></label></div>
+      <div id="amtFilter" hidden><label class="fl">Hide links below this amount<input type="number" id="minAmt" min="0" step="any" placeholder="e.g. 0.001" inputmode="decimal"></label><select id="amtUnit" aria-label="Unit of the minimum" hidden></select></div>
       <div id="dateFilter" hidden><div class="dates"><label class="fl">Links from<input type="date" id="dFrom"></label><label class="fl">to<input type="date" id="dTo"></label></div><button class="btn sm" id="dReset" type="button">All dates</button></div>
       <h2>Layout</h2>
       <div class="lay" id="layouts">

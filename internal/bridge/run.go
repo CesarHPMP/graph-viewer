@@ -15,8 +15,9 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 )
 
-// TxPattern matches the transaction hashes the explorers take.
-var TxPattern = regexp.MustCompile(`^(0x[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{80,90})$`)
+// TxPattern matches the transaction hashes the explorers take: EVM (0x…),
+// Tron (the same 64 hex digits without 0x) and Solana.
+var TxPattern = regexp.MustCompile(`^((0x)?[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{80,90})$`)
 
 // Run looks up the transactions and, with an audit folder, records every call
 // and keeps the answers as evidence there, writing bridge.json next to the log.

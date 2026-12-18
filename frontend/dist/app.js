@@ -21,6 +21,7 @@ let hiddenTypes = new Set(), hiddenNodes = new Set();
 let selected = null, selectedEdge = null, hovered = null, focusSet = null, activeDeg = 0, labelSet = null;
 // linkShown: whether a single link passes the amount and date filters.
 let linkShown = () => true;
+const minByUnit = new Map(); // unit -> the amount filter's minimum for links in it
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
 let bundles = new Map(), leavesOf = new Map(), expandedHubs = new Set(), forcedHubs = new Set();
@@ -335,32 +336,44 @@ function groupParallel() {
     a.pn = g && g.n ? g.n : 0; a.plabel = g && g.plabel ? g.plabel : undefined; a.pdup = g && g.dup ? g.dup : undefined;
     return a;
   }, { attributes: ['pn', 'plabel', 'pdup'] });
-  // link width from the amount it carries (summed for grouped links), on a log scale
-  // A bundle of parallel links counts the sum of its amounts.
+  // link width from the amount it carries (summed for grouped links), on a log
+  // scale within its unit: 10,000 USDT and 5 ETH are not compared.
+  // A bundle of parallel links counts the sum of its amounts in the lead's unit.
   const amtOf = (e, a) => {
     const list = parallel.get(e);
     if (!list) return a.amt;
     let v = 0, any = false;
     for (const x of list) {
-      const m = graph.getEdgeAttribute(x, 'amt');
-      if (m > 0) { v += m; any = true; }
+      const b = graph.getEdgeAttributes(x);
+      if (b.amt > 0 && b.unit === a.unit) { v += b.amt; any = true; }
     }
     return any ? v : NaN;
   };
-  let lo = Infinity, hi = -Infinity;
-  graph.forEachEdge((e, a) => { if (a.pdup) return; const v = amtOf(e, a); if (v > 0) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
-  const L0 = Math.log(lo), span = Math.log(hi) - L0;
+  const range = new Map(); // unit -> [log of the smallest, log of the largest]
+  graph.forEachEdge((e, a) => {
+    const v = a.pdup ? NaN : amtOf(e, a);
+    if (!(v > 0)) return;
+    const r = range.get(a.unit) || [Infinity, -Infinity];
+    range.set(a.unit, [Math.min(r[0], Math.log(v)), Math.max(r[1], Math.log(v))]);
+  });
   graph.updateEachEdgeAttributes((e, a) => {
     const v = a.pdup ? NaN : amtOf(e, a);
-    a.w = v > 0 && span > 0 ? 0.7 + 5.3 * ((Math.log(v) - L0) / span) : v > 0 ? 2 : 0;
+    const [L0, L1] = range.get(a.unit) || [0, 0];
+    a.w = v > 0 && L1 > L0 ? 0.7 + 5.3 * ((Math.log(v) - L0) / (L1 - L0)) : v > 0 ? 2 : 0;
     return a;
   }, { attributes: ['w'] });
 }
 
 // Amount and date carried by each link, read from its value and properties.
+const AMT = /^\s*(-?\d+(?:\.\d+)?(?:e-?\d+)?)\s*([A-Za-z]{0,6})\s*$/;
 function parseAmt(v) {
-  const m = String(v ?? '').replace(/,/g, '').match(/^\s*(-?\d+(?:\.\d+)?(?:e-?\d+)?)\s*[A-Za-z]{0,6}\s*$/);
+  const m = String(v ?? '').replace(/,/g, '').match(AMT);
   return m ? parseFloat(m[1]) : NaN;
+}
+// The unit after an amount, such as ETH in "1.5 ETH"; '' when there is none.
+function amtUnit(v) {
+  const m = String(v ?? '').replace(/,/g, '').match(AMT);
+  return m ? m[2].toUpperCase() : '';
 }
 function parseTime(v) {
   const s = String(v ?? '').trim();
@@ -372,12 +385,13 @@ function parseTime(v) {
 }
 function measureFlow() {
   let amt = false, t0 = Infinity, t1 = -Infinity;
+  const units = new Set();
   graph.updateEachEdgeAttributes((e, a) => {
     // The exact total when the link has one; the label may be rounded.
     const tv = (a.p || []).find((p) => /^(total )?value|amount$/i.test(p[0]));
-    a.amt = tv ? parseAmt(tv[1]) : NaN;
-    if (isNaN(a.amt)) a.amt = parseAmt(a.label);
-    if (a.amt > 0) amt = true;
+    const src = tv && !isNaN(parseAmt(tv[1])) ? tv[1] : a.label;
+    a.amt = parseAmt(src); a.unit = amtUnit(src);
+    if (a.amt > 0) { amt = true; units.add(a.unit); }
     let lo = Infinity, hi = -Infinity;
     for (const p of a.p || []) {
       if (!/date|time|seen|block time/i.test(p[0])) continue;
@@ -387,11 +401,17 @@ function measureFlow() {
     a.t0 = lo === Infinity ? NaN : lo; a.t1 = hi === -Infinity ? NaN : hi;
     if (!isNaN(a.t0)) { t0 = Math.min(t0, a.t0); t1 = Math.max(t1, a.t1); }
     return a;
-  }, { attributes: ['amt', 't0', 't1'] });
+  }, { attributes: ['amt', 'unit', 't0', 't1'] });
   const hadDates = !isNaN(flow.t0);
   flow = { amt, t0: t0 === Infinity ? NaN : t0, t1: t1 === -Infinity ? NaN : t1 };
   $('amtFilter').hidden = !amt; $('widthAmtL').hidden = !amt;
-  if (!amt) $('minAmt').value = '';
+  // One minimum per unit: a dust limit in USDT must not hide ETH links.
+  const sel = $('amtUnit'), keep = sel.value;
+  sel.innerHTML = [...units].sort().map((u) => `<option value="${esc(u)}">${esc(u || 'no unit')}</option>`).join('');
+  sel.hidden = units.size < 2;
+  if (units.has(keep)) sel.value = keep;
+  for (const u of minByUnit.keys()) if (!units.has(u)) minByUnit.delete(u);
+  $('minAmt').value = minByUnit.get(sel.value) || '';
   const day = (t) => new Date(t).toISOString().slice(0, 10);
   $('dateFilter').hidden = isNaN(flow.t0);
   if (isNaN(flow.t0)) { $('dFrom').value = $('dTo').value = ''; }
@@ -674,12 +694,12 @@ function applyFilters() {
   if (!graph) return;
   const minDeg = +$('minDeg').value, notes = $('onlyNotes').checked, leaves = $('hideLeaves').checked;
   hiddenNodes = new Set(); hiddenEdges = new Set(); linkShown = () => true;
-  const minAmt = parseFloat($('minAmt').value) || 0;
+  const minOf = (a) => minByUnit.get(a.unit) || 0, anyMin = [...minByUnit.values()].some((v) => v > 0);
   const day0 = $('dateFilter').hidden ? NaN : Date.parse($('dFrom').value), day1 = $('dateFilter').hidden ? NaN : Date.parse($('dTo').value) + 864e5;
   const dayStart = (t) => Date.parse(new Date(t).toISOString().slice(0, 10));
   const dates = !isNaN(flow.t0) && ((!isNaN(day0) && day0 > dayStart(flow.t0)) || (!isNaN(day1) && day1 < dayStart(flow.t1) + 864e5));
-  if (minAmt > 0 || dates) {
-    const ok = (a) => (!(minAmt > 0) || isNaN(a.amt) || a.amt >= minAmt) && (!dates || isNaN(a.t0) || ((isNaN(day1) || a.t0 < day1) && (isNaN(day0) || a.t1 >= day0)));
+  if (anyMin || dates) {
+    const ok = (a) => (isNaN(a.amt) || a.amt >= minOf(a)) && (!dates || isNaN(a.t0) || ((isNaN(day1) || a.t0 < day1) && (isNaN(day0) || a.t1 >= day0)));
     linkShown = ok;
     graph.forEachEdge((e, a) => { if (a.pdup) return; const list = parallel.get(e) || [e]; if (!list.some((x) => ok(graph.getEdgeAttributes(x)))) hiddenEdges.add(e); });
     // Hide entities left with no visible link (never the selected one).
@@ -709,7 +729,12 @@ function applyFilters() {
   setFocus(); stats();
 }
 ['onlyNotes', 'hideLeaves', 'dFrom', 'dTo', 'bundleAuto'].forEach((id) => $(id).addEventListener('change', applyFilters));
-let amtT = 0; $('minAmt').addEventListener('input', () => { clearTimeout(amtT); amtT = setTimeout(applyFilters, 250); });
+let amtT = 0;
+$('minAmt').addEventListener('input', () => {
+  minByUnit.set($('amtUnit').value, parseFloat($('minAmt').value) || 0);
+  clearTimeout(amtT); amtT = setTimeout(applyFilters, 250);
+});
+$('amtUnit').addEventListener('change', () => { $('minAmt').value = minByUnit.get($('amtUnit').value) || ''; });
 $('dReset').onclick = () => { if (isNaN(flow.t0)) return; const day = (t) => new Date(t).toISOString().slice(0, 10); $('dFrom').value = day(flow.t0); $('dTo').value = day(flow.t1); applyFilters(); };
 $('widthAmt').addEventListener('change', refresh);
 let degT = 0;
@@ -1627,11 +1652,13 @@ $('toggleSide').onclick = () => $('side').classList.toggle('open');
 function compactJson() {
   const idx = new Map(), n = [], e = [];
   const round = (v) => Math.round(v * 100) / 100;
+  // A property keeps its key (the column it came from) when that differs from its name.
+  const keep = (p) => (p[2] !== undefined && p[2] !== p[0] ? [p[0], p[1], p[2]] : [p[0], p[1]]);
   graph.forEachNode((k, a) => {
     idx.set(k, n.length);
-    n.push([a.d.label, a.d.type, round(a.x), round(a.y), a.d.props.map((p) => [p[0], p[1]]), a.d.notes, a.d.bookmark]);
+    n.push([a.d.label, a.d.type, round(a.x), round(a.y), a.d.props.map(keep), a.d.notes, a.d.bookmark]);
   });
-  graph.forEachEdge((k, a, s, t) => { const p = (a.p || []).map((x) => [x[0], x[1]]); if (a.note) p.unshift(['Transaction label', a.note]); e.push([idx.get(s), idx.get(t), a.label, p, a.tx]); });
+  graph.forEachEdge((k, a, s, t) => { const p = (a.p || []).map(keep); if (a.note) p.unshift(['Transaction label', a.note]); e.push([idx.get(s), idx.get(t), a.label, p, a.tx]); });
   return { format: 'Graph viewer workspace', types: meta.types, n, e };
 }
 const csvCell = (v) => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
@@ -2561,7 +2588,8 @@ function traceRecord(name, nodes, edges, how) {
           forward: !!edges[i][1],
           label: ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '',
           date: !isNaN(ea.t0) && ea.t0 !== undefined ? new Date(ea.t0).toISOString().slice(0, 19) + 'Z' : '',
-          tx_hashes: prop(ea, 'hashes', 'Transaction hashes'),
+          // Every hash the link holds; the property lists only the first 25.
+          tx_hashes: ea.tx ? Object.keys(ea.tx.rows).filter((h) => h[0] !== '\u0000').join('\n') : prop(ea, 'hashes', 'Transaction hashes'),
         };
       }
       return h;
@@ -2696,15 +2724,16 @@ $('rSign').onclick = async (ev) => {
 // the link's own network, else the entity's. At most 40.
 function bridgeTxs(k) {
   const out = new Map(), d = graph.getNodeAttribute(k, 'd'), v = d.label;
-  const ok = (h) => /^0x[0-9a-fA-F]{64}$/.test(h) || /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(h);
   const netOf = (props) => ((props || []).find((p) => /^(chain|network)$/i.test(p[0])) || [])[1] || '';
-  const own = netOf(d.props);
-  if (ok(v)) out.set(v, own);
+  const own = netOf(d.props) || (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(v) ? 'tron' : '');
+  // EVM and Solana hashes; Tron's are 64 hex digits without 0x (Bitcoin's look the same, so only on Tron).
+  const ok = (h, net) => /^0x[0-9a-fA-F]{64}$/.test(h) || /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(h) || (/^tron$/i.test(net) && /^[0-9a-fA-F]{64}$/.test(h));
+  if (ok(v, own)) out.set(v, own);
   if (/^(bc1|[13])/.test(v)) return [];
   graph.forEachEdge(k, (e, a) => {
     const net = netOf(a.p) || own;
     const hashes = a.tx ? Object.keys(a.tx.rows) : (a.p || []).filter((p) => /hash/i.test(p[2] || p[0])).flatMap((p) => String(p[1]).split(/[\s,;]+/));
-    for (const h of hashes) if (out.size < 40 && ok(h) && !out.has(h)) out.set(h, net);
+    for (const h of hashes) if (out.size < 40 && ok(h, net) && !out.has(h)) out.set(h, net);
   });
   return [...out].map(([tx, network]) => ({ tx, network: network.toLowerCase() }));
 }

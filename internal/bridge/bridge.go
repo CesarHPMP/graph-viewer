@@ -84,7 +84,7 @@ func Lookup(ctx context.Context, rt http.RoundTripper, qs []Query, pause func())
 			}
 			for _, h := range hs {
 				h.Direction = "out"
-				if !strings.EqualFold(h.SrcTx, tx) && strings.EqualFold(h.DstTx, tx) {
+				if !sameTx(h.SrcTx, tx) && sameTx(h.DstTx, tx) {
 					h.Direction = "in"
 				}
 				r.Hops = append(r.Hops, h)
@@ -96,6 +96,12 @@ func Lookup(ctx context.Context, rt http.RoundTripper, qs []Query, pause func())
 		out = append(out, r)
 	}
 	return out
+}
+
+// sameTx compares hashes ignoring case and a 0x prefix (Tron hashes come both ways).
+func sameTx(a, b string) bool {
+	trim := func(s string) string { return strings.TrimPrefix(strings.ToLower(s), "0x") }
+	return trim(a) == trim(b)
 }
 
 func get(ctx context.Context, hc *http.Client, u string, v any) (int, error) {
