@@ -352,6 +352,45 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		w(`</table>`)
 	}
 
+	// 5-B. Saved traces, from the case log.
+	first := true
+	for _, e := range es {
+		if e.Kind != "trace saved" {
+			continue
+		}
+		if first {
+			w(`<h2>5-B. Trilhas de fundos salvas pelo examinador</h2>
+<p class="small">Caminhos escolhidos pelo examinador no grafo e gravados no registro de auditoria no momento em que foram salvos. Cada linha é um endereço; a última coluna descreve a ligação que leva ao endereço da linha seguinte.</p>`)
+			first = false
+		}
+		dir := map[string]string{"forward": "no sentido do fluxo de fundos", "backward": "no sentido inverso (do segundo endereço ao primeiro)", "mixed": "com ligações percorridas nos dois sentidos"}[str(e.Data["direction"])]
+		w(`<h3>%s</h3><p class="small">Salva em %s (entrada %d do registro, hash <code>%s</code>); caminho %s.</p>
+<table><tr><th>#</th><th>Endereço</th><th>Rótulo</th><th>Ligação ao próximo</th></tr>`, h(str(e.Data["name"])), h(fmtTime(str(e.Data["saved_at"]))), e.Seq, h(e.Hash), h(dir))
+		hops, _ := e.Data["hops"].([]any)
+		for i, x := range hops {
+			m, _ := x.(map[string]any)
+			link := ""
+			if l, ok := m["link"].(map[string]any); ok {
+				arrow := "→"
+				if f, _ := l["forward"].(bool); !f {
+					arrow = "← (contra a seta)"
+				}
+				link = arrow + " " + str(l["label"])
+				if d := str(l["date"]); d != "" {
+					link += " · " + fmtTime(d)
+				}
+				link = h(link)
+				if tx := str(l["tx_hashes"]); tx != "" {
+					link += `<br><span class="hash">` + h(strings.ReplaceAll(tx, "\n", " ")) + `</span>`
+				}
+				w(`<tr><td>%d</td><td class="hash">%s</td><td>%s</td><td>%s</td></tr>`, i+1, h(str(m["value"])), h(str(m["label"])), link)
+				continue
+			}
+			w(`<tr><td>%d</td><td class="hash">%s</td><td>%s</td><td>%s</td></tr>`, i+1, h(str(m["value"])), h(str(m["label"])), "")
+		}
+		w(`</table>`)
+	}
+
 	// 6. Carimbos de tempo
 	w(`<h2>6. Carimbos de tempo</h2>`)
 	if len(r.Timestamps) == 0 {

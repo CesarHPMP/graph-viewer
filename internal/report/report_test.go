@@ -22,13 +22,16 @@ func TestReport(t *testing.T) {
 	l.Add("request", map[string]any{"method": "GET", "url": "https://api.etherscan.io/v2/api?apikey=SECRET"})
 	l.Add("response", map[string]any{"status": 200, "bytes": 10, "sha256": strings.Repeat("a", 64), "server_date": "Mon, 01 Jan 2024 00:00:00 GMT"})
 	l.File("output", "edges", out)
+	l.Add("trace saved", map[string]any{"name": "Vítima até exchange", "direction": "forward", "saved_at": "2026-12-18T05:00:00Z", "hops": []any{
+		map[string]any{"value": "0xvictim", "label": "", "link": map[string]any{"forward": true, "label": "1.5 ETH", "date": "2026-12-01T10:00:00Z", "tx_hashes": "0xh1\n0xh2"}},
+		map[string]any{"value": "0xexch", "label": "Binance <deposit>"}}})
 	l.Close(map[string]any{"status": "finished"})
 
 	page, r, err := Build(context.Background(), dir, Case{Number: "IP <1>", Examiner: "Perita"}, false, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída"} {
+	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-B. Trilhas", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("report lacks %q", want)
 		}

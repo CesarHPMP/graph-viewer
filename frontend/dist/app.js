@@ -953,9 +953,12 @@ function renderPath(nodes, edges, how) {
     <div class="dhead"><span class="pill">Path · ${fmt(hops)} ${hops === 1 ? 'hop' : 'hops'}</span><button class="x" id="closeD" aria-label="Close path">×</button></div>
     <p class="small">${note}</p>
     <ol class="path">${steps}</ol>
-    <div class="acts"><button class="btn sm" id="pCopy">Copy as text</button><button class="btn sm" id="pClear">Clear path</button></div>`;
+    <div class="acts"><button class="btn sm" id="pCopy">Copy as text</button><button class="btn sm" id="pClear">Clear path</button></div>
+    <form class="quick" id="pSaveF"><input id="pName" placeholder="Name this trace, e.g. Victim to exchange" aria-label="Trace name"><button class="btn sm pri">Save trace</button></form>
+    <p class="small" id="pSaved">Saved traces go into the case log and the chain-of-custody report.</p>`;
   D.classList.add('on'); D.scrollTop = 0;
   $('closeD').onclick = clearPath; $('pClear').onclick = clearPath;
+  $('pSaveF').onsubmit = (ev) => { ev.preventDefault(); saveTrace($('pName').value.trim(), nodes, edges, how); };
   $('pCopy').onclick = async (ev) => {
     const lines = nodes.map((k, i) => { const d = graph.getNodeAttribute(k, 'd'); let t = (i + 1) + '. ' + d.label + (d.notes ? ' (' + d.notes + ')' : ''); if (i < edges.length && edges[i][0]) { const ea = graph.getEdgeAttributes(edges[i][0]); const l = ea.pn ? ea.plabel : ea.dlabel; if (l && l !== 'link') t += '\n   ' + (edges[i][1] ? '-> ' : '<- ') + l; } return t; });
     try { await navigator.clipboard.writeText(lines.join('\n')); ev.target.textContent = 'Copied'; } catch { ev.target.textContent = 'Copy blocked'; }
@@ -1384,6 +1387,12 @@ $('exportBtn').onclick = () => {
   if (!graph || !graph.order) { toast('Nothing to export yet'); return; }
   const png = `<div class="exp"><div><b>Image of this view (.png)</b><p class="small">Exactly what is on screen now, with the selection, path and filters, for a report.</p></div><div class="row nw">${downloads ? `<button class="btn sm pri" id="pngDl">Download</button>` : ''}<button class="btn sm" id="pngCp">Copy</button></div></div>`;
   $('expList').innerHTML = png + Object.entries(EXPORTS).map(([k, [, , t, d]]) => `<div class="exp"><div><b>${t}</b><p class="small">${d}</p></div><div class="row nw">${downloads ? `<button class="btn sm pri" data-dl="${k}">Download</button>` : ''}<button class="btn sm" data-cp="${k}">Copy</button></div></div>`).join('');
+  const traces = savedTraces();
+  if (traces.length) {
+    $('expList').innerHTML += `<div class="exp"><div><b>Saved traces</b><p class="small">Each is in the case log, so the report lists its hops, amounts, dates and transaction hashes.</p>${traces.slice().reverse().map((t, i) => `<div class="row nw" style="justify-content:space-between;margin-top:4px"><span>${esc(t.name)} <span class="small">· ${t.hops.length - 1} hops · ${esc(t.saved_at.slice(0, 16).replace('T', ' '))}</span></span><span class="row nw"><button class="btn sm" data-tr="${traces.length - 1 - i}">Show</button><button class="btn sm" data-trx="${traces.length - 1 - i}" aria-label="Forget this trace">×</button></span></div>`).join('')}</div></div>`;
+    $('expList').querySelectorAll('[data-tr]').forEach((b) => { b.onclick = () => showTrace(traces[+b.dataset.tr]); });
+    $('expList').querySelectorAll('[data-trx]').forEach((b) => { b.onclick = () => { const t = traces[+b.dataset.trx]; store.set('traces', JSON.stringify(savedTraces().filter((x) => x.name !== t.name))); b.closest('.row').parentElement.remove(); }; });
+  }
   const get = (k) => { const d = EXPORTS[k][1](); return typeof d === 'string' ? d : JSON.stringify(d); };
   $('expList').querySelectorAll('[data-dl]').forEach((b) => (b.onclick = async () => {
     const base = (meta.label || 'graph').replace(/\(sample\)/g, '').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'graph';
@@ -2000,5 +2009,41 @@ async function toggleWatch(k) {
     toast(isWatched(d.label) ? 'Watching ' + d.label + '. Open Watch to set alerts.' : 'Stopped watching');
   } catch (e) { toast(String(e.message || e)); }
   renderDetails(k);
+}
+
+// ---------- saved traces ----------
+// A trace worth keeping: its hops, amounts, dates and transaction hashes go
+// into the case log (and so into the report) and can be shown again later.
+function traceRecord(name, nodes, edges, how) {
+  const prop = (ea, key, name) => ((ea.p || []).find((x) => x[2] === key || x[0] === name) || [])[1] || '';
+  return {
+    name, direction: how, saved_at: new Date().toISOString(), graph: meta.label || '',
+    hops: nodes.map((k, i) => {
+      const d = graph.getNodeAttribute(k, 'd');
+      const h = { value: d.label, label: d.notes || '', type: d.type };
+      if (i < edges.length && edges[i][0]) {
+        const ea = graph.getEdgeAttributes(edges[i][0]);
+        h.link = { forward: !!edges[i][1], label: ea.pn ? ea.plabel : ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '', date: !isNaN(ea.t0) && ea.t0 !== undefined ? new Date(ea.t0).toISOString().slice(0, 19) + 'Z' : '', tx_hashes: prop(ea, 'hashes', 'Transaction hashes') };
+      }
+      return h;
+    }),
+  };
+}
+function savedTraces() { try { return JSON.parse(store.get('traces', '[]')); } catch { return []; } }
+async function saveTrace(name, nodes, edges, how) {
+  if (!name) { toast('Give the trace a name'); $('pName').focus(); return; }
+  const t = traceRecord(name, nodes, edges, how);
+  const all = savedTraces().filter((x) => x.name !== name);
+  all.push(t); store.set('traces', JSON.stringify(all.slice(-50)));
+  let hash = '';
+  if (GV.native) { try { hash = await GV.app.LogStep('trace saved', t); } catch (e) {} }
+  $('pSaved').textContent = `Saved "${name}" (${t.hops.length - 1} hops)` + (hash ? ` in the case log, entry ${hash.slice(0, 16)}…` : '') + '. Find it again under Saved traces in the Export dialog.';
+}
+function showTrace(t) {
+  const byValue = new Map(); graph.forEachNode((k, a) => byValue.set(a.d.label, k));
+  const ks = t.hops.map((h) => byValue.get(h.value));
+  if (ks.some((k) => !k)) { toast('This graph does not have every address of that trace'); return; }
+  $('dExport').close();
+  tracePath(ks[0], ks[ks.length - 1]);
 }
 }

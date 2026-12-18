@@ -396,6 +396,14 @@ the app's Export dialog does the same for the case log or the last crawl.
 The report is a summary of the log, which remains the record. It doesn't
 replace the examiner's own report or legal advice on admissibility.
 
+## Saved traces
+
+After **Trace to…** finds a money trail, name it and press **Save trace**. The
+trace (every hop with its label, amount, date and transaction hashes) is written
+to the case log at that moment, so the chain-of-custody report lists it in a
+section of its own, *Trilhas de fundos salvas pelo examinador*. Saved traces
+are listed in the Export dialog, where **Show** highlights one again.
+
 ## View only
 
 Press **Editing** in the top bar to switch to **View only**. The graph then
