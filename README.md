@@ -19,6 +19,9 @@ account, nothing uploaded anywhere.
   links by date.
 - Bundles big fan-outs behind a "+N" count, and lets you pin entities so
   layouts leave them in place. It has eight layouts.
+- **Compare** a newer crawl of the same case with the open graph (Import →
+  Compare with it): new entities and transactions turn green, what the new
+  crawl no longer has turns red, and the rest is dimmed.
 - Build graphs by hand: add entities and links, label them and undo.
 - Exports to CSV, JSON, GraphML or a PNG image of the current view.
 - **Forensic audit trail**: every crawl and every step in the viewer is
