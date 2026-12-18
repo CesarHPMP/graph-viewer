@@ -21,6 +21,8 @@ let hiddenTypes = new Set(), hiddenNodes = new Set();
 let selected = null, selectedEdge = null, hovered = null, focusSet = null, activeDeg = 0, labelSet = null;
 // linkShown: whether a single link passes the amount and date filters.
 let linkShown = () => true;
+// The crawlers mark tokens that copy an official name from another contract.
+const isFake = (unit) => /NOT THE OFFICIAL/i.test(unit);
 const minByUnit = new Map(); // unit -> the amount filter's minimum for links in it
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
@@ -406,9 +408,12 @@ function measureFlow() {
     }
     if (lo === Infinity) { const t = parseTime(a.label); if (!isNaN(t)) lo = hi = t; } // Maltego links often carry the date as their text
     a.t0 = lo === Infinity ? NaN : lo; a.t1 = hi === -Infinity ? NaN : hi;
+    // Each transaction's own time, sorted, so a trace can pick the one that moved the money.
+    const times = a.tx ? Object.values(a.tx.rows).map((x) => parseTime(x[2])).filter((t) => !isNaN(t)) : [];
+    a.times = times.length ? times.sort((x, y) => x - y) : null;
     if (!isNaN(a.t0)) { t0 = Math.min(t0, a.t0); t1 = Math.max(t1, a.t1); }
     return a;
-  }, { attributes: ['amt', 'unit', 't0', 't1'] });
+  }, { attributes: ['amt', 'unit', 't0', 't1', 'times'] });
   // Amounts with no unit (often Maltego links) in a graph with just one unit,
   // say BTC, are in that unit: one minimum and one width scale for both.
   const named = [...units].filter(Boolean);
@@ -416,6 +421,7 @@ function measureFlow() {
     graph.forEachEdge((e, a) => { if (a.amt > 0 && !a.unit) a.unit = named[0]; });
     units.delete('');
   }
+  $('noFakeL').hidden = ![...units].some(isFake);
   const hadDates = !isNaN(flow.t0);
   flow = { amt, t0: t0 === Infinity ? NaN : t0, t1: t1 === -Infinity ? NaN : t1 };
   $('amtFilter').hidden = !amt; $('widthAmtL').hidden = !amt;
@@ -712,8 +718,9 @@ function applyFilters() {
   const day0 = $('dateFilter').hidden ? NaN : Date.parse($('dFrom').value), day1 = $('dateFilter').hidden ? NaN : Date.parse($('dTo').value) + 864e5;
   const dayStart = (t) => Date.parse(new Date(t).toISOString().slice(0, 10));
   const dates = !isNaN(flow.t0) && ((!isNaN(day0) && day0 > dayStart(flow.t0)) || (!isNaN(day1) && day1 < dayStart(flow.t1) + 864e5));
-  if (anyMin || dates) {
-    const ok = (a) => (isNaN(a.amt) || a.amt >= minOf(a)) && (!dates || isNaN(a.t0) || ((isNaN(day1) || a.t0 < day1) && (isNaN(day0) || a.t1 >= day0)));
+  const noFake = $('noFake').checked;
+  if (anyMin || dates || noFake) {
+    const ok = (a) => !(noFake && isFake(a.unit)) && (isNaN(a.amt) || a.amt >= minOf(a)) && (!dates || isNaN(a.t0) || ((isNaN(day1) || a.t0 < day1) && (isNaN(day0) || a.t1 >= day0)));
     linkShown = ok;
     graph.forEachEdge((e, a) => { if (a.pdup) return; const list = parallel.get(e) || [e]; if (!list.some((x) => ok(graph.getEdgeAttributes(x)))) hiddenEdges.add(e); });
     // Hide entities left with no visible link (never the selected one).
@@ -742,7 +749,7 @@ function applyFilters() {
   if (selected && hiddenNodes.has(selected)) { selected = null; closeDetails(); }
   setFocus(); stats();
 }
-['onlyNotes', 'hideLeaves', 'dFrom', 'dTo', 'bundleAuto'].forEach((id) => $(id).addEventListener('change', applyFilters));
+['onlyNotes', 'hideLeaves', 'noFake', 'dFrom', 'dTo', 'bundleAuto'].forEach((id) => $(id).addEventListener('change', applyFilters));
 let amtT = 0;
 $('minAmt').addEventListener('input', () => {
   minByUnit.set($('amtUnit').value, parseFloat($('minAmt').value) || 0);
@@ -1075,6 +1082,9 @@ function bfs(a, b, dir) {
   // An entity is visited again when money reaches it earlier, since that
   // can open links the first, later arrival could not take. Among parallel
   // links the one giving the earliest arrival wins, so the path shows it.
+  // On a link with several transactions, money moves on the first one
+  // dated at or after it arrived.
+  const leave = (x, t) => (x.times ? x.times.find((d) => d >= t) : x.t1 < t ? undefined : Math.max(t, x.t0 || -Infinity));
   const prev = new Map([[a, null]]), at = new Map([[a, -Infinity]]), q = [a];
   for (let i = 0; i < q.length; i++) {
     const u = q[i];
@@ -1087,14 +1097,14 @@ function bfs(a, b, dir) {
       if (!linkShown(x)) return;
       const v = s === u ? t : s;
       if (dir !== 'out') go(v, e);
-      else if (!(x.t1 < at.get(u))) go(v, e, Math.max(at.get(u), x.t0 || -Infinity));
+      else { const t = leave(x, at.get(u)); if (t !== undefined) go(v, e, t); }
     });
   }
   if (!prev.has(b)) return null;
   const nodes = [b], edges = [];
   for (let x = b; prev.get(x); x = prev.get(x)[0]) {
     const [u, e] = prev.get(x);
-    nodes.push(u); edges.push([e, graph.source(e) === u]);
+    nodes.push(u); edges.push([e, graph.source(e) === u, at.get(x)]);
   }
   return { nodes: nodes.reverse(), edges: edges.reverse() };
 }
@@ -1138,9 +1148,11 @@ function renderPath(nodes, edges, how) {
     const a = graph.getNodeAttributes(k), n = a.d;
     let hop = '';
     if (i < edges.length) {
-      const [e, fwd] = edges[i], ea = e ? graph.getEdgeAttributes(e) : {};
+      const [e, fwd, moved] = edges[i], ea = e ? graph.getEdgeAttributes(e) : {};
       const lab = ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '';
-      const when = !isNaN(ea.t0) && ea.t0 !== undefined ? new Date(ea.t0).toISOString().slice(0, 10) : '';
+      // The date the money moved on this hop: its own transaction's, else the link's first.
+      const t = isFinite(moved) ? moved : ea.t0;
+      const when = !isNaN(t) && t !== undefined ? new Date(t).toISOString().slice(0, 10) : '';
       hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}</div>`;
     }
     const tag = n.notes ? `<span class="e tag">${esc(n.notes)}</span>` : '';
