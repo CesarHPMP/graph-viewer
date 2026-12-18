@@ -437,6 +437,7 @@ function measureFlow() {
   if (units.has(keep)) sel.value = keep;
   for (const u of minByUnit.keys()) if (!units.has(u)) minByUnit.delete(u);
   $('minAmt').value = minByUnit.get(sel.value) || '';
+  stopPlay(); // a changed graph has its own range
   $('dateFilter').hidden = isNaN(flow.t0);
   if (isNaN(flow.t0)) { $('dFrom').value = $('dTo').value = ''; }
   else {
@@ -444,7 +445,7 @@ function measureFlow() {
     // A range kept from an earlier graph that misses this one entirely would
     // hide everything: start again from the full range.
     const f = Date.parse($('dFrom').value), t = Date.parse($('dTo').value) + 864e5;
-    if (!hadDates || !$('dFrom').value || f > flow.t1 || t < flow.t0) { $('dFrom').value = day(flow.t0); $('dTo').value = day(flow.t1); }
+    if (!hadDates || !$('dFrom').value || f > flow.t1 || t < flow.t0) { $('dFrom').value = day(flow.t0); $('dTo').value = day(flow.t1); $('dSlide').value = 100; }
   }
 }
 
@@ -770,13 +771,18 @@ function slideTo(v) {
   $('dTo').value = day(flow.t0 + ((flow.t1 - flow.t0) * v) / 100);
   applyFilters();
 }
-function stopPlay() { clearInterval(playing); playing = null; $('dPlay').textContent = '▶ Play'; }
+function stopPlay() { clearTimeout(playing); playing = null; $('dPlay').textContent = '▶ Play'; }
 $('dSlide').oninput = () => { stopPlay(); slideTo(+$('dSlide').value); };
 $('dPlay').onclick = () => {
   if (playing) { stopPlay(); return; }
   let v = +$('dSlide').value < 100 ? +$('dSlide').value : 0;
-  $('dFrom').value = day(flow.t0); $('dPlay').textContent = '❚❚ Pause';
-  playing = setInterval(() => { slideTo(v); if (++v > 100) stopPlay(); }, 150);
+  $('dPlay').textContent = '❚❚ Pause';
+  // Each step waits for the previous one's filtering, so big graphs don't pile up.
+  const tick = () => {
+    slideTo(v++);
+    if (v > 100) stopPlay(); else playing = setTimeout(tick, 150);
+  };
+  playing = setTimeout(tick, 0);
 };
 $('widthAmt').addEventListener('change', refresh);
 let degT = 0;
