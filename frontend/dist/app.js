@@ -221,14 +221,16 @@ function merge(g, label, mode) {
     added.push(id);
   }
   const seen = new Set();
-  if (!replace) graph.forEachEdge((e, a, s, t) => seen.add(s + '\u0000' + t + '\u0000' + a.label));
+  // Same pair, text and details means the same link; repeated payments differ in hash or date.
+  const linkKey = (s, t, label, props) => [s, t, label, JSON.stringify(props)].join('\u0000');
+  if (!replace) graph.forEachEdge((e, a, s, t) => seen.add(linkKey(s, t, a.label, a.p || [])));
   for (const e of g.edges) {
     const s = idMap.get(e.s), t = idMap.get(e.t);
     if (s === undefined || t === undefined) continue;
-    const k = s + '\u0000' + t + '\u0000' + (e.label || '');
+    const props = (e.props || []).filter((p) => p[0] !== 'Transaction label');
+    const k = linkKey(s, t, e.label || '', props);
     if (!replace && seen.has(k)) continue;
     seen.add(k);
-    const props = (e.props || []).filter((p) => p[0] !== 'Transaction label');
     const note = (e.props || []).find((p) => p[0] === 'Transaction label');
     graph.addEdge(s, t, { label: e.label || '', size: 1, p: props, note: note ? note[1] : undefined });
   }
@@ -898,12 +900,17 @@ function startPathMode(from) {
 }
 function endPathMode() { pathFrom = null; $('modeBar').classList.remove('on'); }
 function bfs(a, b, dir) {
-  const prev = new Map([[a, null]]), q = [a];
+  // Forward search never takes a link dated before the money reached u.
+  const prev = new Map([[a, null]]), at = new Map([[a, -Infinity]]), q = [a];
   for (let i = 0; i < q.length; i++) {
     const u = q[i];
     if (u === b) break;
-    const each = dir === 'out' ? graph.forEachOutNeighbor : graph.forEachNeighbor;
-    each.call(graph, u, (v) => { if (!prev.has(v) && !hiddenNodes.has(v)) { prev.set(v, u); q.push(v); } });
+    const go = (v, t) => {
+      if (!prev.has(v) && !hiddenNodes.has(v)) { prev.set(v, u); at.set(v, t); q.push(v); }
+      else if (prev.get(v) === u && t < at.get(v)) at.set(v, t); // parallel links: the money arrives with the earliest
+    };
+    if (dir === 'out') graph.forEachOutEdge(u, (e, x, s, v) => { if (!(x.t1 < at.get(u))) go(v, Math.max(at.get(u), x.t0 || -Infinity)); });
+    else graph.forEachNeighbor(u, (v) => go(v));
   }
   if (!prev.has(b)) return null;
   const path = []; for (let x = b; x !== null; x = prev.get(x)) path.push(x);
@@ -937,7 +944,7 @@ function fitNodes(list) {
 }
 function renderPath(nodes, edges, how) {
   const D = $('details'), hops = nodes.length - 1;
-  const note = how === 'forward' ? 'Money flows along every link, in order.' : how === 'backward' ? 'No forward route, so this is the route the money took the other way, from the second entity back to the first.' : 'No route follows the money in one direction, so some links are walked against their arrow.';
+  const note = how === 'forward' ? 'Money flows along every link, and no link is dated before the one that brought the money in.' : how === 'backward' ? 'No forward route, so this is the route the money took the other way, from the second entity back to the first.' : 'No route follows the money in one direction, so some links are walked against their arrow.';
   const steps = nodes.map((k, i) => {
     const a = graph.getNodeAttributes(k), n = a.d;
     let hop = '';
@@ -1222,7 +1229,7 @@ async function readPicked(fileList, logged) {
 function csvItem(name, text) {
   const first = text.split('\n')[0];
   const delim = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : first.includes('\t') && !first.includes(',') ? '\t' : ',';
-  let rows = R.parseCsv(delim === ',' ? text : text.replace(new RegExp(delim === '\t' ? '\t' : ';', 'g'), ','));
+  let rows = R.parseCsv(text, delim);
   if (!rows.length) return null;
   // a pasted list without a header row: treat as value[,label]
   const looksValue = (c) => /^(0x[0-9a-f]{6,}|[13][a-z0-9]{20,}|bc1[a-z0-9]{10,}|[0-9a-f]{64})$/i.test(c.trim());

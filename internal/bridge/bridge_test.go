@@ -67,7 +67,7 @@ func TestLookup(t *testing.T) {
 	if len(l) != 1 || l[0].App != "Stargate" || l[0].DstChain != "arbitrum" || l[0].DstTx != "0xdst" {
 		t.Errorf("layerzero %+v", l)
 	}
-	if rep, _ := audit.Verify(dir); !rep.OK() || rep.Responses != 34 {
+	if rep, _ := audit.Verify(dir); !rep.OK() || rep.Responses != 32 {
 		t.Errorf("audit %+v", rep)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "bridge.json")); err != nil {

@@ -354,14 +354,14 @@
 
 
   // ---------- CSV (crawler exports and generic edge lists) ----------
-  function parseCsv(text) {
+  function parseCsv(text, delim = ',') {
     const rows = []; let row = [], f = '', q = false, i = 0; const n = text.length;
     if (text.charCodeAt(0) === 0xfeff) i = 1;
     for (; i < n; i++) {
       const c = text[i];
       if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
       else if (c === '"') q = true;
-      else if (c === ',') { row.push(f); f = ''; }
+      else if (c === delim) { row.push(f); f = ''; }
       else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); f = ''; if (row.length > 1 || row[0] !== '') rows.push(row); row = []; }
       else f += c;
     }

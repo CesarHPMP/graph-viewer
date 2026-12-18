@@ -280,6 +280,9 @@ var cctpDomains = map[int]string{0: "ethereum", 1: "avalanche", 2: "optimism", 3
 func cctp(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 	for _, dom := range []int{0, 3, 6, 2, 7, 1, 10, 11, 14, 5} { // busiest first
 		chain := cctpDomains[dom]
+		if (dom == 5) == strings.HasPrefix(tx, "0x") { // only Solana (domain 5) has non-0x hashes
+			continue
+		}
 		var d struct {
 			Messages []struct {
 				Status string `json:"status"`
