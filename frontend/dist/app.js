@@ -373,8 +373,10 @@ function parseTime(v) {
 function measureFlow() {
   let amt = false, t0 = Infinity, t1 = -Infinity;
   graph.updateEachEdgeAttributes((e, a) => {
-    a.amt = parseAmt(a.label);
-    if (isNaN(a.amt)) { const tv = (a.p || []).find((p) => /^(total )?value|amount$/i.test(p[0])); if (tv) a.amt = parseAmt(tv[1]); }
+    // The exact total when the link has one; the label may be rounded.
+    const tv = (a.p || []).find((p) => /^(total )?value|amount$/i.test(p[0]));
+    a.amt = tv ? parseAmt(tv[1]) : NaN;
+    if (isNaN(a.amt)) a.amt = parseAmt(a.label);
     if (a.amt > 0) amt = true;
     let lo = Infinity, hi = -Infinity;
     for (const p of a.p || []) {
@@ -1964,6 +1966,8 @@ async function runCrawler() {
     const dir = await GV.app.NewRunDir(chain);
     if ($('cLabels').checked) await GV.app.WriteTextFile(dir + '/labels.csv', graph && graph.order ? labelsCsv() : 'address,label\n');
     const args = crawlArgs(dir);
+    // Each link remembers its chain; Follow bridge uses it.
+    const network = chain === 'eth' ? $('cNet').value : chain === 'tron' ? 'tron' : 'bitcoin';
     step('crawl started', { chain, run_folder: dir, args: args.map((a) => (a === '__KEY__' ? '***' : a)) });
     log('$ graph-viewer ' + chain + ' ' + args.map((a) => (a === '__KEY__' ? '***' : shq(a))).join(' ') + '\n\n');
     setRun(true); proc = true;
@@ -1977,7 +1981,7 @@ async function runCrawler() {
       const files = [];
       for (const f of [edges, nodes]) {
         let text = ''; try { text = await GV.app.ReadTextFile(f); } catch { continue; }
-        const rows = R.parseCsv(text); if (rows.length) files.push({ name: f.split('/').pop(), rows, map: R.guessMapping(rows[0], f) });
+        const rows = R.parseCsv(text); if (rows.length) files.push({ name: f.split('/').pop(), rows, map: R.guessMapping(rows[0], f), network });
       }
       lastRun.count = files[1] ? files[1].rows.length - 1 : 0;
       store.set('lastRun', JSON.stringify(lastRun));
@@ -2688,19 +2692,21 @@ $('rSign').onclick = async (ev) => {
 // ---------- following bridges ----------
 // Transaction hashes on an entity: its own value if it is an EVM or Solana
 // transaction, and those recorded on its links (at most 40).
+// The transactions to follow from entity k, each with its chain when known:
+// the link's own network, else the entity's. At most 40.
 function bridgeTxs(k) {
-  const out = new Set(), v = graph.getNodeAttribute(k, 'd').label;
+  const out = new Map(), d = graph.getNodeAttribute(k, 'd'), v = d.label;
   const ok = (h) => /^0x[0-9a-fA-F]{64}$/.test(h) || /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(h);
-  if (ok(v)) out.add(v);
+  const netOf = (props) => ((props || []).find((p) => /^(chain|network)$/i.test(p[0])) || [])[1] || '';
+  const own = netOf(d.props);
+  if (ok(v)) out.set(v, own);
   if (/^(bc1|[13])/.test(v)) return [];
-  const take = (e) => {
-    for (const p of graph.getEdgeAttribute(e, 'p') || []) {
-      if (!/hash/i.test(p[2] || p[0])) continue;
-      for (const h of String(p[1]).split(/[\s,;]+/)) if (ok(h)) out.add(h);
-    }
-  };
-  graph.forEachEdge(k, (e) => { if (out.size < 40) take(e); });
-  return [...out].slice(0, 40);
+  graph.forEachEdge(k, (e, a) => {
+    const net = netOf(a.p) || own;
+    const hashes = a.tx ? Object.keys(a.tx.rows) : (a.p || []).filter((p) => /hash/i.test(p[2] || p[0])).flatMap((p) => String(p[1]).split(/[\s,;]+/));
+    for (const h of hashes) if (out.size < 40 && ok(h) && !out.has(h)) out.set(h, net);
+  });
+  return [...out].map(([tx, network]) => ({ tx, network: network.toLowerCase() }));
 }
 async function followBridge(k) {
   if (blocked('crawl')) return;
@@ -2709,9 +2715,7 @@ async function followBridge(k) {
   const b = $('bridgeV'); if (b) { b.disabled = true; b.textContent = `Asking about ${txs.length} transaction${txs.length === 1 ? '' : 's'}…`; }
   const ts = stampSettings();
   let r;
-  // The entity's chain, when the graph knows it, saves Circle CCTP from trying each chain.
-  const chain = (graph.getNodeAttribute(k, 'd').props.find((p) => /^(chain|network)$/i.test(p[0])) || [])[1] || '';
-  try { r = await GV.app.BridgeLookup(txs, chain.toLowerCase(), ts.ots, ts.tsa); } catch (e) { toast(String(e.message || e)); if (b) { b.disabled = false; b.textContent = 'Follow bridge'; } return; }
+  try { r = await GV.app.BridgeLookup(txs, ts.ots, ts.tsa); } catch (e) { toast(String(e.message || e)); if (b) { b.disabled = false; b.textContent = 'Follow bridge'; } return; }
   const from = graph.getNodeAttribute(k, 'd').label;
   const nodes = [], edges = [], ids = new Map();
   const node = (label, type, props) => {

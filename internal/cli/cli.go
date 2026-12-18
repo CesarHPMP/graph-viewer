@@ -777,7 +777,11 @@ func Bridge(prog string, args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	rs, _, err := bridge.Run(ctx, txs, network, dir, st, job.Version, stderr)
+	qs := make([]bridge.Query, len(txs))
+	for i, tx := range txs {
+		qs[i] = bridge.Query{Tx: tx, Network: network}
+	}
+	rs, _, err := bridge.Run(ctx, qs, dir, st, job.Version, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

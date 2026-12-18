@@ -441,7 +441,7 @@
       const vcol = m.value >= 0 ? m.value : undefined, hcol = m.hash >= 0 ? m.hash : undefined, tcol = m.time >= 0 ? m.time : undefined;
       const unit = vcol === undefined ? '' : /btc/.test(H[vcol]) ? ' BTC' : /eth/.test(H[vcol]) ? ' ETH' : '';
       const fl = H.indexOf('from_label'), tl = H.indexOf('to_label');
-      const acol = m.asset >= 0 ? m.asset : -1, idcol = H.indexOf('transfer_id');
+      const acol = m.asset >= 0 ? m.asset : -1, idcol = H.indexOf('transfer_id'), ncol = H.indexOf('network');
       const cjcol = H.indexOf('coinjoin'), chcol = H.indexOf('likely_change'), chwhy = H.indexOf('likely_change_reason');
       for (let r = 1; r < rows.length; r++) {
         const row = rows[r], s = (row[m.from] || '').trim(), t = (row[m.to] || '').trim();
@@ -450,9 +450,10 @@
         if (fl >= 0 && row[fl] && !a.csvLabel) a.csvLabel = row[fl];
         if (tl >= 0 && row[tl] && !b.csvLabel) b.csvLabel = row[tl];
         const asset = acol >= 0 ? (row[acol] || '').trim() : '';
-        const k = s + '\u0000' + t + (asset ? '\u0000' + asset : '');
+        const network = (ncol >= 0 && row[ncol]) || file.network || '';
+        const k = [s, t, asset, network].join('\u0000');
         let e = edges.get(k);
-        if (!e) { e = { s, t, n: 0, v: 0, tx: new Map(), seen: new Set(), first: '', last: '' }; edges.set(k, e); }
+        if (!e) { e = { s, t, network, n: 0, v: 0, tx: new Map(), seen: new Set(), first: '', last: '' }; edges.set(k, e); }
         const uid = idcol >= 0 && row[idcol] ? row[idcol] : hcol !== undefined ? row[hcol] : '';
         if (uid) { if (e.seen.has(uid)) continue; e.seen.add(uid); }
         const v = vcol !== undefined ? parseNumber(row[vcol], file.decimalComma) : 0;
@@ -505,8 +506,9 @@
   function linkOut(e) {
     const hashes = [...e.tx.keys()].filter((h) => h[0] !== '\u0000');
     const props = [['Transactions', String(e.n), 'count']];
+    if (e.network) props.push(['Network', e.network, 'network']);
     // The label rounds big totals; the property keeps the exact one.
-    if (e.hasV) props.push(['Total value', e.v.toLocaleString('en-US', { maximumFractionDigits: 8 }) + e.unit, 'value']);
+    if (e.hasV) props.push(['Total value', e.v.toLocaleString('en-US', { maximumSignificantDigits: 15 }) + e.unit, 'value']);
     if (e.first) props.push(['First seen', e.first, 'first'], ['Last seen', e.last, 'last']);
     if (e.coinjoin) props.push(['CoinJoin', `${e.coinjoin} of these look like CoinJoin mixing: the sender can't be tied to a specific output`, 'coinjoin']);
     if (e.change) props.push(['Likely change', `Probably change back to the sender (${String(e.change).replace(/_/g, ' ').replace('+', ' and ')})`, 'change']);
@@ -520,7 +522,8 @@
   // occurrences to remove (a hashless row can occur more than once).
   function withoutTxs(link, drop) {
     const { unit, hasV, change, rows } = link.tx;
-    const e = { s: link.s, t: link.t, n: 0, v: 0, tx: new Map(), first: '', last: '', unit, hasV, change };
+    const network = ((link.props || []).find((p) => p[2] === 'network') || [])[1] || '';
+    const e = { s: link.s, t: link.t, network, n: 0, v: 0, tx: new Map(), first: '', last: '', unit, hasV, change };
     for (const [h, [n, v, d, cj]] of Object.entries(rows)) {
       const left = n - Math.min(n, drop.get(h) || 0);
       if (left) addTx(e, h, [left, (v * left) / n, d, Math.min(cj, left)]);

@@ -53,19 +53,25 @@ type Result struct {
 	Errors []string `json:"errors,omitempty"`
 }
 
+// Query is a transaction to look up and, when known, the chain it is on
+// (so Circle CCTP is asked about that chain only).
+type Query struct {
+	Tx      string `json:"tx"`
+	Network string `json:"network"`
+}
+
 // Lookup asks every explorer about each transaction. pause runs between
-// calls (rate limits). network, when known, is the chain the transactions are
-// on, so Circle CCTP is asked about that chain only.
-func Lookup(ctx context.Context, rt http.RoundTripper, txs []string, network string, pause func()) []Result {
+// calls (rate limits).
+func Lookup(ctx context.Context, rt http.RoundTripper, qs []Query, pause func()) []Result {
 	hc := &http.Client{Timeout: 30 * time.Second, Transport: rt}
-	cctpOn := func(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
-		return cctp(ctx, hc, tx, network, pause)
-	}
 	var out []Result
-	for _, tx := range txs {
-		tx = strings.TrimSpace(tx)
+	for _, q := range qs {
+		tx := strings.TrimSpace(q.Tx)
 		if tx == "" {
 			continue
+		}
+		cctpOn := func(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
+			return cctp(ctx, hc, tx, q.Network, pause)
 		}
 		r := Result{Tx: tx}
 		for _, f := range []func(context.Context, *http.Client, string) ([]Hop, error){layerZero, wormhole, across, cctpOn, deBridge} {
@@ -234,6 +240,18 @@ func wormhole(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 
 // ---------- Across ----------
 
+// knownChain reports whether any explorer table names this chain.
+func knownChain(name string) bool {
+	for _, m := range []map[int]string{cctpDomains, evmChains, lzChains, whChains} {
+		for _, n := range m {
+			if strings.EqualFold(n, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 var evmChains = map[int]string{1: "ethereum", 10: "optimism", 56: "bsc", 130: "unichain", 137: "polygon", 324: "zksync", 480: "worldchain", 534352: "scroll", 999: "hyperevm", 8453: "base", 34443: "mode", 42161: "arbitrum", 59144: "linea", 81457: "blast", 7777777: "zora", 34268394551451: "solana", 7565164: "solana", 100000026: "tron"}
 
 func across(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
@@ -283,6 +301,9 @@ func across(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 var cctpDomains = map[int]string{0: "ethereum", 1: "avalanche", 2: "optimism", 3: "arbitrum", 5: "solana", 6: "base", 7: "polygon", 10: "unichain", 11: "linea", 14: "worldchain"}
 
 func cctp(ctx context.Context, hc *http.Client, tx, network string, pause func()) ([]Hop, error) {
+	if !knownChain(network) {
+		network = "" // a name we don't know: try each chain
+	}
 	asked := 0
 	for _, dom := range []int{0, 3, 6, 2, 7, 1, 10, 11, 14, 5} { // busiest first
 		chain := cctpDomains[dom]
