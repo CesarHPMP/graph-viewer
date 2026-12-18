@@ -226,6 +226,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <label for="minDeg" class="small" id="minDegL">Minimum links: 0</label>
       <input type="range" id="minDeg" min="0" max="20" value="0">
       <label class="check"><input type="checkbox" id="bundleAuto" checked> Bundle big fan-outs</label>
+      <label class="check" id="changesL" hidden title="After a Compare import: new in green, no longer in the new crawl in red"><input type="checkbox" id="changes" checked> Highlight changes</label>
       <label class="check" id="walletAllL" hidden title="Draw addresses spent together (crawl with --analyze) as one wallet each"><input type="checkbox" id="walletAll"> Collapse wallets</label>
       <div id="amtFilter" hidden><label class="fl">Hide links below this amount<input type="number" id="minAmt" min="0" step="any" placeholder="e.g. 0.001" inputmode="decimal"></label><select id="amtUnit" aria-label="Unit of the minimum" hidden></select></div>
       <div id="dateFilter" hidden><div class="dates"><label class="fl">Links from<input type="date" id="dFrom"></label><label class="fl">to<input type="date" id="dTo"></label></div><div class="row play"><button class="btn sm" id="dReset" type="button">All dates</button><button class="btn sm" id="dPlay" type="button" title="Show the links appearing in date order">▶ Play</button></div><input type="range" id="dSlide" min="0" max="100" value="100" aria-label="Show links up to this date"></div>
@@ -313,7 +314,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
     <div id="impList"></div>
     <div id="impMode">
       <h2 class="small" style="margin:12px 0 2px;font-weight:600">The graph already open</h2>
-      <div class="radios"><label><input type="radio" name="impm" id="modeAdd" checked> Add to it (same values merge)</label><label><input type="radio" name="impm" id="modeReplace"> Replace it</label></div>
+      <div class="radios"><label><input type="radio" name="impm" id="modeAdd" checked> Add to it (same values merge)</label><label><input type="radio" name="impm" id="modeReplace"> Replace it</label><label title="For a newer crawl of the same case: adds it and marks what is new since the graph and what the new crawl no longer has"><input type="radio" name="impm" id="modeCompare"> Compare with it</label></div>
     </div>
   </div>
   <div class="df"><button class="btn" id="impCancel">Cancel</button><button class="btn pri" id="impGo">Import</button></div>

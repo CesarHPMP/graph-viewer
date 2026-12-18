@@ -29,6 +29,8 @@ let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
 let bundles = new Map(), leavesOf = new Map(), expandedHubs = new Set(), forcedHubs = new Set();
 let clusters = new Map(), wallets = new Map(), walletOf = new Map(), flippedClusters = new Set();
 const clusterId = (d) => (d.props.find((p) => p[0] === 'cluster_id') || [])[1] || '';
+const nodeChange = new Map(), edgeChange = new Map(); // key -> 'new' | 'gone', from the last Compare import
+const CHANGE_COLORS = { new: '#3cc48a', gone: '#e5484d' };
 const homes = new Map(); // collapsed wallet address -> where it was before it moved onto its wallet
 const BUNDLE_MIN = 15;
 let searchIndex = null, hasSavedLayout = false;
@@ -203,9 +205,11 @@ function merge(g, label, mode) {
   if (replace) {
     graph.clear(); undoStack = []; $('undo').disabled = true; typeColors = new Map(); hiddenTypes = new Set();
     selected = selectedEdge = hovered = null; focusSet = null; pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); flippedClusters = new Set(); homes.clear(); closeDetails();
+    nodeChange.clear(); edgeChange.clear();
     meta = { label, format: g.format || '', types: { ...(g.types || {}) } };
     flow.t0 = NaN; // a new graph starts with its own full date range
   } else {
+    if (mode === 'compare') { nodeChange.clear(); edgeChange.clear(); }
     meta.label = meta.label + ' + ' + label; Object.assign(meta.types, g.types || {});
     if (g.format && !meta.format.includes(g.format)) meta.format += ' + ' + g.format;
   }
@@ -232,6 +236,7 @@ function merge(g, label, mode) {
     graph.addNode(id, { x: saved ? n.x : 0, y: saved ? n.y : 0, mx: saved ? n.x : undefined, my: saved ? n.y : undefined, size: 3, d });
     added.push(id);
   }
+  if (mode === 'compare') { markGone(g, idMap); added.forEach((k) => nodeChange.set(k, 'new')); }
   const seen = new Set();
   // Same pair, text and details means the same link; repeated payments differ in hash or date.
   const linkKey = (s, t, label, props) => [s, t, label, JSON.stringify(props)].join('\u0000');
@@ -257,11 +262,12 @@ function merge(g, label, mode) {
     if (!replace && !link.tx && seen.has(k)) continue; // links with tx were compared above
     seen.add(k);
     const note = (link.props || []).find((p) => p[0] === 'Transaction label');
-    graph.addEdge(s, t, { label: link.label || '', size: 1, p: props, note: note ? note[1] : undefined, tx: link.tx });
+    const added = graph.addEdge(s, t, { label: link.label || '', size: 1, p: props, note: note ? note[1] : undefined, tx: link.tx });
+    if (mode === 'compare') edgeChange.set(added, 'new');
   }
   const nl = applyLabels(g.labels || [], g.txLabels || []);
   step(restoring ? 'session restored' : 'graph loaded', {
-    source: label || '', format: g.format || '', mode: replace ? 'replace' : 'add',
+    source: label || '', format: g.format || '', mode: replace ? 'replace' : mode,
     entities_read: g.nodes.length, links_read: (g.edges || []).length, labels_applied: nl || 0,
     entities_now: graph.order, links_now: graph.size,
   });
@@ -285,10 +291,35 @@ function merge(g, label, mode) {
   }
   $('empty').style.display = graph.order ? 'none' : '';
   busy('');
-  if (!replace) toast(`Added ${fmt(added.length)} new entities${nl ? `, labelled ${fmt(nl)}` : ''}`);
+  if (mode === 'compare' && !replace) toast(changeSummary());
+  else if (!replace) toast(`Added ${fmt(added.length)} new entities${nl ? `, labelled ${fmt(nl)}` : ''}`);
   else if (nl) toast(`Labelled ${fmt(nl)} entities or links`);
   scheduleSave();
 }
+
+// Compare: mark what the graph has that the new crawl doesn't, matching
+// entities by value and links by transaction (as merging does).
+function markGone(g, idMap) {
+  const values = new Set(g.nodes.map((n) => String(n.label).toLowerCase()));
+  graph.forEachNode((k, a) => { if (!values.has(a.d.label.toLowerCase())) nodeChange.set(k, 'gone'); });
+  const txs = new Set(), links = new Set();
+  for (const e of g.edges) {
+    const s = idMap.get(e.s), t = idMap.get(e.t);
+    if (e.tx) for (const row of Object.keys(e.tx.rows)) txs.add([s, t, e.tx.unit, row].join('\u0000'));
+    else links.add([s, t, e.label || ''].join('\u0000'));
+  }
+  graph.forEachEdge((e, a, s, t) => {
+    const kept = a.tx ? Object.keys(a.tx.rows).some((row) => txs.has([s, t, a.tx.unit, row].join('\u0000'))) : links.has([s, t, a.label].join('\u0000'));
+    if (!kept) edgeChange.set(e, 'gone');
+  });
+}
+function changeSummary() {
+  const count = (m, v) => [...m.values()].filter((x) => x === v).length;
+  return `New: ${fmt(count(nodeChange, 'new'))} entities, ${fmt(count(edgeChange, 'new'))} links · not in the new crawl: `
+    + `${fmt(count(nodeChange, 'gone'))} entities, ${fmt(count(edgeChange, 'gone'))} links`;
+}
+// While changes are highlighted: new in green, gone in red, the rest dimmed.
+function changeColor(change) { return $('changes').checked && (nodeChange.size || edgeChange.size) ? CHANGE_COLORS[change] || T.dim : ''; }
 
 // labels: [[value,label,cat]] applied to entities; txLabels: [[hash,label]] to transaction entities and links
 function applyLabels(labels, txLabels) {
@@ -561,6 +592,8 @@ function nodeReducer(k, a) {
   const w = walletOf.get(k);
   if (w && w !== k) return { ...a, size: 0.1, label: '', zIndex: -1 };
   if (w) a = { ...a, label: (a.label || '') + ' · wallet of ' + fmt(wallets.get(k).length), size: a.size + 4 };
+  const cc = changeColor(nodeChange.get(k));
+  if (cc) a = { ...a, color: cc };
   const r = { ...a };
   const bn = bundles.get(k);
   if (bn) { r.label = (a.label || '') + '  +' + fmt(bn); r.size = a.size + 2; }
@@ -584,6 +617,8 @@ function edgeReducer(k, a) {
   if (hiddenNodes.has(s0) || hiddenNodes.has(t0) || hiddenEdges.has(a.pdup || k)) return { ...a, hidden: true };
   const s = walletOf.get(s0) || s0, t = walletOf.get(t0) || t0;
   if (s === t && walletOf.has(s0)) return { ...a, hidden: true }; // inside one wallet
+  const group = (parallel.get(k) || [k]).map((e) => edgeChange.get(e));
+  const cc = changeColor(group.includes('new') ? 'new' : group.every((c) => c === 'gone') ? 'gone' : '');
   const mode = view.mode;
   if (pathEdges) {
     if (pathEdges.has(k)) return { ...a, color: T.acc, size: 3.5, zIndex: 2, label: mode === 'off' ? '' : a.dlabel === 'link' ? '' : a.dlabel };
@@ -607,7 +642,7 @@ function edgeReducer(k, a) {
     return { ...a, color: T.dim, label: '' };
   }
   if (!view.edges) return { ...a, hidden: true };
-  return { ...a, color: a.note ? T.edgeHi : T.edge, size: a.note ? 2 : a.size, label: mode === 'always' || (a.note && mode !== 'off') ? lab : '' };
+  return { ...a, color: cc || (a.note ? T.edgeHi : T.edge), size: a.note ? 2 : a.size, label: mode === 'always' || (a.note && mode !== 'off') ? lab : '' };
 }
 
 function setFocus() {
@@ -783,6 +818,7 @@ function applyFilters() {
   // Wallets: draw the shown addresses of a common-input cluster as one entity.
   clusters = new Map(); wallets = new Map(); walletOf = new Map();
   graph.forEachNode((k, a) => { const c = clusterId(a.d); if (c) (clusters.get(c) || clusters.set(c, []).get(c)).push(k); });
+  $('changesL').hidden = !nodeChange.size && !edgeChange.size;
   $('walletAllL').hidden = ![...clusters.values()].some((list) => list.length > 1);
   for (const [c, list] of clusters) {
     const shown = list.filter((k) => !hiddenNodes.has(k));
@@ -796,7 +832,7 @@ function applyFilters() {
   if (selected && hiddenNodes.has(selected)) { selected = null; closeDetails(); }
   setFocus(); stats();
 }
-['onlyNotes', 'hideLeaves', 'noFake', 'dFrom', 'dTo', 'bundleAuto', 'walletAll'].forEach((id) => $(id).addEventListener('change', applyFilters));
+['onlyNotes', 'hideLeaves', 'noFake', 'dFrom', 'dTo', 'bundleAuto', 'walletAll', 'changes'].forEach((id) => $(id).addEventListener('change', applyFilters));
 let amtT = 0;
 $('minAmt').addEventListener('input', () => {
   minByUnit.set($('amtUnit').value, parseFloat($('minAmt').value) || 0);
@@ -1408,6 +1444,7 @@ function renderDetails(k, editing) {
     <div class="dhead"><span class="pill"><span class="dot" style="background:${ti.color}"></span>${esc(ti.name)}</span>
       <button class="x" id="closeD" aria-label="Close details">×</button></div>
     ${n.notes ? `<div class="note">${esc(n.notes)}</div>` : ''}
+    ${nodeChange.has(k) ? `<p class="small">${nodeChange.get(k) === 'new' ? 'New in the compared crawl' : 'Not in the compared crawl'}</p>` : ''}
     <div class="val">${esc(n.label)}</div>
     <form class="quick edit" id="qNote"><input id="qNoteIn" value="${esc(n.notes)}"
       placeholder="Add a label, e.g. Exchange deposit" aria-label="Label"><button class="btn sm">${n.notes ? 'Update' : 'Add label'}</button></form>
@@ -1712,7 +1749,8 @@ function showImport() {
 }
 $('impGo').onclick = async (ev) => {
   ev.preventDefault();
-  const mode = graph && graph.order && $('modeAdd').checked && !viewOnly ? 'add' : 'replace';
+  const keep = graph && graph.order && !viewOnly;
+  const mode = !keep || $('modeReplace').checked ? 'replace' : $('modeCompare').checked ? 'compare' : 'add';
   if (viewLocked && !startupImport) { $('dImport').close(); blocked(); return; }
   startupImport = false;
   $('dImport').close();
