@@ -83,10 +83,6 @@ dd{overflow-wrap:anywhere;white-space:pre-wrap}
 .drop{max-width:620px;width:100%;text-align:center}
 .drop h2{font-size:clamp(28px,4vw,44px);line-height:1.05;margin:0 0 12px;font-weight:700}
 .drop p{color:var(--mute);margin:0 auto 22px;max-width:480px}
-.samples{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:18px;text-align:left}
-.samples button{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:12px 14px;min-height:44px}
-.samples button:hover{background:var(--hover)}
-.samples b{display:block;font-size:14px}.samples span{font-size:12px;color:var(--mute)}
 .dropping::after{content:"Drop to open";position:fixed;inset:10px;border:3px dashed var(--acc);border-radius:16px;display:grid;place-items:center;font-size:28px;font-weight:700;background:rgb(16 20 24/.55);color:#fff;z-index:50}
 .busy{position:absolute;left:50%;top:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:99px;font-size:13px;font-weight:600;display:none;z-index:4;white-space:nowrap}
 .busy.on{display:block}
@@ -247,7 +243,6 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <label class="check"><input type="checkbox" id="showEdges" checked> Links</label>
       <label class="check" id="widthAmtL" hidden><input type="checkbox" id="widthAmt" checked> Thicker links for bigger amounts</label>
       <label class="fl">Link values<select id="edgeLabelMode"><option value="select">On the selected entity</option><option value="always">Always</option><option value="off">Never</option></select></label>
-      <div id="sideSamples" class="row"></div>
       <p class="small" style="margin-top:14px">Drop .mtgl, .mtgx, GraphML or any CSV anywhere. Files stay on this computer.</p>
       <p class="saved" id="saved"></p>
     </aside>
@@ -266,7 +261,6 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
           <h2>Drop a Maltego graph or a CSV here</h2>
           <p>Opens .mtgl and .mtgx files from Maltego, GraphML and any CSV. Build graphs by hand, label entities and transactions, or crawl Bitcoin and Ethereum fund flows. Everything stays on this computer.</p>
           <div class="row" style="justify-content:center"><button class="btn pri imp" id="open2" style="min-height:44px;padding:0 22px">Choose files</button><button class="btn edit" id="crawl2" style="min-height:44px;padding:0 22px">Run a crawler</button></div>
-          <div class="samples" id="samples"></div>
         </div>
       </div>
       <div class="busy" id="busy"></div>
@@ -482,7 +476,6 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
 <script src="vendor/graphology.umd.min.js"></script>
 <script src="vendor/sigma.min.js"></script>
 <script src="vendor/graphology-library.min.js"></script>
-<script src="vendor/fflate.min.js"></script>
 <script src="bridge.js"></script>
 <script src="readers.js"></script>
 <script src="app.js"></script>

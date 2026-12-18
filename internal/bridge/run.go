@@ -49,7 +49,7 @@ func Run(ctx context.Context, txs []string, auditDir string, stamp audit.StampOp
 	for _, r := range rs {
 		for _, h := range r.Hops {
 			n++
-			line := fmt.Sprintf("[bridge] %s: %s %s %s -> %s", short(r.Tx), h.Bridge, h.Direction, h.SrcChain, h.DstChain)
+			line := fmt.Sprintf("[bridge] %s: %s %s %s -> %s", crawl.Short(r.Tx), h.Bridge, h.Direction, h.SrcChain, h.DstChain)
 			if h.To != "" {
 				line += " to " + h.To
 			}
@@ -60,7 +60,7 @@ func Run(ctx context.Context, txs []string, auditDir string, stamp audit.StampOp
 			l.Add("out", map[string]any{"text": line})
 		}
 		for _, e := range r.Errors {
-			fmt.Fprintf(log, "[bridge] %s: %s\n", short(r.Tx), e)
+			fmt.Fprintf(log, "[bridge] %s: %s\n", crawl.Short(r.Tx), e)
 			l.Add("err", map[string]any{"text": e})
 		}
 	}
@@ -83,11 +83,4 @@ func Run(ctx context.Context, txs []string, auditDir string, stamp audit.StampOp
 		cancel()
 	}
 	return rs, h, nil
-}
-
-func short(s string) string {
-	if len(s) > 14 {
-		return s[:10] + "…"
-	}
-	return s
 }

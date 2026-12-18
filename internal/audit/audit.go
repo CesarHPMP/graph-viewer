@@ -29,6 +29,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 )
 
 // FileName is the audit log's name inside its folder.
@@ -408,7 +410,7 @@ func Verify(dir string) (Report, error) {
 		body, _ := marshal(e)
 		sum := sha256.Sum256(body)
 		if got := hex.EncodeToString(sum[:]); got != claimed {
-			bad("entry was changed: its contents hash to %s, it says %s", got[:12], short(claimed))
+			bad("entry was changed: its contents hash to %s, it says %s", got[:12], crawl.Short(claimed))
 		}
 		// Recomputing from the parsed entry only proves the fields; the exact
 		// bytes must also be the ones that were hashed.
@@ -492,16 +494,9 @@ func checkEvidence(path, want string) error {
 		return err
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		return fmt.Errorf("content hashes to %s, recorded %s", got[:12], short(want))
+		return fmt.Errorf("content hashes to %s, recorded %s", got[:12], crawl.Short(want))
 	}
 	return nil
-}
-
-func short(s string) string {
-	if len(s) > 12 {
-		return s[:12]
-	}
-	return s
 }
 
 func fileExists(p string) bool {

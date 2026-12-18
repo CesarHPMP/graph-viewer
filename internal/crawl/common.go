@@ -357,3 +357,11 @@ func ReadUnfinished(nodesPath string) string {
 	}
 	return strings.TrimSpace(string(b))
 }
+
+// Short abbreviates a long address or hash for messages: head…tail.
+func Short(s string) string {
+	if len(s) > 16 {
+		return s[:8] + "…" + s[len(s)-6:]
+	}
+	return s
+}

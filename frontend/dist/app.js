@@ -7,7 +7,6 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const fmt = (n) => n.toLocaleString('en-US');
 const R = MaltegoReader;
 
-const SAMPLES = []; // the desktop app ships without sample data
 const PALETTE = ['#4e9cf5', '#f08c2e', '#3cc48a', '#e8618c', '#a07cf0', '#2fbfcf', '#c9b02a', '#8fbf3a', '#d65db1', '#8a9bb0', '#6f7cf2', '#d9822b'];
 const ROLE_COLORS = { SEED: '#e5484d', PATH: '#f08c2e', HUB_TERMINAL: '#a07cf0', Address: '#4e9cf5' };
 const TYPE_PRESETS = ['maltego.BTCAddress', 'maltego.BTCTransaction', 'maltego.ETHAddress', 'maltego.ETHTransaction', 'Address', 'Transaction', 'Person', 'Exchange', 'Wallet', 'Email', 'Phone', 'Domain', 'Organization'];
@@ -72,43 +71,17 @@ const chainOf = (v) => (/^0x[0-9a-f]{40}$/i.test(v) ? 'eth' : /^T[1-9A-HJ-NP-Za-
 // ---------- worker parsing (Maltego / GraphML / JSON) ----------
 let worker = null;
 function getWorker() { if (worker) return worker; try { worker = new Worker('worker.js'); } catch (e) { worker = null; } return worker; }
-function parseInline(files) {
-  const td = new TextDecoder(); const t0 = performance.now(); let g = null;
-  for (const f of files) {
-    const b = new Uint8Array(f.buf), name = f.name.toLowerCase();
-    if (b[0] === 0x50 && b[1] === 0x4b) g = R.readZip(fflate.unzipSync(b), (x) => fflate.inflateSync(x));
-    else if (name.endsWith('.json')) g = R.readJson(JSON.parse(td.decode(b)));
-    else g = R.readGraphml(td.decode(b));
-  }
-  g.ms = Math.round(performance.now() - t0);
-  return g;
-}
 function parseFiles(files, label) {
   busy('Reading ' + label);
   return new Promise((resolve, reject) => {
     const w = getWorker();
-    const fallback = () => setTimeout(() => { try { resolve(parseInline(files)); } catch (e) { reject(e); } }, 30);
-    if (!w) return fallback();
-    let started = false;
-    w.onmessage = (ev) => { started = true; const m = ev.data; if (m.type === 'progress') busy(m.text); else if (m.type === 'done') resolve(m.graph); else if (m.type === 'error') reject(new Error(m.text)); };
-    w.onerror = (e) => { e.preventDefault(); if (!started) { worker = null; fallback(); } else reject(new Error(e.message || 'Could not read the file.')); };
+    if (!w) return reject(new Error('Could not start the file reader.'));
+    w.onmessage = (ev) => { const m = ev.data; if (m.type === 'progress') busy(m.text); else if (m.type === 'done') resolve(m.graph); else if (m.type === 'error') reject(new Error(m.text)); };
+    w.onerror = (e) => { e.preventDefault(); worker = null; reject(new Error(e.message || 'Could not read the file.')); };
     w.postMessage({ files: files.map((f) => ({ name: f.name, buf: f.buf.slice(0) })) });
   });
 }
 function fail(e) { console.error(e); busy(''); toast(e.message || String(e)); }
-
-async function openSample(s, mode = 'replace') {
-  try {
-    busy('Downloading ' + s.name);
-    const res = await fetch(s.file);
-    if (!res.ok) throw new Error('Sample not found');
-    const reader = res.body.getReader(); const chunks = []; let got = 0;
-    for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; busy(`Downloading ${s.name} · ${(got / 1048576).toFixed(1)} MB`); }
-    const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
-    const g = await parseFiles([{ name: s.file, buf: buf.buffer }], s.name);
-    load(g, s.name + ' (sample)', mode);
-  } catch (e) { fail(e); }
-}
 
 // ---------- building / merging ----------
 function ensureGraph() {
@@ -1682,7 +1655,7 @@ async function showCaseLog() {
     say('pk', '', 'Packaging' + (s.ots || s.tsa ? ' and timestamping' : '') + '…'); $('pkMake').disabled = true;
     try {
       let image = '';
-      try { const b = await snapshotPng(); const u = new Uint8Array(await b.arrayBuffer()); let bin = ''; for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); image = btoa(bin); } catch {}
+      try { image = await GV.toB64(await snapshotPng()); } catch {}
       const r = await GV.app.MakePackage({ name: s.caseNo || (meta.label || 'case'), graph: JSON.stringify(compactJson()), image, examiner: s.examiner, ots: s.ots && !offline, tsa: offline ? '' : s.tsa, runs: lastRun && lastRun.dir ? [lastRun.dir] : [] });
       say('pk', r.stamp_error ? 'bad' : 'good', `Written: ${r.path} · ${fmt(r.files)} files, ${r.folders.length} run folder(s) · SHA-256 ${r.sha256.slice(0, 16)}…` + (r.stamped ? ' · timestamped' : '') + (r.stamp_error ? ' · timestamp failed: ' + r.stamp_error : '') + (r.skipped && r.skipped.length ? ` · ${r.skipped.length} folder(s) no longer exist and were left out` : ''));
       $('pkShow').hidden = false; $('pkShow').onclick = () => GV.app.ShowInFolder(r.path);
@@ -1725,13 +1698,10 @@ async function initCapabilities() {
   return opened;
 }
 
-// ---------- samples & start ----------
-$('samples').innerHTML = SAMPLES.map((s, i) => `<button data-s="${i}"><b>${esc(s.name)}</b><span>${esc(s.note)}</span></button>`).join('');
-$('sideSamples').innerHTML = SAMPLES.map((s, i) => `<button class="btn sm" data-s="${i}" title="${esc(s.note)}">${esc(s.name)}</button>`).join('');
-document.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { $('side').classList.remove('open'); openSample(SAMPLES[+b.dataset.s]); }));
+// ---------- start ----------
 $('undo').disabled = true;
 setLayoutButton('');
-initCapabilities().then((opened) => { if (!opened) restore().then((ok) => { if (!ok && SAMPLES.length) openSample(SAMPLES[0]); }); });
+initCapabilities().then((opened) => { if (!opened) restore(); });
 
 
 // ---- OSINT ------------------------------------------------------------------

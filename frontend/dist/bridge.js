@@ -18,6 +18,7 @@ window.GV = (() => {
   };
   const GV = {
     get native() { return !!app(); },
+    toB64,
     app: new Proxy({}, { get: (_, name) => call(name) }),
     on(event, fn) { const r = rt(); if (r) r.EventsOn(event, fn); },
     // Save dialog; rejects when the user cancels.

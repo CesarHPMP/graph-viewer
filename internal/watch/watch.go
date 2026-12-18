@@ -287,7 +287,7 @@ func num(f float64) string {
 func Message(cs []Change) (string, string) {
 	title := fmt.Sprintf("Funds moved at %d watched address(es)", len(cs))
 	if len(cs) == 1 {
-		title = "Funds moved: " + short(cs[0].Address)
+		title = "Funds moved: " + crawl.Short(cs[0].Address)
 		if cs[0].Note != "" {
 			title += " (" + cs[0].Note + ")"
 		}
@@ -301,13 +301,6 @@ func Message(cs []Change) (string, string) {
 		fmt.Fprintf(&b, ": %s\n", c.What)
 	}
 	return title, strings.TrimSpace(b.String())
-}
-
-func short(a string) string {
-	if len(a) > 16 {
-		return a[:8] + "…" + a[len(a)-6:]
-	}
-	return a
 }
 
 // Telegram's API address; replaced in tests.
