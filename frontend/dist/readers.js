@@ -446,7 +446,7 @@
       if (m.kind === 'entities') { extra.push({ rows, m, header }); continue; }
       const vcol = m.value >= 0 ? m.value : undefined, hcol = m.hash >= 0 ? m.hash : undefined, tcol = m.time >= 0 ? m.time : undefined;
       const unit = vcol === undefined ? '' : /btc/.test(H[vcol]) ? ' BTC' : /eth/.test(H[vcol]) ? ' ETH' : '';
-      const fl = H.indexOf('from_label'), tl = H.indexOf('to_label');
+      const fl = H.indexOf('from_label'), tl = H.indexOf('to_label'), fc = H.indexOf('from_cluster'), tc = H.indexOf('to_cluster');
       const acol = m.asset >= 0 ? m.asset : -1, idcol = H.indexOf('transfer_id'), ncol = H.indexOf('network');
       const cjcol = H.indexOf('coinjoin'), chcol = H.indexOf('likely_change'), chwhy = H.indexOf('likely_change_reason');
       for (let r = 1; r < rows.length; r++) {
@@ -455,6 +455,8 @@
         const a = node(s, m.fromType), b = node(t, m.toType);
         if (fl >= 0 && row[fl] && !a.csvLabel) a.csvLabel = row[fl];
         if (tl >= 0 && row[tl] && !b.csvLabel) b.csvLabel = row[tl];
+        if (fc >= 0 && row[fc]) a.cluster = row[fc];
+        if (tc >= 0 && row[tc]) b.cluster = row[tc];
         const asset = acol >= 0 ? (row[acol] || '').trim() : '';
         const network = (ncol >= 0 && row[ncol]) || file.network || '';
         const k = [s, t, asset, network].join('\u0000');
@@ -490,7 +492,9 @@
     }
     for (const n of nodes.values()) {
       if (n.csvLabel) { n.notes = n.csvLabel; }
-      delete n.csvLabel;
+      // --analyze: the edges name each address's common-input cluster.
+      if (n.cluster && !n.props.some((p) => p[0] === 'cluster_id')) n.props.push(['cluster_id', n.cluster, 'cluster_id']);
+      delete n.csvLabel; delete n.cluster;
     }
     return { nodes: [...nodes.values()], edges: [...edges.values()].map(linkOut), labels, txLabels, types: {}, format: 'CSV' };
   }

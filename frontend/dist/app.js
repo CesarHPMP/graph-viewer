@@ -27,6 +27,9 @@ const minByUnit = new Map(); // unit -> the amount filter's minimum for links in
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
 let bundles = new Map(), leavesOf = new Map(), expandedHubs = new Set(), forcedHubs = new Set();
+let clusters = new Map(), wallets = new Map(), walletOf = new Map(), flippedClusters = new Set();
+const clusterId = (d) => (d.props.find((p) => p[0] === 'cluster_id') || [])[1] || '';
+const homes = new Map(); // collapsed wallet address -> where it was before it moved onto its wallet
 const BUNDLE_MIN = 15;
 let searchIndex = null, hasSavedLayout = false;
 let dragging = null, dragMoved = false, dragging0 = [0, 0], linkFrom = null;
@@ -132,6 +135,8 @@ function ensureGraph() {
     nodeReducer, edgeReducer, defaultDrawNodeHover: drawHover,
   });
   bindRenderer();
+  graph.on('nodeAttributesUpdated', ({ key }) => { if (wallets.has(key)) snapWallet(key); });
+  graph.on('eachNodeAttributesUpdated', () => wallets.forEach((list, head) => snapWallet(head)));
   // The side panel narrows the stage without a window resize; keep sigma's canvases
   // (including its invisible mouse layer) the size of the stage, or they cover the panel.
   new ResizeObserver(() => { if (renderer) { renderer.resize(); renderer.refresh(); } }).observe($('sigma'));
@@ -197,7 +202,7 @@ function merge(g, label, mode) {
   const replace = mode === 'replace' || graph.order === 0;
   if (replace) {
     graph.clear(); undoStack = []; $('undo').disabled = true; typeColors = new Map(); hiddenTypes = new Set();
-    selected = selectedEdge = hovered = null; focusSet = null; pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); closeDetails();
+    selected = selectedEdge = hovered = null; focusSet = null; pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); flippedClusters = new Set(); homes.clear(); closeDetails();
     meta = { label, format: g.format || '', types: { ...(g.types || {}) } };
     flow.t0 = NaN; // a new graph starts with its own full date range
   } else {
@@ -514,6 +519,21 @@ function placeNear(keys) {
     else if (pass === 2) { const r = span * 0.4 * Math.sqrt(Math.random()); graph.mergeNodeAttributes(k, { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r }); placed.add(k); }
   }
 }
+// A collapsed wallet's addresses sit on its entity, so their links start there.
+function snapWallet(head) {
+  if (!graph.hasNode(head)) return; // deleted since the filters ran
+  const { x, y } = graph.getNodeAttributes(head);
+  for (const k of wallets.get(head)) if (k !== head && graph.hasNode(k)) graph.mergeNodeAttributes(k, { x, y });
+}
+function snapWallets() {
+  for (const [k, head] of walletOf) if (k !== head && !homes.has(k)) homes.set(k, [graph.getNodeAttribute(k, 'x'), graph.getNodeAttribute(k, 'y')]);
+  for (const [k, [x, y]] of homes) {
+    if (walletOf.has(k) && walletOf.get(k) !== k) continue;
+    homes.delete(k);
+    if (graph.hasNode(k)) graph.mergeNodeAttributes(k, { x, y });
+  }
+  wallets.forEach((list, head) => snapWallet(head));
+}
 function viewCenter() {
   const { width, height } = renderer.getDimensions();
   return renderer.viewportToGraph({ x: width / 2, y: height / 2 });
@@ -538,6 +558,9 @@ function drawHover(ctx, d, st) {
 // ---------- reducers ----------
 function nodeReducer(k, a) {
   if (hiddenNodes.has(k)) return { ...a, hidden: true };
+  const w = walletOf.get(k);
+  if (w && w !== k) return { ...a, size: 0.1, label: '', zIndex: -1 };
+  if (w) a = { ...a, label: (a.label || '') + ' · wallet of ' + fmt(wallets.get(k).length), size: a.size + 4 };
   const r = { ...a };
   const bn = bundles.get(k);
   if (bn) { r.label = (a.label || '') + '  +' + fmt(bn); r.size = a.size + 2; }
@@ -557,8 +580,10 @@ function nodeReducer(k, a) {
   return r;
 }
 function edgeReducer(k, a) {
-  const [s, t] = graph.extremities(k);
-  if (hiddenNodes.has(s) || hiddenNodes.has(t) || hiddenEdges.has(a.pdup || k)) return { ...a, hidden: true };
+  const [s0, t0] = graph.extremities(k);
+  if (hiddenNodes.has(s0) || hiddenNodes.has(t0) || hiddenEdges.has(a.pdup || k)) return { ...a, hidden: true };
+  const s = walletOf.get(s0) || s0, t = walletOf.get(t0) || t0;
+  if (s === t && walletOf.has(s0)) return { ...a, hidden: true }; // inside one wallet
   const mode = view.mode;
   if (pathEdges) {
     if (pathEdges.has(k)) return { ...a, color: T.acc, size: 3.5, zIndex: 2, label: mode === 'off' ? '' : a.dlabel === 'link' ? '' : a.dlabel };
@@ -590,7 +615,11 @@ function setFocus() {
   const active = hovered || selected;
   activeDeg = active && graph.hasNode(active) ? graph.degree(active) : 0;
   if (!active || !graph.hasNode(active)) focusSet = null;
-  else { focusSet = new Set(graph.neighbors(active)); focusSet.add(active); if (selected) focusSet.add(selected); }
+  else {
+    focusSet = new Set([active]);
+    for (const m of wallets.get(active) || [active]) for (const n of graph.neighbors(m)) focusSet.add(walletOf.get(n) || n);
+    if (selected) focusSet.add(selected);
+  }
   pickFocusLabels();
   refresh();
 }
@@ -751,10 +780,23 @@ function applyFilters() {
     for (const k of list) if (k !== selected && !(pathNodes && pathNodes.has(k)) && !hiddenNodes.has(k)) { hiddenNodes.add(k); n++; }
     if (n) bundles.set(h, n);
   }
+  // Wallets: draw the shown addresses of a common-input cluster as one entity.
+  clusters = new Map(); wallets = new Map(); walletOf = new Map();
+  graph.forEachNode((k, a) => { const c = clusterId(a.d); if (c) (clusters.get(c) || clusters.set(c, []).get(c)).push(k); });
+  $('walletAllL').hidden = ![...clusters.values()].some((list) => list.length > 1);
+  for (const [c, list] of clusters) {
+    const shown = list.filter((k) => !hiddenNodes.has(k));
+    if (shown.length < 2 || $('walletAll').checked === flippedClusters.has(c)) continue;
+    const head = shown.find((k) => nodeLabel(k) === c) || shown[0];
+    wallets.set(head, shown);
+    for (const k of shown) walletOf.set(k, head);
+  }
+  snapWallets();
+  if (walletOf.has(selected)) selected = walletOf.get(selected);
   if (selected && hiddenNodes.has(selected)) { selected = null; closeDetails(); }
   setFocus(); stats();
 }
-['onlyNotes', 'hideLeaves', 'noFake', 'dFrom', 'dTo', 'bundleAuto'].forEach((id) => $(id).addEventListener('change', applyFilters));
+['onlyNotes', 'hideLeaves', 'noFake', 'dFrom', 'dTo', 'bundleAuto', 'walletAll'].forEach((id) => $(id).addEventListener('change', applyFilters));
 let amtT = 0;
 $('minAmt').addEventListener('input', () => {
   minByUnit.set($('amtUnit').value, parseFloat($('minAmt').value) || 0);
@@ -1277,6 +1319,7 @@ function select(k, zoom) {
   if (pathFrom) { const f = pathFrom; endPathMode(); if (f !== k) { tracePath(f, k); return; } }
   pathNodes = pathEdges = null; pathEnds = [];
   if (hiddenNodes.has(k)) { selected = k; hiddenTypes.delete(graph.getNodeAttribute(k, 'd').type); renderTypes(); applyFilters(); }
+  k = walletOf.get(k) || k;
   selected = k; selectedEdge = null; hovered = null;
   setFocus(); renderDetails(k);
   if (zoom) goTo(k);
@@ -1354,10 +1397,13 @@ function renderDetails(k, editing) {
     return;
   }
   const out = [], inc = [];
-  graph.forEachOutEdge(k, (e, ea, s, t) => out.push([t, ea, e]));
-  graph.forEachInEdge(k, (e, ea, s) => inc.push([s, ea, e]));
+  for (const m of wallets.get(k) || [k]) { // a wallet lists its addresses' links to the outside
+    graph.forEachOutEdge(m, (e, ea, s, t) => { if (walletOf.get(t) !== k) out.push([t, ea, e]); });
+    graph.forEachInEdge(m, (e, ea, s) => { if (walletOf.get(s) !== k) inc.push([s, ea, e]); });
+  }
   const link = explorerLink(n), chain = chainOf(n.label);
   const props = n.props.filter((p) => p[1] !== n.label);
+  const cluster = clusters.get(clusterId(n)) || [];
   D.innerHTML = `
     <div class="dhead"><span class="pill"><span class="dot" style="background:${ti.color}"></span>${esc(ti.name)}</span>
       <button class="x" id="closeD" aria-label="Close details">×</button></div>
@@ -1375,6 +1421,8 @@ function renderDetails(k, editing) {
       ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k)
         ? 'Show ' + fmt(bundles.get(k)) + ' bundled'
         : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
+      ${cluster.length > 1 ? `<button class="btn sm" id="walletV" title="Addresses spent together in one transaction, so likely one owner">${walletOf.has(k)
+        ? 'Expand wallet · ' + fmt(wallets.get(walletOf.get(k)).length) : 'Collapse wallet · ' + fmt(cluster.length)} addresses</button>` : ''}
       ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV"
         title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
       ${GV.native && bridgeTxs(k).length ? `<button class="btn sm edit" id="bridgeV"
@@ -1411,6 +1459,12 @@ function renderDetails(k, editing) {
     else { forcedHubs.add(k); expandedHubs.delete(k); }
     applyFilters();
     renderDetails(k);
+  };
+  if ($('walletV')) $('walletV').onclick = () => {
+    const c = clusterId(n);
+    if (flippedClusters.has(c)) flippedClusters.delete(c); else flippedClusters.add(c);
+    applyFilters();
+    renderDetails(selected);
   };
   if (chain) { $('crawlV').onclick = () => openCrawler(chain, n.label); $('osintV').onclick = () => openOsint([k]); }
   if ($('bridgeV')) $('bridgeV').onclick = () => followBridge(k);
@@ -1710,7 +1764,8 @@ function compactJson() {
   const keep = (p) => (p[2] !== undefined && p[2] !== p[0] ? [p[0], p[1], p[2]] : [p[0], p[1]]);
   graph.forEachNode((k, a) => {
     idx.set(k, n.length);
-    n.push([a.d.label, a.d.type, round(a.x), round(a.y), a.d.props.map(keep), a.d.notes, a.d.bookmark]);
+    const [x, y] = homes.get(k) || [a.x, a.y];
+    n.push([a.d.label, a.d.type, round(x), round(y), a.d.props.map(keep), a.d.notes, a.d.bookmark]);
   });
   graph.forEachEdge((k, a, s, t) => { const p = (a.p || []).map(keep); if (a.note) p.unshift(['Transaction label', a.note]); e.push([idx.get(s), idx.get(t), a.label, p, a.tx]); });
   return { format: 'Graph viewer workspace', types: meta.types, n, e };
