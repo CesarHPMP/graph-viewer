@@ -240,6 +240,11 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if rerr != nil {
 		d["read_error"] = rerr.Error()
 	}
+	if f := resp.Header.Get("X-Gv-Reused-Fetched-At"); f != "" {
+		// Served from answers saved by an earlier run (--reuse).
+		d["reused"] = true
+		d["first_fetched"] = f
+	}
 	if t.l.evidence {
 		rel, err := t.l.keep(h, body)
 		if err != nil {

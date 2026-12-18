@@ -38,7 +38,7 @@ func IsCrawlCommand(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "eth", "btc", "tron", "osint", "verify", "stamp", "report", "tags", "watch":
+	case "eth", "btc", "tron", "osint", "verify", "stamp", "report", "tags", "watch", "review":
 		return true
 	}
 	return false
@@ -66,6 +66,8 @@ func Main(prog string, args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "verify":
 		return Verify(prog, args[1:], stdout, stderr)
+	case "review":
+		return Review(prog, args[1:], stdout, stderr)
 	case "stamp":
 		return Stamp(prog, args[1:], stdout, stderr)
 	case "report":
@@ -624,6 +626,16 @@ func verifyPackage(path string, online, asJSON bool, stdout, stderr io.Writer) b
 		}
 		fmt.Fprintf(stdout, "  logs/%s: %d entries, %d responses, %d files: %s\n", n, r.Entries, r.Evidence, r.Files, state)
 	}
+	for _, rv := range o.Reviews {
+		state := "intact"
+		if !rv.Intact {
+			state = "PROBLEMS"
+		}
+		fmt.Fprintf(stdout, "  review by %s (%s) at %s: %s; %s\n", rv.Reviewer, firstNonEmpty(rv.Role, "no role given"), rv.Time, casepkg.Verdicts[rv.Verdict], state)
+		if rv.Remarks != "" {
+			fmt.Fprintf(stdout, "    remarks: %s\n", rv.Remarks)
+		}
+	}
 	if o.OK {
 		fmt.Fprintln(stdout, "  result: OK, nothing was changed")
 	} else {
@@ -642,4 +654,78 @@ func firstNonEmpty(a ...string) string {
 		}
 	}
 	return ""
+}
+
+// Review records a reviewer's sign-off on a case package, writing a new
+// package with the review added; the original is not changed.
+func Review(prog string, args []string, stdout, stderr io.Writer) int {
+	var file string
+	s := casepkg.SignOff{Version: job.Version}
+	usage := func() int {
+		fmt.Fprintf(stderr, "usage: %s review CASE.zip --reviewer NAME --verdict approved|remarks|objections [--role ROLE] [--remarks TEXT] [--ots] [--tsa URL]\n\nChecks the package, then records your sign-off in a timestamped review log\nand writes CASE_reviewed-TIME.zip next to it. The original is not changed.\n", prog)
+		return 2
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		next := func() string {
+			if i+1 < len(args) {
+				i++
+				return args[i]
+			}
+			return ""
+		}
+		switch a {
+		case "--reviewer":
+			s.Reviewer = next()
+		case "--role":
+			s.Role = next()
+		case "--verdict":
+			s.Verdict = next()
+		case "--remarks":
+			s.Remarks = next()
+		case "--ots":
+			s.Stamp.OTS = true
+		case "--tsa":
+			s.Stamp.TSA = job.TSAConfig(next())
+		case "-h", "--help":
+			return usage()
+		default:
+			if strings.HasPrefix(a, "-") || file != "" {
+				return usage()
+			}
+			file = a
+		}
+	}
+	if file == "" {
+		return usage()
+	}
+	tmp, err := os.MkdirTemp("", "gv-review-")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(tmp)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	o, err := casepkg.Open(ctx, file, tmp, false)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", file, err)
+		return 1
+	}
+	if !o.OK {
+		fmt.Fprintf(stderr, "warning: the package did not verify (%d problem(s)); the review records that\n", len(o.Problems))
+	}
+	h, _ := os.UserHomeDir()
+	r, err := casepkg.Sign(ctx, o, s, filepath.Join(h, ".graph-viewer", "case-packages"))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "review recorded: %s\n  SHA-256 %s\n  review log final hash %s\n", r.Path, r.SHA256, r.LogHash)
+	if r.StampErr != "" {
+		fmt.Fprintf(stdout, "  timestamp failed: %s\n", r.StampErr)
+	} else if r.Stamped {
+		fmt.Fprintln(stdout, "  timestamped")
+	}
+	return 0
 }

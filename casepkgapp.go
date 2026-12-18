@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,4 +101,20 @@ func (a *App) MakePackage(req PackageRequest) (casepkg.Result, error) {
 	}
 	a.LogStep("case package", map[string]any{"path": res.Path, "sha256": res.SHA256, "files": res.Files, "package_log": res.LogHash, "folders": res.Folders})
 	return res, nil
+}
+
+// SignOffPackage records the reviewer's sign-off on the case package this
+// session was opened with, and writes the reviewed package.
+func (a *App) SignOffPackage(s casepkg.SignOff, ots bool, tsaURL string) (casepkg.Signed, error) {
+	if a.opened == nil {
+		return casepkg.Signed{}, errors.New("this session was not opened with a case package")
+	}
+	s.Version = Version
+	s.Stamp = audit.StampOptions{OTS: ots, TSA: job.TSAConfig(tsaURL)}
+	r, err := casepkg.Sign(a.ctx, *a.opened, s, packagesDir())
+	if err != nil {
+		return r, err
+	}
+	a.LogStep("case package reviewed", map[string]any{"package": a.opened.Path, "package_sha256": a.opened.SHA256, "reviewer": s.Reviewer, "role": s.Role, "verdict": s.Verdict, "remarks": s.Remarks, "reviewed_package": r.Path, "reviewed_sha256": r.SHA256, "review_log": r.LogHash})
+	return r, nil
 }

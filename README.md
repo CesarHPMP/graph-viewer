@@ -464,6 +464,34 @@ The app unpacks it into `~/.graph-viewer/opened-cases/`, checks the package
 log and every audit log inside, shows the result and opens the graph locked.
 Changing any file in the package makes the check fail.
 
+### Reviewer sign-off
+
+A reviewer who opens a package with `--view-only` presses **Sign off…** on the
+verification bar (or runs the command below), gives a name, role, verdict
+(approved, approved with remarks, objections) and remarks. The review is
+written to its own audit log under `reviews/`, recording the package's SHA-256,
+its package-log hash and whether it verified, and is timestamped. The result
+is a new `CASE_reviewed-TIME.zip`; the original is never changed. `verify`
+lists every review, and a review copied into a different package fails.
+
+```bash
+graph-viewer review CASE.zip --reviewer "Name" --verdict remarks --remarks "..." --ots
+```
+
+Verification also fails if a file was added to a package that its package log
+doesn't list.
+
+## Reusing saved answers
+
+Add `--reuse 24h` (or `1h`, `7d`, `any`) to a crawl or OSINT run, or pick
+"Reuse saved answers" in the crawl dialog, to use answers saved by earlier
+runs on this computer instead of asking the server again, with no rate-limit
+wait. Only successful GET answers are saved, in `~/.graph-viewer/cache/api/`,
+without API keys. Each reused answer is recorded in the audit log as reused,
+with the time it was first fetched and the server's original date, and is kept
+as evidence like any other; the report says how many answers were reused and
+from when. A repeated 8-address Bitcoin crawl took 0.4 s instead of 12 s.
+
 ## View only
 
 Press **Editing** in the top bar to switch to **View only**. The graph then

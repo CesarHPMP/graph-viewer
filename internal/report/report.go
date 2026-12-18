@@ -160,6 +160,9 @@ type facts struct {
 	responses          int
 	bytes              float64
 	kept               int
+	reused             int
+	firstReused        string
+	lastReused         string
 	hosts              map[string]int
 	firstServer        string
 	lastServer         string
@@ -198,6 +201,16 @@ func gather(es []audit.Entry) facts {
 			}
 			if str(e.Data["evidence"]) != "" {
 				f.kept++
+			}
+			if r, _ := e.Data["reused"].(bool); r {
+				f.reused++
+				ff := str(e.Data["first_fetched"])
+				if f.firstReused == "" || ff < f.firstReused {
+					f.firstReused = ff
+				}
+				if ff > f.lastReused {
+					f.lastReused = ff
+				}
 			}
 			if d := str(e.Data["server_date"]); d != "" {
 				if f.firstServer == "" {
@@ -351,6 +364,9 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 			w(`<tr><td>%s</td><td>%d</td></tr>`, h(k), f.hosts[k])
 		}
 		w(`</table><p class="small">Chaves de API e senhas aparecem como <code>***</code> no registro.</p>`)
+		if f.reused > 0 {
+			w(`<p><b>Respostas reaproveitadas:</b> %d das %d respostas vieram de consultas anteriores guardadas neste computador (opção <code>--reuse</code>), obtidas originalmente entre %s e %s (UTC). Cada uma está registrada como reaproveitada, com a data informada pelo servidor na consulta original, e seu conteúdo foi preservado como evidência como as demais.</p>`, f.reused, f.responses, h(fmtTime(f.firstReused)), h(fmtTime(f.lastReused)))
+		}
 	}
 
 	// 5. Arquivos

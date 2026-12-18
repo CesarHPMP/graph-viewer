@@ -375,6 +375,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
         <label class="fl">Hub fan-out threshold<input id="cHub" type="number" min="1" placeholder="50"></label>
         <label class="fl">Seconds between API calls<input id="cSleep" type="number" min="0" step="0.05" placeholder="ETH 0.35 / BTC 0.5"></label>
         <label class="fl" id="cSrcRow">Bitcoin data source<select id="cSrc"><option value="blockstream">Blockstream</option><option value="mempool">mempool.space</option><option value="own">Your own server (Esplora / mempool API)</option></select></label>
+        <label class="fl" title="Answers saved by earlier crawls and OSINT runs on this computer are used instead of asking again, with no rate-limit wait. The audit log and report mark each one as reused, with its original date.">Reuse saved answers<select id="cReuse"><option value="">Never: always ask the server</option><option value="1h">From the last hour</option><option value="24h">From the last 24 hours</option><option value="7d">From the last 7 days</option><option value="any">Of any age</option></select></label>
         <label class="fl" id="cOwnRow" hidden>Server address<input id="cOwn" placeholder="http://192.168.1.10:3000/api"></label>
       </div>
       <label class="fl">Addresses never to expand<textarea id="cExclude" rows="2" placeholder="Separate with spaces or commas"></textarea></label>
@@ -412,6 +413,21 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
     <pre class="log" id="oLog" style="display:none"></pre>
   </div>
   <div class="df"><button class="btn" id="oClose">Close</button><button class="btn pri" id="oRun">Run OSINT</button></div>
+</form></dialog>
+<dialog id="dReview"><form>
+  <h2 class="dh">Sign off this case package</h2>
+  <div class="db">
+    <p class="small">Your review is written to its own audit log inside a copy of the package, with the package's SHA-256 and whether it verified, then timestamped with the settings in the Export dialog. The original package is not changed.</p>
+    <div id="rPrev" class="tlist"></div>
+    <div class="grid2">
+      <label class="fl">Reviewer<input id="rName" autocomplete="name"></label>
+      <label class="fl">Role<input id="rRole" placeholder="e.g. Perito revisor"></label>
+    </div>
+    <label class="fl">Verdict<select id="rVerdict"><option value="approved">Approved</option><option value="remarks">Approved with remarks</option><option value="objections">Objections</option></select></label>
+    <label class="fl">Remarks<textarea id="rRemarks" rows="4" placeholder="Required for remarks or objections"></textarea></label>
+    <p class="small" id="rOut"></p>
+  </div>
+  <div class="df"><button class="btn" id="rClose">Close</button><button class="btn" id="rShow" hidden>Show in folder</button><button class="btn pri" id="rSign">Sign off</button></div>
 </form></dialog>
 <dialog id="dWatch"><form>
   <h2 class="dh">Watched addresses</h2>

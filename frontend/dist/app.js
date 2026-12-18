@@ -1478,6 +1478,7 @@ function crawlArgs(dir) {
   if ($('cLookup').checked) A.push('--lookup-labels');
   if (chain !== 'btc' && $('cIdent').checked) A.push('--identify-contracts');
   const ex = v('cExclude').split(/[\s,]+/).filter(Boolean); if (ex.length) A.push('--exclude', ...ex);
+  if ($('cReuse').value) A.push('--reuse', $('cReuse').value);
   const pre = dir ? dir + '/' : '';
   A.push('--out', pre + chain + '_graph.csv', '--nodes-out', pre + chain + '_nodes_out.csv');
   if ($('cLabels').checked) A.push('--label-csv', pre + 'labels.csv');
@@ -1509,7 +1510,7 @@ function openCrawler(chain, seed) {
   if (!$('cKey').value) $('cKey').value = store.get('ethKey', '');
   if (!$('cTronKey').value) $('cTronKey').value = store.get('tronKey', '');
   $('cNet').value = store.get('evmNet', 'ethereum');
-  $('cSrc').value = store.get('btcSrc', 'blockstream'); $('cOwn').value = store.get('btcOwn', '');
+  $('cSrc').value = store.get('btcSrc', 'blockstream'); $('cOwn').value = store.get('btcOwn', ''); $('cReuse').value = store.get('reuse', '');
   $('cSrc').onchange = () => { $('cOwnRow').hidden = $('cSrc').value !== 'own'; };
   $('cAnalyze').checked = store.get('btcAnalyze', '1') === '1';
   $('cLookup').checked = store.get('lookupLabels', '0') === '1';
@@ -1563,7 +1564,7 @@ async function runCrawler() {
   if (chain === 'eth') store.set('ethKey', $('cRemember').checked ? key : '');
   if (chain === 'tron') store.set('tronKey', $('cTronRemember').checked ? key : '');
   store.set('evmNet', $('cNet').value);
-  store.set('btcSrc', $('cSrc').value); store.set('btcOwn', $('cOwn').value.trim());
+  store.set('btcSrc', $('cSrc').value); store.set('btcOwn', $('cOwn').value.trim()); store.set('reuse', $('cReuse').value);
   store.set('btcAnalyze', $('cAnalyze').checked ? '1' : '0');
   store.set('lookupLabels', $('cLookup').checked ? '1' : '0');
   store.set('identContracts', $('cIdent').checked ? '1' : '0');
@@ -1775,6 +1776,7 @@ $('oRun').onclick = async (ev) => {
     if (offline) { for (const x of ['balance', 'cryptolabel', 'tags', 'mentions', 'github', 'chainabuse']) if (!skip.includes(x)) skip.push(x); }
     if (skip.length) A.push('--skip', ...skip);
     if (store.get('btcSrc', 'blockstream') !== 'blockstream') A.push('--api-base', btcSource(store.get('btcSrc', 'blockstream')));
+    if (store.get('reuse', '')) A.push('--reuse', store.get('reuse', ''));
     A.push('--audit', dir);
     const ts = stampSettings(); if (ts.ots && !offline) A.push('--ots'); if (ts.tsa && !offline) A.push('--tsa', ts.tsa);
     if (offline) log('Offline: only the tag library and the saved copy of the OFAC list are used.\n');
@@ -2081,9 +2083,10 @@ function showTrace(t) {
 function showPackageCheck(p) {
   const n = Object.keys(p.logs || {}).length;
   const box = document.createElement('div'); box.className = 'pkgbar ' + (p.ok ? 'good' : 'bad'); box.setAttribute('role', 'status');
-  box.innerHTML = (p.ok ? `<b>Case package verified.</b> All ${fmt(p.package.files_checked)} files match the package log, and ${n} audit log${n === 1 ? '' : 's'} inside ${n === 1 ? 'is' : 'are'} intact.` : `<b>Case package FAILED verification</b> (${p.problems.length} problem${p.problems.length === 1 ? '' : 's'}): ${esc(p.problems.slice(0, 3).join(' · '))}`) + ` Package SHA-256 <code>${esc(p.sha256.slice(0, 16))}…</code>, unpacked to <code>${esc(p.dir)}</code>. <button class="btn sm" id="pkgOpen">Show files</button><button class="x" id="pkgX" aria-label="Close">×</button>`;
+  box.innerHTML = (p.ok ? `<b>Case package verified.</b> All ${fmt(p.package.files_checked)} files match the package log, and ${n} audit log${n === 1 ? '' : 's'} inside ${n === 1 ? 'is' : 'are'} intact.` : `<b>Case package FAILED verification</b> (${p.problems.length} problem${p.problems.length === 1 ? '' : 's'}): ${esc(p.problems.slice(0, 3).join(' · '))}`) + ` Package SHA-256 <code>${esc(p.sha256.slice(0, 16))}…</code>, unpacked to <code>${esc(p.dir)}</code>.${(p.reviews || []).length ? ' Reviews: ' + p.reviews.map((r) => `${esc(r.reviewer)} (${esc(verdictText(r.verdict))}${r.intact ? '' : ', PROBLEMS'})`).join(', ') + '.' : ' Not reviewed yet.'} <button class="btn sm" id="pkgOpen">Show files</button><button class="btn sm pri" id="pkgSign">Sign off…</button><button class="x" id="pkgX" aria-label="Close">×</button>`;
   document.body.appendChild(box);
   $('pkgOpen').onclick = () => GV.app.ShowInFolder(p.graph);
+  $('pkgSign').onclick = () => openReview(p);
   $('pkgX').onclick = () => box.remove();
 }
 
@@ -2126,4 +2129,32 @@ async function initOffline() {
   $('offBtn').onclick = async () => { const v = await GV.app.SetOffline(!offline); store.set('offline', v ? '1' : ''); showOffline(v); toast(v ? 'Offline: nothing leaves this computer except to your local network' : 'Online'); };
 }
 initOffline();
+
+// ---------- reviewer sign-off ----------
+function verdictText(v) { return { approved: 'Approved', remarks: 'Approved with remarks', objections: 'Objections' }[v] || v; }
+function openReview(p) {
+  $('rPrev').innerHTML = (p.reviews || []).length ? '<b>Earlier reviews</b>' + p.reviews.map((r) => `<div class="tag${r.verdict === 'objections' ? ' abuse' : ''}">${esc(r.reviewer)}${r.role ? ', ' + esc(r.role) : ''} · ${esc(verdictText(r.verdict))} · ${esc((r.time || '').slice(0, 16).replace('T', ' '))} UTC${r.remarks ? ': ' + esc(r.remarks) : ''}${r.intact ? '' : ' · <b>log has problems</b>'}</div>`).join('') : '';
+  $('rName').value = store.get('reviewer', store.get('examiner', ''));
+  $('rRole').value = store.get('reviewerRole', '');
+  $('rOut').textContent = p.ok ? 'The package verified: every file matches.' : `The package did NOT verify (${p.problems.length} problem(s)). Your review will record that.`;
+  $('rOut').className = 'small ' + (p.ok ? 'good' : 'bad');
+  $('rShow').hidden = true; $('rSign').disabled = false;
+  $('dReview').showModal();
+}
+$('rClose').onclick = (ev) => { ev.preventDefault(); $('dReview').close(); };
+$('rSign').onclick = async (ev) => {
+  ev.preventDefault();
+  const name = $('rName').value.trim(), verdict = $('rVerdict').value, remarks = $('rRemarks').value.trim();
+  if (!name) { $('rName').focus(); toast("Give the reviewer's name"); return; }
+  if (verdict !== 'approved' && !remarks) { $('rRemarks').focus(); toast('Write the remarks or objections'); return; }
+  store.set('reviewer', name); store.set('reviewerRole', $('rRole').value.trim());
+  const ts = stampSettings();
+  $('rSign').disabled = true; $('rOut').className = 'small'; $('rOut').textContent = 'Signing' + ((ts.ots || ts.tsa) && !offline ? ' and timestamping' : '') + '…';
+  try {
+    const r = await GV.app.SignOffPackage({ reviewer: name, role: $('rRole').value.trim(), verdict, remarks }, ts.ots && !offline, offline ? '' : ts.tsa);
+    $('rOut').className = 'small ' + (r.stamp_error ? 'bad' : 'good');
+    $('rOut').textContent = `Signed. Reviewed package: ${r.path} (SHA-256 ${r.sha256.slice(0, 16)}…)` + (r.stamped ? ', timestamped' : '') + (r.stamp_error ? '. Timestamp failed: ' + r.stamp_error : '') + '. Send this file on; the original is unchanged.';
+    $('rShow').hidden = false; $('rShow').onclick = (e) => { e.preventDefault(); GV.app.ShowInFolder(r.path); };
+  } catch (e) { $('rOut').className = 'small bad'; $('rOut').textContent = String(e.message || e); $('rSign').disabled = false; }
+};
 }

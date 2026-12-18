@@ -49,6 +49,33 @@ func TestBuildOpenTamper(t *testing.T) {
 		t.Fatalf("graph %q", b)
 	}
 
+	// A reviewer signs off: a new package, the original untouched.
+	before, _, _ := audit.HashFile(res.Path)
+	if _, err := Sign(context.Background(), o, SignOff{Reviewer: "Perito B", Verdict: "remarks"}, tmp); err == nil {
+		t.Fatal("remarks without text accepted")
+	}
+	sg, err := Sign(context.Background(), o, SignOff{Reviewer: "Perito B", Verdict: "approved", Version: "test"}, filepath.Join(tmp, "signed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after, _, _ := audit.HashFile(res.Path); after != before {
+		t.Fatal("original package changed")
+	}
+	o2, err := Open(context.Background(), sg.Path, filepath.Join(tmp, "open3"), false)
+	if err != nil || !o2.OK || len(o2.Reviews) != 1 || o2.Reviews[0].Reviewer != "Perito B" || o2.Reviews[0].Verdict != "approved" || !o2.Reviews[0].Intact || o2.Reviews[0].Reviewed != o.SHA256 {
+		t.Fatalf("signed package: %v %+v %+v", err, o2.Problems, o2.Reviews)
+	}
+	// A file slipped in that the package log doesn't list is caught.
+	os.WriteFile(filepath.Join(o2.Dir, "case", "extra.txt"), []byte("x"), 0o644)
+	extra := filepath.Join(tmp, "extra.zip")
+	if err := zipDir(o2.Dir, o2.Prefix, extra); err != nil {
+		t.Fatal(err)
+	}
+	o3, _ := Open(context.Background(), extra, filepath.Join(tmp, "open4"), false)
+	if o3.OK || !strings.Contains(strings.Join(o3.Problems, " "), "extra.txt") {
+		t.Fatalf("added file not caught: %+v", o3.Problems)
+	}
+
 	// Change one file inside the zip: the package log catches it.
 	bad := filepath.Join(tmp, "bad.zip")
 	zr, _ := zip.OpenReader(res.Path)

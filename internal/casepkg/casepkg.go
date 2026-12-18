@@ -6,7 +6,9 @@ package casepkg
 
 import (
 	"archive/zip"
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -259,6 +261,8 @@ func zipDir(root, prefix, out string) error {
 
 // Opened is an unpacked, verified package.
 type Opened struct {
+	Path     string                  `json:"path"` // the .zip
+	Prefix   string                  `json:"-"`
 	Dir      string                  `json:"dir"`
 	SHA256   string                  `json:"sha256"`
 	Graph    string                  `json:"graph"`
@@ -266,6 +270,7 @@ type Opened struct {
 	Package  audit.Report            `json:"package"`
 	Logs     map[string]audit.Report `json:"logs"`
 	Problems []string                `json:"problems"`
+	Reviews  []Review                `json:"reviews"`
 }
 
 // IsPackage reports whether a zip file is a case package.
@@ -334,7 +339,7 @@ func Open(ctx context.Context, path, into string, online bool) (Opened, error) {
 			return o, err
 		}
 	}
-	o.Dir = dir
+	o.Dir, o.Path, o.Prefix = dir, path, strings.TrimSuffix(prefix, "/")
 	o.Graph = filepath.Join(dir, "case", "graph.json")
 	o.Package, err = audit.Check(ctx, dir, online)
 	if err != nil {
@@ -359,6 +364,60 @@ func Open(ctx context.Context, path, into string, online bool) (Opened, error) {
 			o.Problems = append(o.Problems, fmt.Sprintf("%s, line %d: %s", e.Name(), p.Line, p.What))
 		}
 	}
+	// Every file must be listed in the package log, apart from the log,
+	// its timestamps and reviews added later (each with its own log).
+	listed := packageFiles(filepath.Join(dir, audit.FileName))
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, p)
+		rel = filepath.ToSlash(rel)
+		if rel == audit.FileName || strings.HasPrefix(rel, audit.TimestampDir+"/") || strings.HasPrefix(rel, ReviewDir+"/") || listed[rel] {
+			return nil
+		}
+		o.Problems = append(o.Problems, "package: "+rel+" is not listed in the package log (added after the package was made)")
+		return nil
+	})
+	o.Reviews = readReviews(ctx, dir, o.Package.Head, online, &o.Problems)
 	o.OK = len(o.Problems) == 0
 	return o, nil
+}
+
+func packageFiles(logPath string) map[string]bool {
+	out := map[string]bool{}
+	f, err := os.Open(logPath)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	for sc.Scan() {
+		var e audit.Entry
+		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Kind == "output" {
+			if p, _ := e.Data["path"].(string); p != "" {
+				out[p] = true
+			}
+		}
+	}
+	return out
+}
+
+func readLog(path string) ([]audit.Entry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []audit.Entry
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	for sc.Scan() {
+		var e audit.Entry
+		if json.Unmarshal(sc.Bytes(), &e) == nil {
+			out = append(out, e)
+		}
+	}
+	return out, sc.Err()
 }

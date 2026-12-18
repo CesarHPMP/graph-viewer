@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/CesarHPMP/graph-viewer/internal/apicache"
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
 	"github.com/CesarHPMP/graph-viewer/internal/btc"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
@@ -64,7 +66,30 @@ func Prepare(prog, chain string, args []string) (*Job, error) {
 	if chain != "eth" && chain != "btc" && chain != "tron" && chain != "osint" {
 		return nil, fmt.Errorf("unknown chain %q", chain)
 	}
-	a, err := crawl.Parse(prog+" "+chain, args, Options(chain))
+	// --reuse AGE is handled here, for every chain: answers saved by earlier
+	// runs are served if they are no older than AGE.
+	var reuse time.Duration
+	parsed := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--reuse" || strings.HasPrefix(args[i], "--reuse=") {
+			v := strings.TrimPrefix(args[i], "--reuse=")
+			if args[i] == "--reuse" {
+				if i+1 >= len(args) {
+					return nil, errors.New("--reuse needs an age such as 24h or 7d, or any")
+				}
+				i++
+				v = args[i]
+			}
+			d, err := apicache.ParseAge(v)
+			if err != nil {
+				return nil, err
+			}
+			reuse = d
+			continue
+		}
+		parsed = append(parsed, args[i])
+	}
+	a, err := crawl.Parse(prog+" "+chain, parsed, Options(chain))
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +123,14 @@ func Prepare(prog, chain string, args []string) (*Job, error) {
 		j.btcCfg = btc.ConfigFrom(a)
 		c := j.btcCfg
 		j.Out, j.NodesOut, label, rn, re = c.Out, c.NodesOut, c.LabelCSV, c.ResumeFromNodes, c.ResumeFromEdges
+	}
+	if reuse != 0 {
+		dir := apicache.DefaultDir()
+		w := func(rt http.RoundTripper) http.RoundTripper { return apicache.Wrap(rt, dir, reuse, j.secrets) }
+		j.ethCfg.Transport = w(j.ethCfg.Transport)
+		j.tronCfg.Transport = w(j.tronCfg.Transport)
+		j.osintCfg.Transport = w(j.osintCfg.Transport)
+		j.btcCfg.Transport = w(j.btcCfg.Transport)
 	}
 	for _, in := range [][2]string{{"labels", label}, {"resume nodes", rn}, {"resume edges", re}, {"resume unfinished", rn + ".unfinished"}} {
 		if in[1] != "" && in[1] != ".unfinished" {
