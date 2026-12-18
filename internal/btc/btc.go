@@ -12,11 +12,13 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+	"github.com/CesarHPMP/graph-viewer/internal/labels"
 	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
 )
 
@@ -52,6 +54,10 @@ type Config struct {
 	// APIBase picks the Esplora server: "" or "blockstream" for
 	// blockstream.info, "mempool" for mempool.space, or a full URL.
 	APIBase string
+	// Beyond the Python crawler (see analyze.go).
+	Analyze      bool
+	LookupLabels bool
+	LookupLimit  int
 }
 
 // apiBaseFor resolves the --api-base option.
@@ -83,6 +89,7 @@ type client struct {
 	okRun int     // calls in a row without a 429
 	log   crawl.Log
 	ctx   context.Context
+	seen  map[string]Tx // every transaction fetched, for --analyze
 }
 
 // get fetches a URL with backoff on 429s; nil, nil means a confirmed 404.
@@ -218,6 +225,9 @@ func (c *client) addressTxs(addr string, maxPages int) ([]Tx, bool, error) {
 		for _, x := range list {
 			if m, ok := x.(map[string]any); ok {
 				all = append(all, Tx(m))
+				if c.seen != nil {
+					c.seen[Tx(m).txid()] = Tx(m)
+				}
 			}
 		}
 		if len(list) < pageSize {
@@ -394,6 +404,14 @@ type crawler struct {
 	depthOffset int64
 	unfinished  string // address being expanded when the run was stopped
 	exclude     map[string]bool
+	an          *analysis // with --analyze or --lookup-labels
+}
+
+func seenMap(cfg Config) map[string]Tx {
+	if cfg.Analyze || cfg.LookupLabels {
+		return map[string]Tx{}
+	}
+	return nil
 }
 
 func (k *crawler) visit(a string) {
@@ -889,7 +907,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	}
 	k := &crawler{
 		cfg: cfg, log: log,
-		c:       &client{base: apiBaseFor(cfg.APIBase), http: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport}, sleep: cfg.RateSleep, floor: cfg.RateSleep, log: log, ctx: ctx},
+		c:       &client{seen: seenMap(cfg), base: apiBaseFor(cfg.APIBase), http: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport}, sleep: cfg.RateSleep, floor: cfg.RateSleep, log: log, ctx: ctx},
 		visited: map[string]bool{}, hubCache: map[string]hubResult{}, nodes: map[string]*Node{}, exclude: map[string]bool{},
 	}
 	for _, a := range cfg.Exclude {
@@ -934,6 +952,31 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	if stopped {
 		log.Errorf("[!] Writing partial results (%d edge rows, %d nodes) before exiting ...", len(k.rows), len(k.nodes))
 	}
+	if cfg.Analyze || cfg.LookupLabels {
+		k.an = k.analyze()
+		if cfg.Analyze {
+			k.an.annotate(k.rows)
+			cj := 0
+			for range k.an.coinjoin {
+				cj++
+			}
+			big := 0
+			for _, n := range k.an.size {
+				if n > 1 {
+					big++
+				}
+			}
+			log.Printf("\n[analyze] %d transaction(s) look like CoinJoins (not clustered); %d multi-address cluster(s) from common inputs", cj, big)
+		}
+		if cfg.LookupLabels {
+			lctx := ctx
+			if stopped {
+				lctx = context.Background()
+			}
+			k.an.entity = labels.Lookup(lctx, "bitcoin", k.labelCandidates(), cfg.LookupLimit, cfg.Transport, log)
+			k.an.propagate()
+		}
+	}
 	if err := k.write(stopped); err != nil {
 		return err
 	}
@@ -975,6 +1018,12 @@ func (k *crawler) write(interrupted bool) error {
 	if len(labels) > 0 {
 		nodeFields = append(nodeFields, "label", "category")
 	}
+	if k.an != nil && cfg.Analyze {
+		nodeFields = append(nodeFields, "cluster_id", "cluster_size")
+	}
+	if k.an != nil && cfg.LookupLabels {
+		nodeFields = append(nodeFields, "entity_name", "entity_category", "entity_label", "entity_source")
+	}
 	var nrows []*pycsv.Row
 	hubs, paths, failed := 0, 0, 0
 	for _, a := range k.nodeOrder {
@@ -986,6 +1035,26 @@ func (k *crawler) write(interrupted bool) error {
 		if len(labels) > 0 {
 			r.Set("label", labels[a].Label)
 			r.Set("category", labels[a].Category)
+		}
+		if k.an != nil && cfg.Analyze {
+			c := k.an.clusterOf(a)
+			var sz pycsv.Value
+			if c != "" {
+				sz = int64(k.an.size[c])
+			}
+			r.Set("cluster_id", c)
+			r.Set("cluster_size", sz)
+		}
+		if k.an != nil && cfg.LookupLabels {
+			e, inferred := k.an.ownerOf(a)
+			src := e.Source
+			if inferred && src != "" {
+				src += " via cluster " + k.an.clusterOf(a)
+			}
+			r.Set("entity_name", e.Name)
+			r.Set("entity_category", e.Category)
+			r.Set("entity_label", e.Label)
+			r.Set("entity_source", src)
 		}
 		nrows = append(nrows, r)
 		switch n.Role {
@@ -1002,6 +1071,11 @@ func (k *crawler) write(interrupted bool) error {
 	}
 	if err := crawl.WriteUnfinished(cfg.NodesOut, k.unfinished); err != nil {
 		return err
+	}
+	if k.an != nil && cfg.Analyze {
+		if err := k.writeClusters(); err != nil {
+			return err
+		}
 	}
 	inWin, changed := 0, 0
 	for _, r := range k.rows {
@@ -1054,6 +1128,9 @@ var Options = []crawl.Opt{
 	{Name: "--hub-fanout-threshold", Kind: "int", Default: 50},
 	{Name: "--hub-scan-max-pages", Kind: "int", Default: 40, Help: "Max 25-tx pages fetched per address for hub classification"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
+	{Name: "--analyze", Kind: "flag", Help: "Flag CoinJoins, group addresses spent together into clusters (written to <nodes>_clusters.csv) and mark likely change by script type and round amounts. Uses only fetched data and doesn't change what is crawled"},
+	{Name: "--lookup-labels", Kind: "flag", Help: "After the crawl, look the addresses up in CryptoLabel's free database of known owners (exchanges, services…). This sends the addresses to cryptolabel.io; 1,000 lookups a day without a key (GV_CRYPTOLABEL_KEY)"},
+	{Name: "--lookup-limit", Kind: "int", Default: 200, Help: "Most addresses to look up with --lookup-labels"},
 	{Name: "--audit", Kind: "str", Help: "Folder for a forensic audit log: a hash-chained record of every step and API call, the raw responses, and SHA-256 of every input and output file"},
 	{Name: "--no-evidence", Kind: "flag", Help: "With --audit, record the hash of each API response but don't keep the response itself"},
 	{Name: "--ots", Kind: "flag", Help: "With --audit, anchor the log's final hash in Bitcoin with OpenTimestamps (free; complete after a few hours, run verify --online then)"},
@@ -1062,6 +1139,41 @@ var Options = []crawl.Opt{
 	{Name: "--resume-from-edges", Kind: "str"},
 	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level"},
 	{Name: "--api-base", Kind: "str", Help: "Bitcoin data source: blockstream (default), mempool, or the URL of an Esplora API"},
+}
+
+// ClustersPath is where --analyze lists cluster members: next to the nodes
+// file, as <nodes>_clusters.csv.
+func ClustersPath(nodesOut string) string {
+	return strings.TrimSuffix(nodesOut, ".csv") + "_clusters.csv"
+}
+
+// writeClusters lists every member of each multi-address cluster that
+// contains an address of the crawl.
+func (k *crawler) writeClusters() error {
+	keep := map[string]bool{}
+	for _, a := range k.nodeOrder {
+		if c := k.an.clusterOf(a); c != "" {
+			keep[c] = true
+		}
+	}
+	ids := make([]string, 0, len(keep))
+	for c := range keep {
+		ids = append(ids, c)
+	}
+	sort.Strings(ids)
+	var rows []*pycsv.Row
+	for _, c := range ids {
+		for _, m := range k.an.members[c] {
+			r := pycsv.NewRow()
+			_, inCrawl := k.nodes[m]
+			r.Set("cluster_id", c)
+			r.Set("address", m)
+			r.Set("cluster_size", int64(k.an.size[c]))
+			r.Set("in_crawl", inCrawl)
+			rows = append(rows, r)
+		}
+	}
+	return pycsv.WriteFile(ClustersPath(k.cfg.NodesOut), []string{"cluster_id", "address", "cluster_size", "in_crawl"}, rows)
 }
 
 // ConfigFrom converts parsed arguments into a Config.
@@ -1074,6 +1186,7 @@ func ConfigFrom(a crawl.Args) Config {
 		HubScanMaxPages: a.Int("--hub-scan-max-pages"), LabelCSV: a.Str("--label-csv"),
 		ResumeFromNodes: a.Str("--resume-from-nodes"), ResumeFromEdges: a.Str("--resume-from-edges"), ResumeUnexpanded: a.Flag("--resume-unexpanded"),
 		APIBase: a.Str("--api-base"),
+		Analyze: a.Flag("--analyze"), LookupLabels: a.Flag("--lookup-labels"), LookupLimit: a.Int("--lookup-limit"),
 	}
 }
 

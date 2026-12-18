@@ -1,0 +1,287 @@
+package btc
+
+import (
+	"sort"
+
+	"github.com/CesarHPMP/graph-viewer/internal/labels"
+	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
+)
+
+// --analyze adds what commercial tracing tools are built on, using only the
+// transactions this crawl fetched (no extra API calls):
+//
+//   - CoinJoin detection: a transaction that mixes several people's coins
+//     into equal-sized outputs. Its inputs don't share an owner and its
+//     outputs can't be told apart, so it is flagged and left out of
+//     clustering.
+//   - Clustering by common inputs: addresses spent together in one
+//     (non-CoinJoin) transaction are taken to belong to the same wallet.
+//   - Change heuristics beyond the Python crawler's: in a two-output
+//     payment, the output whose script type matches the inputs', or the one
+//     that is not a round amount, is probably change.
+//
+// These are heuristics, as in any tracing tool: they are labelled as such in
+// the output and never change which addresses the crawl expanded, so a run
+// with --analyze lists the same transactions as one without.
+
+type analysis struct {
+	coinjoin map[string]bool              // txid
+	change   map[string]map[string]string // txid -> output address -> reason
+	cluster  map[string]string            // address -> cluster id
+	size     map[string]int               // cluster id -> addresses
+	members  map[string][]string          // cluster id -> addresses (sorted)
+	entity   map[string]labels.Entity     // address -> known owner
+	entityOf map[string]labels.Entity     // cluster id -> known owner, if one member is labelled
+}
+
+type typedOut struct {
+	addr, typ string
+	sat       int64
+}
+
+func scriptOuts(t Tx) (ins, outs []typedOut) {
+	vin, _ := t["vin"].([]any)
+	for _, v := range vin {
+		m, _ := v.(map[string]any)
+		p, _ := m["prevout"].(map[string]any)
+		a, _ := p["scriptpubkey_address"].(string)
+		ty, _ := p["scriptpubkey_type"].(string)
+		if a != "" {
+			ins = append(ins, typedOut{a, ty, num(p["value"])})
+		}
+	}
+	vout, _ := t["vout"].([]any)
+	for _, v := range vout {
+		m, _ := v.(map[string]any)
+		a, _ := m["scriptpubkey_address"].(string)
+		ty, _ := m["scriptpubkey_type"].(string)
+		if a != "" {
+			outs = append(outs, typedOut{a, ty, num(m["value"])})
+		}
+	}
+	return
+}
+
+// isCoinJoin: at least 3 inputs from at least 2 addresses and at least 3
+// outputs of exactly the same value (Wasabi, Whirlpool, JoinMarket and
+// similar all produce this shape).
+func isCoinJoin(ins, outs []typedOut) bool {
+	if len(ins) < 3 || len(outs) < 3 {
+		return false
+	}
+	addrs := map[string]bool{}
+	for _, i := range ins {
+		addrs[i.addr] = true
+	}
+	if len(addrs) < 2 {
+		return false
+	}
+	same := map[int64]int{}
+	best := 0
+	for _, o := range outs {
+		if o.sat <= 0 {
+			continue
+		}
+		same[o.sat]++
+		if same[o.sat] > best {
+			best = same[o.sat]
+		}
+	}
+	return best >= 3
+}
+
+// changeGuess returns the likely change output of a two-output payment and
+// why, or "" when the heuristics disagree or don't apply.
+func changeGuess(ins, outs []typedOut) (string, string) {
+	if len(outs) != 2 || len(ins) == 0 {
+		return "", ""
+	}
+	inAddr := map[string]bool{}
+	types := map[string]bool{}
+	for _, i := range ins {
+		inAddr[i.addr] = true
+		types[i.typ] = true
+	}
+	if inAddr[outs[0].addr] || inAddr[outs[1].addr] {
+		return "", "" // already handled as self_change by the crawler
+	}
+	var votes []struct {
+		idx int
+		why string
+	}
+	if len(types) == 1 {
+		t := ins[0].typ
+		if outs[0].typ == t && outs[1].typ != t {
+			votes = append(votes, struct {
+				idx int
+				why string
+			}{0, "same_script_type_as_inputs"})
+		} else if outs[1].typ == t && outs[0].typ != t {
+			votes = append(votes, struct {
+				idx int
+				why string
+			}{1, "same_script_type_as_inputs"})
+		}
+	}
+	round := func(s int64) bool { return s > 0 && s%100000 == 0 } // a multiple of 0.001 BTC
+	if round(outs[0].sat) && !round(outs[1].sat) {
+		votes = append(votes, struct {
+			idx int
+			why string
+		}{1, "other_output_is_round"})
+	} else if round(outs[1].sat) && !round(outs[0].sat) {
+		votes = append(votes, struct {
+			idx int
+			why string
+		}{0, "other_output_is_round"})
+	}
+	if len(votes) == 0 {
+		return "", ""
+	}
+	for _, v := range votes[1:] {
+		if v.idx != votes[0].idx {
+			return "", "" // the heuristics disagree: say nothing
+		}
+	}
+	why := votes[0].why
+	if len(votes) > 1 {
+		why = "same_script_type_as_inputs+other_output_is_round"
+	}
+	return outs[votes[0].idx].addr, why
+}
+
+func (k *crawler) analyze() *analysis {
+	a := &analysis{coinjoin: map[string]bool{}, change: map[string]map[string]string{}, cluster: map[string]string{}, size: map[string]int{}, members: map[string][]string{}}
+	parent := map[string]string{}
+	var find func(string) string
+	find = func(x string) string {
+		for parent[x] != x {
+			parent[x] = parent[parent[x]]
+			x = parent[x]
+		}
+		return x
+	}
+	union := func(x, y string) {
+		rx, ry := find(x), find(y)
+		if rx == ry {
+			return
+		}
+		if ry < rx {
+			rx, ry = ry, rx
+		}
+		parent[ry] = rx // the smallest address names the cluster
+	}
+	ids := make([]string, 0, len(k.c.seen))
+	for id := range k.c.seen {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		ins, outs := scriptOuts(k.c.seen[id])
+		if isCoinJoin(ins, outs) {
+			a.coinjoin[id] = true
+			continue
+		}
+		for _, i := range ins {
+			if _, ok := parent[i.addr]; !ok {
+				parent[i.addr] = i.addr
+			}
+		}
+		for _, i := range ins[min(1, len(ins)):] {
+			union(ins[0].addr, i.addr)
+		}
+		if addr, why := changeGuess(ins, outs); addr != "" {
+			if a.change[id] == nil {
+				a.change[id] = map[string]string{}
+			}
+			a.change[id][addr] = why
+		}
+	}
+	for x := range parent {
+		r := find(x)
+		a.cluster[x] = r
+		a.size[r]++
+		a.members[r] = append(a.members[r], x)
+	}
+	for _, m := range a.members {
+		sort.Strings(m)
+	}
+	return a
+}
+
+var analysisEdgeFields = []string{"coinjoin", "likely_change", "likely_change_reason", "from_cluster", "to_cluster"}
+
+// annotate adds the analysis columns to every edge row.
+func (a *analysis) annotate(rows []*pycsv.Row) {
+	for _, r := range rows {
+		tx, to := r.String("tx_hash"), r.String("to")
+		why := a.change[tx][to]
+		vals := []pycsv.Value{a.coinjoin[tx], why != "", why, a.clusterOf(r.String("from")), a.clusterOf(to)}
+		for i, f := range analysisEdgeFields {
+			r.Set(f, vals[i])
+		}
+	}
+}
+
+func (a *analysis) clusterOf(addr string) string {
+	if c, ok := a.cluster[addr]; ok && a.size[c] > 1 {
+		return c
+	}
+	return ""
+}
+
+// propagate gives every member of a cluster the owner known for any of its
+// members, as the commercial tools do.
+func (a *analysis) propagate() {
+	a.entityOf = map[string]labels.Entity{}
+	for addr, e := range a.entity {
+		if c := a.clusterOf(addr); c != "" {
+			if _, ok := a.entityOf[c]; !ok {
+				a.entityOf[c] = e
+			}
+		}
+	}
+}
+
+// ownerOf returns the known owner of an address and whether it was inferred
+// from its cluster.
+func (a *analysis) ownerOf(addr string) (labels.Entity, bool) {
+	if e, ok := a.entity[addr]; ok {
+		return e, false
+	}
+	if c := a.clusterOf(addr); c != "" {
+		if e, ok := a.entityOf[c]; ok {
+			return e, true
+		}
+	}
+	return labels.Entity{}, false
+}
+
+// labelCandidates is what --lookup-labels asks about: the crawl's addresses,
+// then a few other members of each hub's cluster, since a hub is often an
+// exchange whose name is known for some of its addresses but not others.
+func (k *crawler) labelCandidates() []string {
+	out := append([]string{}, k.nodeOrder...)
+	seen := map[string]bool{}
+	for _, a := range out {
+		seen[a] = true
+	}
+	for _, a := range k.nodeOrder {
+		if k.nodes[a].Role != "HUB_TERMINAL" {
+			continue
+		}
+		c := k.an.clusterOf(a)
+		n := 0
+		for _, m := range k.an.members[c] {
+			if n >= 5 {
+				break
+			}
+			if !seen[m] {
+				seen[m] = true
+				out = append(out, m)
+				n++
+			}
+		}
+	}
+	return out
+}

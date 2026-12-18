@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+	"github.com/CesarHPMP/graph-viewer/internal/labels"
 	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
 )
 
@@ -62,6 +63,8 @@ type Config struct {
 	Tokens             []string // "all", "none", symbols or contracts
 	NoTRX              bool
 	LabelCSV           string
+	LookupLabels       bool
+	LookupLimit        int
 	Transport          http.RoundTripper
 }
 
@@ -84,6 +87,8 @@ var Options = []crawl.Opt{
 	{Name: "--tokens", Kind: "list", Help: "TRC-20 tokens to follow: USDT (default), USDC, USDD, contract addresses, 'all', or 'none'"},
 	{Name: "--no-trx", Kind: "flag", Help: "Don't follow plain TRX transfers"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
+	{Name: "--lookup-labels", Kind: "flag", Help: "After the crawl, look the addresses up in CryptoLabel's free database of known owners (exchanges, services…). This sends the addresses to cryptolabel.io; 1,000 lookups a day without a key (GV_CRYPTOLABEL_KEY)"},
+	{Name: "--lookup-limit", Kind: "int", Default: 200, Help: "Most addresses to look up with --lookup-labels"},
 	{Name: "--audit", Kind: "str", Help: "Folder for a forensic audit log: a hash-chained record of every step and API call, the raw responses, and SHA-256 of every input and output file"},
 	{Name: "--no-evidence", Kind: "flag", Help: "With --audit, record the hash of each API response but don't keep the response itself"},
 	{Name: "--ots", Kind: "flag", Help: "With --audit, anchor the log's final hash in Bitcoin with OpenTimestamps"},
@@ -98,6 +103,7 @@ func ConfigFrom(a crawl.Args) Config {
 		WindowDays: int64(a.Int("--window-days")), Direction: a.Str("--direction"), AnchorDate: a.Str("--anchor-date"),
 		StartDate: a.Str("--start-date"), HubFanoutThreshold: a.Int("--hub-fanout-threshold"), MaxPages: a.Int("--max-pages"),
 		Tokens: a.List("--tokens"), NoTRX: a.Flag("--no-trx"), LabelCSV: a.Str("--label-csv"),
+		LookupLabels: a.Flag("--lookup-labels"), LookupLimit: a.Int("--lookup-limit"),
 	}
 }
 
@@ -399,6 +405,7 @@ type crawler struct {
 	order     []string
 	rows      []*pycsv.Row
 	cache     map[string]fetched
+	entities  map[string]labels.Entity
 }
 
 type fetched struct {
@@ -692,6 +699,13 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		log.Printf("No transfers found anywhere in the crawl. Nothing to write.")
 		return crawlErr
 	}
+	if cfg.LookupLabels {
+		lctx := ctx
+		if stopped {
+			lctx = context.Background()
+		}
+		k.entities = labels.Lookup(lctx, "tron", k.order, cfg.LookupLimit, cfg.Transport, log)
+	}
 	if err := k.write(); err != nil {
 		return err
 	}
@@ -722,6 +736,9 @@ func (k *crawler) write() error {
 	if len(labels) > 0 {
 		nf = append(nf, "label", "category")
 	}
+	if k.cfg.LookupLabels {
+		nf = append(nf, "entity_name", "entity_category", "entity_label", "entity_source")
+	}
 	var nrows []*pycsv.Row
 	hubs, unchecked := 0, 0
 	for _, a := range k.order {
@@ -733,6 +750,13 @@ func (k *crawler) write() error {
 		if len(labels) > 0 {
 			r.Set("label", labels[a].Label)
 			r.Set("category", labels[a].Category)
+		}
+		if k.cfg.LookupLabels {
+			e := k.entities[a]
+			r.Set("entity_name", e.Name)
+			r.Set("entity_category", e.Category)
+			r.Set("entity_label", e.Label)
+			r.Set("entity_source", e.Source)
 		}
 		nrows = append(nrows, r)
 		if n.role == "HUB_TERMINAL" {

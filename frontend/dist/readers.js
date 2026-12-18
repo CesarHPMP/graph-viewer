@@ -418,6 +418,7 @@
       const unit = vcol === undefined ? '' : /btc/.test(H[vcol]) ? ' BTC' : /eth/.test(H[vcol]) ? ' ETH' : '';
       const fl = H.indexOf('from_label'), tl = H.indexOf('to_label');
       const acol = m.asset >= 0 ? m.asset : -1, idcol = H.indexOf('transfer_id');
+      const cjcol = H.indexOf('coinjoin'), chcol = H.indexOf('likely_change'), chwhy = H.indexOf('likely_change_reason');
       for (let r = 1; r < rows.length; r++) {
         const row = rows[r], s = (row[m.from] || '').trim(), t = (row[m.to] || '').trim();
         if (!s || !t) continue;
@@ -435,6 +436,8 @@
         if (vcol !== undefined) e.v += parseFloat(String(row[vcol]).replace(',', '.')) || 0;
         if (tcol !== undefined) { const d = row[tcol]; if (!e.first || d < e.first) e.first = d; if (!e.last || d > e.last) e.last = d; }
         e.unit = asset ? ' ' + asset : unit; e.hasV = vcol !== undefined;
+        if (cjcol >= 0 && /^true$/i.test(row[cjcol] || '')) e.coinjoin = (e.coinjoin || 0) + 1;
+        if (chcol >= 0 && /^true$/i.test(row[chcol] || '')) e.change = row[chwhy] || 'yes';
       }
     }
     for (const { rows, m, header } of extra) {
@@ -443,6 +446,11 @@
         const n = node(id, m.typeText);
         if (m.type >= 0 && rows[r][m.type]) n.type = rows[r][m.type];
         if (m.label >= 0 && rows[r][m.label]) n.csvLabel = rows[r][m.label];
+        // --lookup-labels: show the known owner as the entity's name.
+        const H = header.map(lc), en = H.indexOf('entity_name'), el = H.indexOf('entity_label'), ec = H.indexOf('entity_category');
+        const owner = (en >= 0 && rows[r][en]) || (el >= 0 && rows[r][el]) || '';
+        if (owner) n.label = owner + ' · ' + short(id);
+        if (owner && ec >= 0 && rows[r][ec] && !/^unknown$/i.test(rows[r][ec]) && !n.csvLabel) n.csvLabel = rows[r][ec] + (el >= 0 && rows[r][el] && rows[r][el] !== owner ? ': ' + rows[r][el] : '');
         header.forEach((h, i) => { if (i !== m.id && i !== m.label && rows[r][i] !== '' && rows[r][i] !== undefined) n.props.push([h, rows[r][i], h]); });
       }
     }
@@ -455,8 +463,11 @@
       const props = [['Transactions', String(e.n), 'count']];
       if (e.hasV) props.push(['Total value', fmtNum(e.v) + e.unit, 'value']);
       if (e.first) props.push(['First seen', e.first, 'first'], ['Last seen', e.last, 'last']);
+      if (e.coinjoin) props.push(['CoinJoin', `${e.coinjoin} of these look like CoinJoin mixing: the sender can't be tied to a specific output`, 'coinjoin']);
+      if (e.change) props.push(['Likely change', `Probably change back to the sender (${String(e.change).replace(/_/g, ' ').replace('+', ' and ')})`, 'change']);
       if (e.hashes.size) props.push(['Transaction hashes', [...e.hashes].slice(0, 25).join('\n') + (e.hashes.size > 25 ? `\n… ${e.hashes.size - 25} more` : ''), 'hashes']);
-      out.push({ s: e.s, t: e.t, label: e.hasV ? fmtNum(e.v) + e.unit : e.n > 1 ? e.n + ' tx' : '', props });
+      const lbl = e.hasV ? fmtNum(e.v) + e.unit : e.n > 1 ? e.n + ' tx' : '';
+      out.push({ s: e.s, t: e.t, label: (e.coinjoin ? 'CoinJoin · ' : '') + lbl, props });
     }
     return { nodes: [...nodes.values()], edges: out, labels, txLabels, types: {}, format: 'CSV' };
   }

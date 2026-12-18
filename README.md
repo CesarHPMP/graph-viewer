@@ -107,6 +107,47 @@ empty on token rows. Without them, the output is exactly the Python
 crawler's. In the app these are under the Ethereum chain, with USDT, USDC
 and internal transfers on by default.
 
+### Bitcoin analysis: CoinJoins, clusters, likely change
+
+`--analyze` adds what commercial tracing tools are built on, using only the
+transactions the crawl already fetched (no extra API calls, and the crawl
+itself is unchanged):
+
+- **CoinJoin flags.** A transaction with several inputs from different
+  addresses and at least three outputs of exactly the same value is marked
+  `coinjoin`. Its inputs are not clustered and its outputs can't be told
+  apart, so treat the trail through it as broken.
+- **Clusters.** Addresses spent together as inputs of one transaction are
+  taken to belong to the same wallet (the common-input-ownership heuristic).
+  Each node gets `cluster_id` (the cluster's smallest address) and
+  `cluster_size`, and `<nodes>_clusters.csv` lists every member, including
+  addresses outside the crawl.
+- **Likely change.** In a two-output payment, the output whose script type
+  matches the inputs', or whose partner is a round amount, is marked
+  `likely_change` with the reason. When the two rules disagree, nothing is
+  marked.
+
+These are heuristics, as in every tracing tool: wallets that avoid address
+reuse, PayJoin and similar can mislead them. In the app it is on by default
+for Bitcoin; the viewer prefixes CoinJoin links with "CoinJoin" and lists the
+cluster on each entity.
+
+### Known owners (free)
+
+`--lookup-labels` (Bitcoin, Ethereum mainnet, Tron) asks
+[CryptoLabel](https://cryptolabel.io)'s free database who owns each address
+the crawl found: exchanges, services, known scams. Nodes get `entity_name`,
+`entity_category`, `entity_label` and `entity_source`, and the viewer shows
+the owner in the entity's name. For Bitcoin, a few other members of each
+hub's cluster are looked up too, and a name found for any member is given to
+the whole cluster (marked "via cluster …").
+
+This sends the addresses to cryptolabel.io, so it is off unless you ask for
+it, and every lookup is in the audit log. Without a key it allows 1,000
+lookups a day; a free account's key in `GV_CRYPTOLABEL_KEY` raises that.
+`--lookup-limit` (default 200) caps the lookups per crawl. Coverage is far
+smaller than the paid tools' databases.
+
 ### Tron
 
 ```bash
@@ -283,6 +324,7 @@ in `frontend/dist/vendor`.
 | `internal/audit`, `internal/job` | Audit log, verify, and running a crawl inside one |
 | `internal/ots`, `internal/tsa` | OpenTimestamps proofs and RFC 3161 timestamps |
 | `internal/report` | Chain-of-custody report (Portuguese) |
+| `internal/labels` | Known-owner lookups (CryptoLabel) |
 | `internal/pycsv` | CSV and number formatting identical to Python's `csv` module |
 | `internal/mockchain` | Made-up Bitcoin and Ethereum histories served over HTTP for tests |
 | `internal/parity` | Checks the Go crawlers against the Python originals, byte for byte |

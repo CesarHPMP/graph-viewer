@@ -366,6 +366,8 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
       <label class="fl">Addresses never to expand<textarea id="cExclude" rows="2" placeholder="Separate with spaces or commas"></textarea></label>
     </details>
     <label class="cb"><input type="checkbox" id="cLabels" checked> Pass the labels in this graph to the crawler (--label-csv)</label>
+    <label class="cb" id="cAnalyzeRow"><input type="checkbox" id="cAnalyze" checked> Analyse Bitcoin: flag CoinJoins, group addresses spent together, mark likely change</label>
+    <label class="cb"><input type="checkbox" id="cLookup"> Name known owners (exchanges, services) with CryptoLabel's free database. This sends the found addresses to cryptolabel.io</label>
     <label class="cb" id="cResumeRow"><input type="checkbox" id="cResume"> Continue the last crawl: expand what it found but did not reach (Max addresses then counts new ones)</label>
     <label class="cb" id="cAddRow"><input type="checkbox" id="cAdd" checked> Add the results to the open graph</label>
     <p class="small">The crawlers are built into this app, so nothing else needs installing. Bitcoin uses the free Blockstream API; Ethereum and the other EVM networks need a free Etherscan API key; Tron uses TronGrid, faster with a free key. Results are saved in <code id="cRunsDir">~/.graph-viewer/runs</code>.</p>

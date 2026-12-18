@@ -360,7 +360,10 @@ function measureFlow() {
   if (isNaN(flow.t0)) { $('dFrom').value = $('dTo').value = ''; }
   else {
     $('dFrom').min = $('dTo').min = day(flow.t0); $('dFrom').max = $('dTo').max = day(flow.t1);
-    if (!hadDates || !$('dFrom').value) { $('dFrom').value = day(flow.t0); $('dTo').value = day(flow.t1); }
+    // A range kept from an earlier graph that misses this one entirely would
+    // hide everything: start again from the full range.
+    const f = Date.parse($('dFrom').value), t = Date.parse($('dTo').value) + 864e5;
+    if (!hadDates || !$('dFrom').value || f > flow.t1 || t < flow.t0) { $('dFrom').value = day(flow.t0); $('dTo').value = day(flow.t1); }
   }
 }
 
@@ -1448,6 +1451,8 @@ function crawlArgs(dir) {
     if (!$('cTrx').checked) A.push('--no-trx');
   }
   if (chain === 'btc' && $('cSrc').value !== 'blockstream') A.push('--api-base', $('cSrc').value);
+  if (chain === 'btc' && $('cAnalyze').checked) A.push('--analyze');
+  if ($('cLookup').checked) A.push('--lookup-labels');
   const ex = v('cExclude').split(/[\s,]+/).filter(Boolean); if (ex.length) A.push('--exclude', ...ex);
   const pre = dir ? dir + '/' : '';
   A.push('--out', pre + chain + '_graph.csv', '--nodes-out', pre + chain + '_nodes_out.csv');
@@ -1466,6 +1471,7 @@ function updateCmd() {
   $('cKeyRow').style.display = chain === 'eth' ? '' : 'none';
   $('cTronRow').style.display = chain === 'tron' ? '' : 'none';
   $('cSrcRow').style.display = chain === 'btc' ? '' : 'none';
+  $('cAnalyzeRow').style.display = chain === 'btc' ? '' : 'none';
   $('cResumeRow').style.display = lastRun && lastRun.chain === chain && chain !== 'tron' ? '' : 'none';
   const args = crawlArgs(null).map((a) => (a === '__KEY__' ? (chain === 'tron' ? '"$TRONGRID_KEY"' : '"$ETHERSCAN_KEY"') : shq(a)));
   $('cCmd').textContent = 'graph-viewer ' + chain + ' ' + args.join(' ');
@@ -1478,6 +1484,8 @@ function openCrawler(chain, seed) {
   if (!$('cTronKey').value) $('cTronKey').value = store.get('tronKey', '');
   $('cNet').value = store.get('evmNet', 'ethereum');
   $('cSrc').value = store.get('btcSrc', 'blockstream');
+  $('cAnalyze').checked = store.get('btcAnalyze', '1') === '1';
+  $('cLookup').checked = store.get('lookupLabels', '0') === '1';
   $('cRemember').checked = !!store.get('ethKey', '');
   $('cTronRemember').checked = !!store.get('tronKey', '');
   $('cAddRow').style.display = graph && graph.order ? '' : 'none';
@@ -1525,6 +1533,8 @@ async function runCrawler() {
   if (chain === 'tron') store.set('tronKey', $('cTronRemember').checked ? key : '');
   store.set('evmNet', $('cNet').value);
   store.set('btcSrc', $('cSrc').value);
+  store.set('btcAnalyze', $('cAnalyze').checked ? '1' : '0');
+  store.set('lookupLabels', $('cLookup').checked ? '1' : '0');
   $('cLog').textContent = '';
   const setRun = (on) => { $('cRun').textContent = on ? 'Stop' : 'Run crawler'; $('cRun').classList.toggle('danger', on); };
   try {
