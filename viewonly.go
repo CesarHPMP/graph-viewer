@@ -9,6 +9,7 @@ import (
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
 	"github.com/CesarHPMP/graph-viewer/internal/casepkg"
+	"github.com/CesarHPMP/graph-viewer/internal/offline"
 )
 
 // Launch options for review: "graph-viewer --view-only [FILE]" opens the app
@@ -41,6 +42,8 @@ func parseLaunchArgs(args []string) (viewOnly bool, file string, err error) {
 		switch {
 		case a == "--view-only" || a == "--read-only":
 			viewOnly = true
+		case a == "--offline":
+			offline.Set(true)
 		case strings.HasPrefix(a, "-"):
 			return false, "", errors.New("unknown option " + a)
 		case file == "":

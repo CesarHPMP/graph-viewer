@@ -188,6 +188,8 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
 .tlist code{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46%}
 .tag{border-left:3px solid #5b8def;padding:4px 8px;margin:6px 0;font-size:13px}
 .tag.abuse{border-color:#e5484d}
+.findbox{margin:10px 0}.findbox summary{cursor:pointer;font-weight:600;font-size:13px}.findbox label{display:block;font-size:12px;margin:6px 0}.findbox input{width:100%}
+body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
 .pkgbar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);max-width:min(860px,92vw);z-index:40;padding:10px 14px;border-radius:10px;background:var(--panel,#1b1f27);border:1px solid;font-size:13px;line-height:1.5;box-shadow:0 6px 24px #0008}.pkgbar.good{border-color:#3fb950}.pkgbar.bad{border-color:#f85149}.pkgbar code{word-break:break-all}.pkgbar .btn{margin-left:8px}.pkgbar .x{margin-left:6px}
 #dTags h3{font-size:14px;margin:14px 0 4px}
 </style>
@@ -204,6 +206,7 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
     </div>
     <div class="stats" id="stats">No graph open</div>
     <button class="btn view" id="viewBtn" aria-pressed="false" title="Click to switch to view only">Editing</button>
+    <button class="btn view" id="offBtn" aria-pressed="false" hidden title="Online: crawls and lookups contact outside services. Click to go offline.">Online</button>
     <button class="btn" id="helpBtn" aria-label="Help and shortcuts" title="Help and shortcuts">?</button>
     <button class="btn edit" id="crawlBtn">Crawl</button>
     <button class="btn" id="watchBtn" title="Watched addresses: alerts when funds move">Watch</button>
@@ -371,7 +374,8 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
         <label class="fl">Anchor date (YYYY-MM-DD)<input id="cAnchor" placeholder="optional"></label>
         <label class="fl">Hub fan-out threshold<input id="cHub" type="number" min="1" placeholder="50"></label>
         <label class="fl">Seconds between API calls<input id="cSleep" type="number" min="0" step="0.05" placeholder="ETH 0.35 / BTC 0.5"></label>
-        <label class="fl" id="cSrcRow">Bitcoin data source<select id="cSrc"><option value="blockstream">Blockstream</option><option value="mempool">mempool.space</option></select></label>
+        <label class="fl" id="cSrcRow">Bitcoin data source<select id="cSrc"><option value="blockstream">Blockstream</option><option value="mempool">mempool.space</option><option value="own">Your own server (Esplora / mempool API)</option></select></label>
+        <label class="fl" id="cOwnRow" hidden>Server address<input id="cOwn" placeholder="http://192.168.1.10:3000/api"></label>
       </div>
       <label class="fl">Addresses never to expand<textarea id="cExclude" rows="2" placeholder="Separate with spaces or commas"></textarea></label>
     </details>

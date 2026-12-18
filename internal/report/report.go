@@ -50,7 +50,14 @@ func Build(ctx context.Context, dir string, c Case, online bool, version string)
 }
 
 // osintRow is one notable OSINT finding for the report.
-type osintRow struct{ Address, Chain, Flags, Detail string }
+// osintRow is one address's findings, split into facts a reader can check
+// against the named source as of the check time, and leads: third-party
+// attributions and mentions that still need confirming.
+type osintRow struct {
+	Address, Chain, Flags string
+	Facts, Leads          []string
+	AsOf                  string
+}
 
 // loadOSINT reads an OSINT run's findings (osint.json next to the log), if
 // this folder is one, keeping the addresses worth a look.
@@ -59,7 +66,13 @@ func loadOSINT(dir string) []osintRow {
 	if err != nil {
 		return nil
 	}
-	var d struct{ Results []*osint.Finding }
+	var d struct {
+		Metadata struct {
+			RunAt    string `json:"run_at"`
+			OFACAsOf string `json:"ofac_as_of"`
+		} `json:"metadata"`
+		Results []*osint.Finding
+	}
 	if json.Unmarshal(data, &d) != nil {
 		return nil
 	}
@@ -68,18 +81,42 @@ func loadOSINT(dir string) []osintRow {
 		if !f.Notable() {
 			continue
 		}
-		var det []string
+		var facts, leads []string
 		for _, s := range f.Sanctions {
-			det = append(det, "Lista SDN/OFAC: "+s.Name+" (programas "+strings.Join(s.Programs, ", ")+")")
+			l := "Consta da lista SDN da OFAC"
+			if d.Metadata.OFACAsOf != "" {
+				l += " (lista obtida em " + fmtTime(d.Metadata.OFACAsOf) + ")"
+			}
+			facts = append(facts, l+": "+s.Name+" (programas "+strings.Join(s.Programs, ", ")+")")
 		}
-		if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
-			det = append(det, fmt.Sprintf("Chainabuse: %d denúncia(s) %s", f.Chainabuse.Count, strings.Join(f.Chainabuse.Categories, ", ")))
+		if b := f.Balance; b != nil {
+			t := fmt.Sprintf("Saldo: %g %s", b.Amount, b.Unit)
+			if b.USDT != 0 {
+				t += fmt.Sprintf(", %g USDT", b.USDT)
+			}
+			if b.TxCount > 0 {
+				t += fmt.Sprintf("; %d transações", b.TxCount)
+			}
+			facts = append(facts, t)
+		}
+		for _, t := range f.LocalTags {
+			l := "Biblioteca de etiquetas (" + t.Pack + "): " + t.Label
+			if t.Category != "" {
+				l += " [" + t.Category + "]"
+			}
+			if t.Source != "" {
+				l += ", fonte " + t.Source
+			}
+			leads = append(leads, l)
 		}
 		if f.Tag != "" {
-			det = append(det, "Etiqueta pública no Etherscan: "+f.Tag)
+			leads = append(leads, "Etiqueta pública no Etherscan: "+f.Tag)
 		}
 		if f.Owner != nil {
-			det = append(det, "CryptoLabel: "+strings.TrimSpace(f.Owner.Name+" "+f.Owner.Label))
+			leads = append(leads, "CryptoLabel: "+strings.TrimSpace(f.Owner.Name+" "+f.Owner.Label))
+		}
+		if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
+			leads = append(leads, fmt.Sprintf("Chainabuse: %d denúncia(s) %s", f.Chainabuse.Count, strings.Join(f.Chainabuse.Categories, ", ")))
 		}
 		if m := f.Mentions; m != nil && m.Total > 0 {
 			var l []string
@@ -89,15 +126,12 @@ func loadOSINT(dir string) []osintRow {
 				}
 				l = append(l, it.URL)
 			}
-			det = append(det, fmt.Sprintf("Menções públicas: %d (%s): %s", m.Total, osint.CountList(m.Counts), strings.Join(l, " ")))
+			leads = append(leads, fmt.Sprintf("Menções públicas: %d (%s): %s", m.Total, osint.CountList(m.Counts), strings.Join(l, " ")))
 		}
 		if f.GitHub != nil && f.GitHub.Total > 0 {
-			det = append(det, fmt.Sprintf("GitHub: citado em %d arquivo(s) de código público", f.GitHub.Total))
+			leads = append(leads, fmt.Sprintf("GitHub: citado em %d arquivo(s) de código público", f.GitHub.Total))
 		}
-		if b := f.Balance; b != nil {
-			det = append(det, fmt.Sprintf("Saldo na consulta: %g %s", b.Amount, b.Unit))
-		}
-		out = append(out, osintRow{f.Address, f.Chain, strings.Join(f.Flags, " "), strings.Join(det, "; ")})
+		out = append(out, osintRow{f.Address, f.Chain, strings.Join(f.Flags, " "), facts, leads, d.Metadata.RunAt})
 	}
 	return out
 }
@@ -223,7 +257,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 .ok{color:#075e1f;font-weight:bold}.bad{color:#9b0b0b;font-weight:bold}.muted{color:#555}
 .fill{display:inline-block;min-width:16em;border-bottom:1px solid #333}
 .sign{margin-top:3em;display:flex;gap:3em}.sign div{flex:1;border-top:1px solid #333;padding-top:.3em;text-align:center}
-.small{font-size:9pt}@media print{body{margin:0;max-width:none}h2{page-break-after:avoid}tr{page-break-inside:avoid}}
+.small{font-size:9pt}ul.cell{margin:0;padding-left:1.1em}@media print{body{margin:0;max-width:none}h2{page-break-after:avoid}tr{page-break-inside:avoid}}
 </style></head><body>
 `, h(c.Number))
 	w(`<h1>Relatório de cadeia de custódia de vestígios digitais</h1>
@@ -343,23 +377,45 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	}
 
 	if len(osintRows) > 0 && len(osintRows[0]) > 0 {
+		asOf := fmtTime(osintRows[0][0].AsOf)
 		w(`<h2>5-A. Achados de fontes abertas (OSINT)</h2>
-<p class="small">Endereços com achados relevantes. As fontes são públicas e as respostas brutas estão preservadas como evidência e registradas acima. Associações de titularidade (CryptoLabel, Etherscan) são indícios de terceiros e devem ser confirmadas por outros meios; a correspondência na lista SDN da OFAC é exata.</p>
-<table><tr><th>Endereço ou transação</th><th>Rede</th><th>Sinalizações</th><th>Achados</th></tr>`)
+<p class="small">Consulta feita em %s (UTC). As respostas brutas de cada fonte estão preservadas como evidência e registradas acima. <b>Fatos</b> são dados que qualquer pessoa pode conferir na fonte indicada, valendo para o momento da consulta (saldos mudam; a lista da OFAC é atualizada). <b>Indícios</b> são atribuições de terceiros (etiquetas, rótulos de titularidade, denúncias, menções) e devem ser confirmados por outros meios antes de servirem de conclusão.</p>
+<table><tr><th>Endereço ou transação</th><th>Rede</th><th>Fatos (na data da consulta)</th><th>Indícios a confirmar</th></tr>`, h(asOf))
 		for _, o := range osintRows[0] {
-			w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(o.Address), h(o.Chain), h(o.Flags), h(o.Detail))
+			w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(o.Address), h(o.Chain), list(o.Facts), list(o.Leads))
 		}
 		w(`</table>`)
 	}
 
-	// 5-B. Saved traces, from the case log.
+	// 5-B. The examiner's verdicts on findings, from the case log.
+	var verdicts []audit.Entry
+	for _, e := range es {
+		if e.Kind == "finding confirmed" || e.Kind == "finding rejected" {
+			verdicts = append(verdicts, e)
+		}
+	}
+	if len(verdicts) > 0 {
+		w(`<h2>5-B. Conclusões do examinador</h2>
+<p class="small">Indícios que o examinador confirmou ou descartou, com o fundamento informado, na ordem em que foram registrados. Indícios não listados aqui não foram confirmados.</p>
+<table><tr><th>Data/hora (UTC)</th><th>Endereço ou entidade</th><th>Conclusão</th><th>Fundamento</th><th>Entrada do registro</th></tr>`)
+		for _, e := range verdicts {
+			v := "Confirmado"
+			if e.Kind == "finding rejected" {
+				v = "Descartado"
+			}
+			w(`<tr><td>%s</td><td class="hash">%s</td><td><b>%s:</b> %s</td><td>%s</td><td>%d</td></tr>`, h(fmtTime(e.Time)), h(str(e.Data["entity"])), v, h(str(e.Data["finding"])), h(str(e.Data["basis"])), e.Seq)
+		}
+		w(`</table>`)
+	}
+
+	// 5-C. Saved traces, from the case log.
 	first := true
 	for _, e := range es {
 		if e.Kind != "trace saved" {
 			continue
 		}
 		if first {
-			w(`<h2>5-B. Trilhas de fundos salvas pelo examinador</h2>
+			w(`<h2>5-C. Trilhas de fundos salvas pelo examinador</h2>
 <p class="small">Caminhos escolhidos pelo examinador no grafo e gravados no registro de auditoria no momento em que foram salvos. Cada linha é um endereço; a última coluna descreve a ligação que leva ao endereço da linha seguinte.</p>`)
 			first = false
 		}
@@ -640,4 +696,18 @@ func stepList(m map[string]int) string {
 		return "nenhuma"
 	}
 	return strings.Join(parts, ", ")
+}
+
+// list renders lines as an HTML list, or a dash.
+func list(ls []string) string {
+	if len(ls) == 0 {
+		return "—"
+	}
+	var b strings.Builder
+	b.WriteString(`<ul class="cell">`)
+	for _, l := range ls {
+		b.WriteString("<li>" + h(l) + "</li>")
+	}
+	b.WriteString("</ul>")
+	return b.String()
 }

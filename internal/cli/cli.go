@@ -20,6 +20,7 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/casepkg"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/job"
+	"github.com/CesarHPMP/graph-viewer/internal/offline"
 	"github.com/CesarHPMP/graph-viewer/internal/osint"
 	"github.com/CesarHPMP/graph-viewer/internal/report"
 	"github.com/CesarHPMP/graph-viewer/internal/tags"
@@ -45,6 +46,19 @@ func IsCrawlCommand(args []string) bool {
 
 // Main runs "eth ...", "btc ..." or "verify ..." and returns the exit code.
 func Main(prog string, args []string, stdout, stderr io.Writer) int {
+	offline.Install()
+	kept := args[:0:0]
+	for _, a := range args {
+		if a == "--offline" {
+			offline.Set(true)
+			continue
+		}
+		kept = append(kept, a)
+	}
+	args = kept
+	if offline.On() {
+		fmt.Fprintln(stderr, "offline mode: only this computer and the local network will be contacted")
+	}
 	if !IsCrawlCommand(args) {
 		fmt.Fprintf(stderr, "usage: %s eth|btc|tron|osint [options]   (add --help for the options)\n       %s verify FOLDER   (check an audit log)\n       %s stamp FOLDER    (timestamp an audit log)\n       %s tags update|list|lookup|import   (attribution tag library)\n       %s watch add|remove|list|check|notify   (alerts when funds move)\n", prog, prog, prog, prog, prog)
 		return 2

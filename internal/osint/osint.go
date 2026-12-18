@@ -18,6 +18,7 @@ package osint
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -28,6 +29,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -198,6 +200,7 @@ func ChainOf(a string) string {
 var txRe = regexp.MustCompile(`^(0x)?[0-9a-fA-F]{64}$`)
 
 type runner struct {
+	ofacAsOf  string
 	redditTok string
 	redditExp time.Time
 	cfg       Config
@@ -422,6 +425,24 @@ func (r *runner) loadOFAC() error {
 		data, code, err = r.get(OFACURL, nil)
 		if err == nil && code != 200 {
 			err = fmt.Errorf("HTTP %d", code)
+		}
+		cache := OFACCache()
+		if err == nil {
+			// Keep a copy for offline use.
+			if os.MkdirAll(filepath.Dir(cache), 0o755) == nil {
+				tmp := cache + ".new"
+				if os.WriteFile(tmp, data, 0o644) == nil {
+					os.Rename(tmp, cache)
+				}
+			}
+			r.ofacAsOf = time.Now().UTC().Format(time.RFC3339)
+		} else if st, cerr := os.Stat(cache); cerr == nil {
+			data, err = os.ReadFile(cache)
+			r.ofacAsOf = st.ModTime().UTC().Format(time.RFC3339)
+			if err == nil {
+				sum := sha256.Sum256(data)
+				r.log.Printf("[ofac] could not download the list; using the copy saved on %s, %s (SHA-256 %x)", st.ModTime().UTC().Format("2006-01-02 15:04 UTC"), cache, sum)
+			}
 		}
 	}
 	if err != nil {
@@ -959,7 +980,7 @@ func (r *runner) write(items []*Finding) error {
 		}
 	}
 	data, err := json.MarshalIndent(map[string]any{
-		"metadata": map[string]any{"run_at": time.Now().UTC().Format(time.RFC3339), "address_count": len(items), "sources": sources, "nodes_input": r.cfg.Nodes, "tag_packs": r.libPacks()},
+		"metadata": map[string]any{"run_at": time.Now().UTC().Format(time.RFC3339), "address_count": len(items), "sources": sources, "nodes_input": r.cfg.Nodes, "tag_packs": r.libPacks(), "ofac_as_of": r.ofacAsOf},
 		"results":  items,
 	}, "", "  ")
 	if err != nil {
@@ -1036,4 +1057,11 @@ func (r *runner) libPacks() []tags.Pack {
 		return nil
 	}
 	return r.lib.Packs
+}
+
+// OFACCache is where the last downloaded SDN list is kept for offline use.
+// Tests point it elsewhere.
+var OFACCache = func() string {
+	h, _ := os.UserHomeDir()
+	return filepath.Join(h, ".graph-viewer", "cache", "ofac-sdn.xml")
 }

@@ -25,13 +25,14 @@ func TestReport(t *testing.T) {
 	l.Add("trace saved", map[string]any{"name": "Vítima até exchange", "direction": "forward", "saved_at": "2026-12-18T05:00:00Z", "hops": []any{
 		map[string]any{"value": "0xvictim", "label": "", "link": map[string]any{"forward": true, "label": "1.5 ETH", "date": "2026-12-01T10:00:00Z", "tx_hashes": "0xh1\n0xh2"}},
 		map[string]any{"value": "0xexch", "label": "Binance <deposit>"}}})
+	l.Add("finding rejected", map[string]any{"entity": "0xexch", "finding": "Binance deposit", "basis": "ofício 12/2026"})
 	l.Close(map[string]any{"status": "finished"})
 
 	page, r, err := Build(context.Background(), dir, Case{Number: "IP <1>", Examiner: "Perita"}, false, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-B. Trilhas", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;"} {
+	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-C. Trilhas", "5-B. Conclusões", "Descartado:", "ofício 12/2026", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("report lacks %q", want)
 		}

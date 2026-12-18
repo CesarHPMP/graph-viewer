@@ -1091,12 +1091,19 @@ function renderDetails(k, editing) {
     </div>
     ${props.length ? `<h2>Properties</h2><dl>${props.map((p) => `<dt>${esc(p[0])}</dt><dd>${linkify(p[1])}</dd>`).join('')}</dl>` : ''}
     <div id="tagBox"></div>
+    <details class="edit findbox"><summary>Confirm or reject a finding</summary>
+      <p class="small">Guesses (likely deposits, owner labels, tags, mentions) stay leads in the report until you confirm them here, with what you based it on.</p>
+      <form id="findF"><label>Finding <input id="findWhat" value="${esc((n.notes || '').replace(/\s*\(guess\)\s*/i, ' ').trim())}" placeholder="e.g. Binance deposit address of the suspect"></label>
+      <label>Based on <input id="findWhy" placeholder="e.g. Binance reply to court order 123/2026"></label>
+      <div class="row nw"><button class="btn sm pri" data-v="confirmed">Confirm</button><button class="btn sm" data-v="rejected">Reject</button></div></form>
+    </details>
     ${n.bookmark >= 0 ? `<p class="small">Bookmarked in Maltego (colour ${n.bookmark})</p>` : ''}
     <h2>Incoming links · ${fmt(inc.length)}</h2>${inc.length ? neighborRows(inc) : '<p class="small">None</p>'}
     <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}`;
   D.classList.add('on'); D.scrollTop = 0;
   tagBox(k);
   if ($('watchV')) $('watchV').onclick = () => toggleWatch(k);
+  $('findF').querySelectorAll('button[data-v]').forEach((b) => { b.onclick = (ev) => { ev.preventDefault(); judgeFinding(k, b.dataset.v); }; });
   $('closeD').onclick = close;
   $('qNote').onsubmit = (ev) => { ev.preventDefault(); const v = $('qNoteIn').value.trim(); editNode(k, { ...n, notes: v }); toast(v ? 'Label saved' : 'Label removed'); };
   $('editV').onclick = () => renderDetails(k, true);
@@ -1466,7 +1473,7 @@ function crawlArgs(dir) {
     const t = v('cTronTok').split(/[\s,]+/).filter(Boolean); A.push('--tokens', ...(t.length ? t : ['none']));
     if (!$('cTrx').checked) A.push('--no-trx');
   }
-  if (chain === 'btc' && $('cSrc').value !== 'blockstream') A.push('--api-base', $('cSrc').value);
+  if (chain === 'btc' && $('cSrc').value !== 'blockstream') A.push('--api-base', btcSource($('cSrc').value));
   if (chain === 'btc' && $('cAnalyze').checked) A.push('--analyze');
   if ($('cLookup').checked) A.push('--lookup-labels');
   if (chain !== 'btc' && $('cIdent').checked) A.push('--identify-contracts');
@@ -1477,8 +1484,8 @@ function crawlArgs(dir) {
   if (dir) {
     A.push('--audit', dir);
     const ts = stampSettings();
-    if (ts.ots) A.push('--ots');
-    if (ts.tsa) A.push('--tsa', ts.tsa);
+    if (ts.ots && !offline) A.push('--ots');
+    if (ts.tsa && !offline) A.push('--tsa', ts.tsa);
   }
   return A;
 }
@@ -1488,6 +1495,7 @@ function updateCmd() {
   $('cKeyRow').style.display = chain === 'eth' ? '' : 'none';
   $('cTronRow').style.display = chain === 'tron' ? '' : 'none';
   $('cSrcRow').style.display = chain === 'btc' ? '' : 'none';
+  $('cOwnRow').hidden = !(chain === 'btc' && $('cSrc').value === 'own');
   $('cAnalyzeRow').style.display = chain === 'btc' ? '' : 'none';
   $('cIdentRow').style.display = chain === 'btc' ? 'none' : '';
   $('cResumeRow').style.display = lastRun && lastRun.chain === chain && chain !== 'tron' ? '' : 'none';
@@ -1501,7 +1509,8 @@ function openCrawler(chain, seed) {
   if (!$('cKey').value) $('cKey').value = store.get('ethKey', '');
   if (!$('cTronKey').value) $('cTronKey').value = store.get('tronKey', '');
   $('cNet').value = store.get('evmNet', 'ethereum');
-  $('cSrc').value = store.get('btcSrc', 'blockstream');
+  $('cSrc').value = store.get('btcSrc', 'blockstream'); $('cOwn').value = store.get('btcOwn', '');
+  $('cSrc').onchange = () => { $('cOwnRow').hidden = $('cSrc').value !== 'own'; };
   $('cAnalyze').checked = store.get('btcAnalyze', '1') === '1';
   $('cLookup').checked = store.get('lookupLabels', '0') === '1';
   $('cIdent').checked = store.get('identContracts', '1') === '1';
@@ -1542,6 +1551,8 @@ async function runCrawler() {
   const resume = $('cResume').checked && lastRun && lastRun.chain === chain && chain !== 'tron';
   const seed = $('cSeed').value.trim();
   if (!seed && !resume) { $('cSeed').focus(); toast('Enter a seed address or transaction'); return; }
+  if (chain === 'btc' && $('cSrc').value === 'own' && !$('cOwn').value.trim()) { $('cOwn').focus(); toast("Enter your server's address"); return; }
+  if (offline && !(chain === 'btc' && $('cSrc').value === 'own')) { toast(chain === 'btc' ? 'Offline: choose "Your own server" as the Bitcoin data source, or go online' : 'Offline: Etherscan and TronGrid are online services. Go online to crawl ' + (chain === 'eth' ? 'Ethereum' : 'Tron')); return; }
   if (!resume) {
     const ok = chain === 'eth' ? /^0x[0-9a-fA-F]{40}$/.test(seed) : chain === 'tron' ? /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(seed) : /^([13][1-9A-HJ-NP-Za-km-z]{25,34}|(bc1|tb1)[02-9ac-hj-np-z]{8,87}|[0-9a-fA-F]{64})$/.test(seed);
     if (!ok) { $('cSeed').focus(); toast(chain === 'eth' ? 'That is not an EVM address (0x followed by 40 hex characters)' : chain === 'tron' ? 'That is not a Tron address (T followed by 33 characters)' : 'That is not a Bitcoin address or transaction hash'); return; }
@@ -1552,7 +1563,7 @@ async function runCrawler() {
   if (chain === 'eth') store.set('ethKey', $('cRemember').checked ? key : '');
   if (chain === 'tron') store.set('tronKey', $('cTronRemember').checked ? key : '');
   store.set('evmNet', $('cNet').value);
-  store.set('btcSrc', $('cSrc').value);
+  store.set('btcSrc', $('cSrc').value); store.set('btcOwn', $('cOwn').value.trim());
   store.set('btcAnalyze', $('cAnalyze').checked ? '1' : '0');
   store.set('lookupLabels', $('cLookup').checked ? '1' : '0');
   store.set('identContracts', $('cIdent').checked ? '1' : '0');
@@ -1623,7 +1634,7 @@ async function showCaseLog() {
   const verify = async (path, id) => {
     say(id, '', 'Checking (and completing pending timestamps)…');
     try {
-      const r = await GV.app.VerifyLog(path, true);
+      const r = await GV.app.VerifyLog(path, !offline);
       const bad = r.problems && r.problems.length;
       const tss = (r.timestamps || []).map((t) => `${t.kind}: ${t.problem || t.status}`).join(' · ');
       say(id, bad ? 'bad' : 'good', (bad ? `FAILED: ${r.problems.length} problem(s). ${r.problems.slice(0, 3).map((p) => 'Line ' + p.line + ': ' + p.what).join(' · ')}`
@@ -1633,6 +1644,7 @@ async function showCaseLog() {
   };
   const stamp = async (path, id) => {
     save(); const s = stampSettings();
+    if (offline) { say(id, 'bad', 'Offline: timestamps need the internet. Go online, then press Timestamp.'); return; }
     if (!s.ots && !s.tsa) { say(id, 'bad', 'Choose OpenTimestamps or a timestamp authority in the settings above.'); return; }
     say(id, '', 'Getting timestamps…');
     try {
@@ -1661,7 +1673,7 @@ async function showCaseLog() {
     try {
       let image = '';
       try { const b = await snapshotPng(); const u = new Uint8Array(await b.arrayBuffer()); let bin = ''; for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); image = btoa(bin); } catch {}
-      const r = await GV.app.MakePackage({ name: s.caseNo || (meta.label || 'case'), graph: JSON.stringify(compactJson()), image, examiner: s.examiner, ots: s.ots, tsa: s.tsa, runs: lastRun && lastRun.dir ? [lastRun.dir] : [] });
+      const r = await GV.app.MakePackage({ name: s.caseNo || (meta.label || 'case'), graph: JSON.stringify(compactJson()), image, examiner: s.examiner, ots: s.ots && !offline, tsa: offline ? '' : s.tsa, runs: lastRun && lastRun.dir ? [lastRun.dir] : [] });
       say('pk', r.stamp_error ? 'bad' : 'good', `Written: ${r.path} · ${fmt(r.files)} files, ${r.folders.length} run folder(s) · SHA-256 ${r.sha256.slice(0, 16)}…` + (r.stamped ? ' · timestamped' : '') + (r.stamp_error ? ' · timestamp failed: ' + r.stamp_error : '') + (r.skipped && r.skipped.length ? ` · ${r.skipped.length} folder(s) no longer exist and were left out` : ''));
       $('pkShow').hidden = false; $('pkShow').onclick = () => GV.app.ShowInFolder(r.path);
     } catch (e) { say('pk', 'bad', String(e.message || e)); }
@@ -1760,10 +1772,12 @@ $('oRun').onclick = async (ev) => {
     if (!$('oBal').checked) skip.push('balance');
     if (!$('oNames').checked) skip.push('cryptolabel', 'tags');
     if (!$('oLib').checked) skip.push('library');
+    if (offline) { for (const x of ['balance', 'cryptolabel', 'tags', 'mentions', 'github', 'chainabuse']) if (!skip.includes(x)) skip.push(x); }
     if (skip.length) A.push('--skip', ...skip);
-    if (store.get('btcSrc', 'blockstream') !== 'blockstream') A.push('--api-base', store.get('btcSrc', 'blockstream'));
+    if (store.get('btcSrc', 'blockstream') !== 'blockstream') A.push('--api-base', btcSource(store.get('btcSrc', 'blockstream')));
     A.push('--audit', dir);
-    const ts = stampSettings(); if (ts.ots) A.push('--ots'); if (ts.tsa) A.push('--tsa', ts.tsa);
+    const ts = stampSettings(); if (ts.ots && !offline) A.push('--ots'); if (ts.tsa && !offline) A.push('--tsa', ts.tsa);
+    if (offline) log('Offline: only the tag library and the saved copy of the OFAC list are used.\n');
     const shown = A.map((a) => (/^__KEY\d*__$/.test(a) ? '***' : shq(a)));
     step('osint started', { run_folder: dir, addresses: targets.length, args: shown });
     log('$ graph-viewer osint ' + shown.join(' ') + '\n\n');
@@ -1896,6 +1910,7 @@ $('tClose').onclick = (ev) => { ev.preventDefault(); $('dTags').close(); };
 GV.on('tags-progress', (line) => { const l = $('tLog'); l.style.display = ''; l.textContent += line + '\n'; l.scrollTop = l.scrollHeight; });
 $('tUpdate').onclick = async (ev) => {
   ev.preventDefault();
+  if (offline) { toast('Offline: go online to download the tag library'); return; }
   const b = ev.currentTarget; b.disabled = true; b.textContent = 'Downloading…';
   $('tLog').style.display = ''; $('tLog').textContent = 'Downloading GraphSense\'s public TagPacks from GitHub…\n';
   try { tagStatus(await GV.app.TagsUpdate()); if (graph.order) await tagCheckGraph(); b.textContent = 'Downloaded'; }
@@ -1992,9 +2007,10 @@ async function openWatch() {
 }
 async function watchCheck(auto) {
   if (!watched.size) { if (!auto) toast('No addresses are watched'); return; }
+  if (offline) { if (!auto) toast('Offline: go online to check watched addresses'); return; }
   if (!auto) { $('wCheck').disabled = true; $('wCheck').textContent = 'Checking…'; }
   try {
-    const r = await GV.app.WatchCheck($('wEth').value.trim() || store.get('ethKey', ''), store.get('tronKey', ''), store.get('btcSrc', 'blockstream'));
+    const r = await GV.app.WatchCheck($('wEth').value.trim() || store.get('ethKey', ''), store.get('tronKey', ''), btcSource(store.get('btcSrc', 'blockstream')));
     const msg = `${new Date().toLocaleTimeString()}: checked ${r.checked}, ${r.changes ? r.changes.length : 0} moved` + (r.baselines ? `, ${r.baselines} seen for the first time` : '');
     if (!auto || (r.changes || []).length) wLog(msg + '\n  evidence: ' + r.run_dir);
     for (const e of r.errors || []) wLog('  ' + e);
@@ -2070,4 +2086,44 @@ function showPackageCheck(p) {
   $('pkgOpen').onclick = () => GV.app.ShowInFolder(p.graph);
   $('pkgX').onclick = () => box.remove();
 }
+
+// The examiner confirms or rejects a finding on an entity. The verdict and
+// its basis go into the case log, and the report lists them as conclusions.
+function judgeFinding(k, verdict) {
+  if (blocked('edit')) return;
+  const what = $('findWhat').value.trim(), why = $('findWhy').value.trim();
+  if (!what) { toast('Write the finding first'); $('findWhat').focus(); return; }
+  if (!why) { toast('Say what it is based on'); $('findWhy').focus(); return; }
+  const d = JSON.parse(JSON.stringify(graph.getNodeAttribute(k, 'd')));
+  const date = new Date().toISOString().slice(0, 10);
+  d.props = (d.props || []).concat([['Examiner finding', `${verdict === 'confirmed' ? 'Confirmed' : 'Rejected'}: ${what}. Basis: ${why} (${date})`]]);
+  if (verdict === 'confirmed') d.notes = what;
+  else if ((d.notes || '').replace(/\s*\(guess\)\s*/i, ' ').trim() === what) d.notes = '';
+  editNode(k, d);
+  step('finding ' + verdict, { entity: d.label, finding: what, basis: why });
+  toast(verdict === 'confirmed' ? 'Finding confirmed and logged' : 'Finding rejected and logged');
+  renderDetails(k);
+}
+
+// ---------- offline mode ----------
+// While offline the app contacts only this computer and the local network;
+// the Go side refuses everything else, whatever the page asks for.
+let offline = false;
+function btcSource(v) { return v === 'own' ? store.get('btcOwn', '') || 'blockstream' : v; }
+function showOffline(on) {
+  offline = on;
+  document.body.classList.toggle('offline', on);
+  const b = $('offBtn'); b.hidden = false;
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.textContent = on ? 'Offline' : 'Online';
+  b.title = on ? 'Offline: only this computer and the local network are contacted (your own node, the tag library, the saved OFAC list). Click to go online.' : 'Online: crawls and lookups contact outside services. Click to go offline.';
+}
+async function initOffline() {
+  if (!GV.native) return;
+  let on = false; try { on = await GV.app.Offline(); } catch { return; }
+  if (!on && store.get('offline', '') === '1') on = await GV.app.SetOffline(true);
+  showOffline(on);
+  $('offBtn').onclick = async () => { const v = await GV.app.SetOffline(!offline); store.set('offline', v ? '1' : ''); showOffline(v); toast(v ? 'Offline: nothing leaves this computer except to your local network' : 'Online'); };
+}
+initOffline();
 }

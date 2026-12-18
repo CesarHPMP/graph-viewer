@@ -404,6 +404,38 @@ to the case log at that moment, so the chain-of-custody report lists it in a
 section of its own, *Trilhas de fundos salvas pelo examinador*. Saved traces
 are listed in the Export dialog, where **Show** highlights one again.
 
+## Offline mode
+
+The **Online / Offline** button in the top bar (or `--offline` on any command,
+or `GV_OFFLINE=1`) stops the app from contacting anything but this computer
+and the local network, so no address under investigation leaves the machine.
+It is enforced for every request the program makes, not just by the buttons.
+
+What still works offline:
+
+- Bitcoin crawls from your own server: choose "Your own server" as the Bitcoin
+  data source and give its address (an Esplora or mempool API on your network);
+- OSINT with the tag library and the last downloaded copy of the OFAC list
+  (kept in `~/.graph-viewer/cache/`; the log and the report give its date and
+  SHA-256);
+- everything in the viewer, reports, verification and case packages.
+
+Ethereum and Tron crawls, other lookups, watch checks and timestamps need the
+internet and say so.
+
+## Facts, leads and the examiner's conclusions
+
+The report keeps three things apart:
+
+- **facts** anyone can check at the named source as of the time of the check
+  (an exact OFAC list match, a balance), with that time;
+- **leads**: third-party attributions (tag library, Etherscan, CryptoLabel),
+  abuse reports and public mentions, which need confirming;
+- **the examiner's conclusions**: in the entity panel, *Confirm or reject a
+  finding* records the finding and what it is based on (for example an
+  exchange's reply to a court order) in the case log, and the report lists
+  them in a section of its own.
+
 ## Case packages
 
 **Export → Make package** writes one `.zip` to hand to a colleague or attach to

@@ -50,6 +50,8 @@ func TestRun(t *testing.T) {
 	}))
 	defer srv.Close()
 	OFACURL, TronGridAPI, NinjasticAPI, HNAPI = srv.URL+"/sdn.xml", srv.URL, srv.URL+"/ninja", srv.URL+"/hn"
+	cacheFile := filepath.Join(t.TempDir(), "sdn.xml")
+	OFACCache = func() string { return cacheFile }
 	old := labels.APIBase
 	labels.APIBase = srv.URL + "/labels"
 	defer func() { labels.APIBase = old }()
