@@ -1085,7 +1085,7 @@ function renderDetails(k, editing) {
       <button class="btn sm" id="pinV" aria-pressed="${a.fixed ? 'true' : 'false'}" title="Pinned entities stay put when you run a layout">${a.fixed ? 'Unpin' : 'Pin'}</button>
       ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k) ? 'Show ' + fmt(bundles.get(k)) + ' bundled' : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
       ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV" title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
-      ${GV.native && bridgeTxs(k).length ? `<button class="btn sm edit" id="bridgeV" title="Ask LayerZero, Wormhole and Across where funds in these transactions crossed to another chain">Follow bridge</button>` : ''}
+      ${GV.native && bridgeTxs(k).length ? `<button class="btn sm edit" id="bridgeV" title="Ask LayerZero, Wormhole, Across, Circle CCTP and deBridge where funds in these transactions crossed to another chain">Follow bridge</button>` : ''}
       ${chain && GV.native && !/^(0x)?[0-9a-f]{64}$/i.test(n.label) ? `<button class="btn sm" id="watchV" aria-pressed="${isWatched(n.label)}" title="Alert me when funds move at this address">${isWatched(n.label) ? 'Watching' : 'Watch'}</button>` : ''}
       ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}
       <button class="btn sm danger edit" id="delV">Delete</button>
@@ -2207,7 +2207,7 @@ async function followBridge(k) {
     if (h.direction === 'in') edges.push({ s: o, t: s, label: lab, props }); else edges.push({ s, t: o, label: lab, props });
   }
   if (b) { b.disabled = false; b.textContent = 'Follow bridge'; }
-  if (!n) { toast(`No cross-chain transfer found in ${txs.length} transaction${txs.length === 1 ? '' : 's'} (LayerZero, Wormhole, Across)`); return; }
+  if (!n) { toast(`No cross-chain transfer found in ${txs.length} transaction${txs.length === 1 ? '' : 's'} (LayerZero, Wormhole, Across, Circle CCTP, deBridge)`); return; }
   merge({ nodes, edges, format: 'Bridge lookup' }, 'bridges', 'add');
   toast(`${n} cross-chain transfer${n === 1 ? '' : 's'} added. Evidence: ${r.run_dir}`);
 }

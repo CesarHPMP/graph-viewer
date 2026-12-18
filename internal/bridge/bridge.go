@@ -1,6 +1,6 @@
 // Package bridge follows funds across chains: given a source transaction, it
 // asks the public explorers of LayerZero (Stargate and other apps), Wormhole
-// (Portal, NTT) and Across where the transfer arrived: the destination chain,
+// (Portal, NTT), Across, Circle CCTP and deBridge where the transfer arrived: the destination chain,
 // transaction and, where the explorer gives it, the recipient.
 package bridge
 
@@ -22,6 +22,8 @@ var (
 	LayerZeroAPI = "https://scan.layerzero-api.com/v1"
 	WormholeAPI  = "https://api.wormholescan.io/api/v1"
 	AcrossAPI    = "https://app.across.to/api"
+	CircleAPI    = "https://iris-api.circle.com/v2"
+	DeBridgeAPI  = "https://stats-api.dln.trade/api"
 )
 
 // Hop is one transfer from a source transaction to another chain.
@@ -62,7 +64,7 @@ func Lookup(ctx context.Context, rt http.RoundTripper, txs []string, pause func(
 			continue
 		}
 		r := Result{Tx: tx}
-		for _, f := range []func(context.Context, *http.Client, string) ([]Hop, error){layerZero, wormhole, across} {
+		for _, f := range []func(context.Context, *http.Client, string) ([]Hop, error){layerZero, wormhole, across, cctp, deBridge} {
 			if ctx.Err() != nil {
 				break
 			}
@@ -228,7 +230,7 @@ func wormhole(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 
 // ---------- Across ----------
 
-var evmChains = map[int]string{1: "ethereum", 10: "optimism", 56: "bsc", 130: "unichain", 137: "polygon", 324: "zksync", 480: "worldchain", 534352: "scroll", 999: "hyperevm", 8453: "base", 34443: "mode", 42161: "arbitrum", 59144: "linea", 81457: "blast", 7777777: "zora", 34268394551451: "solana"}
+var evmChains = map[int]string{1: "ethereum", 10: "optimism", 56: "bsc", 130: "unichain", 137: "polygon", 324: "zksync", 480: "worldchain", 534352: "scroll", 999: "hyperevm", 8453: "base", 34443: "mode", 42161: "arbitrum", 59144: "linea", 81457: "blast", 7777777: "zora", 34268394551451: "solana", 7565164: "solana", 100000026: "tron"}
 
 func across(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 	var d struct {
@@ -268,6 +270,95 @@ func across(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 		h.Amount = dp.OutputAmount + " (base units)"
 	}
 	return []Hop{h}, nil
+}
+
+// ---------- Circle CCTP ----------
+
+// Circle's domain numbers; the source domain must be known, so each is tried.
+var cctpDomains = map[int]string{0: "ethereum", 1: "avalanche", 2: "optimism", 3: "arbitrum", 5: "solana", 6: "base", 7: "polygon", 10: "unichain", 11: "linea", 14: "worldchain"}
+
+func cctp(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
+	for _, dom := range []int{0, 3, 6, 2, 7, 1, 10, 11, 14, 5} { // busiest first
+		chain := cctpDomains[dom]
+		var d struct {
+			Messages []struct {
+				Status string `json:"status"`
+				Msg    struct {
+					Dst  json.Number `json:"destinationDomain"`
+					Body struct {
+						MintRecipient string `json:"mintRecipient"`
+						Amount        string `json:"amount"`
+						Sender        string `json:"messageSender"`
+					} `json:"decodedMessageBody"`
+				} `json:"decodedMessage"`
+			} `json:"messages"`
+		}
+		if _, err := get(ctx, hc, fmt.Sprintf("%s/messages/%d?transactionHash=%s", CircleAPI, dom, url.QueryEscape(tx)), &d); err != nil {
+			return nil, fmt.Errorf("cctp: %v", err)
+		}
+		var out []Hop
+		for _, m := range d.Messages {
+			dst, _ := m.Msg.Dst.Int64()
+			out = append(out, Hop{Bridge: "Circle CCTP", SrcChain: chain, SrcTx: tx, From: m.Msg.Body.Sender, DstChain: chainName(cctpDomains, int(dst)),
+				To: m.Msg.Body.MintRecipient, Amount: scale(m.Msg.Body.Amount, 6), Token: "USDC", Status: m.Status})
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+	}
+	return nil, nil
+}
+
+// ---------- deBridge ----------
+
+type sv struct {
+	S string `json:"stringValue"`
+}
+
+func deBridge(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
+	var ids struct {
+		OrderIDs []sv `json:"orderIds"`
+	}
+	if _, err := get(ctx, hc, DeBridgeAPI+"/Transaction/"+url.PathEscape(tx)+"/orderIds", &ids); err != nil {
+		return nil, fmt.Errorf("debridge: %v", err)
+	}
+	var out []Hop
+	for _, id := range ids.OrderIDs {
+		type offer struct {
+			Chain  sv     `json:"chainId"`
+			Amount sv     `json:"finalAmount"`
+			Symbol string `json:"symbol"`
+			Dec    int    `json:"decimals"`
+		}
+		type event struct {
+			Tx   sv    `json:"transactionHash"`
+			Time int64 `json:"blockTimeStamp"`
+		}
+		var o struct {
+			Maker    sv     `json:"makerSrc"`
+			Receiver sv     `json:"receiverDst"`
+			Give     offer  `json:"giveOfferWithMetadata"`
+			Take     offer  `json:"takeOfferWithMetadata"`
+			State    string `json:"state"`
+			Created  event  `json:"createdSrcEventMetadata"`
+			Filled   *event `json:"fulfilledDstEventMetadata"`
+		}
+		if _, err := get(ctx, hc, DeBridgeAPI+"/Orders/"+url.PathEscape(id.S), &o); err != nil {
+			return out, fmt.Errorf("debridge: %v", err)
+		}
+		src, _ := strconv.Atoi(o.Give.Chain.S)
+		dst, _ := strconv.Atoi(o.Take.Chain.S)
+		h := Hop{Bridge: "deBridge", SrcChain: chainName(evmChains, src), SrcTx: firstOf(o.Created.Tx.S, tx), From: o.Maker.S, DstChain: chainName(evmChains, dst),
+			To: o.Receiver.S, Amount: scale(o.Take.Amount.S, o.Take.Dec), Token: o.Take.Symbol, Status: o.State, Link: "https://app.debridge.finance/order?orderId=" + id.S}
+		if o.Filled != nil {
+			h.DstTx = o.Filled.Tx.S
+		}
+		if o.Created.Time > 0 {
+			h.Time = time.Unix(o.Created.Time, 0).UTC().Format(time.RFC3339)
+		}
+		out = append(out, h)
+	}
+	return out, nil
 }
 
 type token struct {

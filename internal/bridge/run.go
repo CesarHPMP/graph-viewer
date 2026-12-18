@@ -43,7 +43,7 @@ func Run(ctx context.Context, txs []string, auditDir string, stamp audit.StampOp
 	}
 	host, _ := os.Hostname()
 	l.Add("start", map[string]any{"tool": "graph-viewer", "version": version, "chain": "bridge", "args": clean, "host": host})
-	fmt.Fprintf(log, "[bridge] looking up %d transaction(s) at LayerZero, Wormhole and Across ...\n", len(clean))
+	fmt.Fprintf(log, "[bridge] looking up %d transaction(s) at LayerZero, Wormhole, Across, Circle CCTP and deBridge ...\n", len(clean))
 	rs := Lookup(ctx, l.Transport(nil), clean, pause)
 	n := 0
 	for _, r := range rs {

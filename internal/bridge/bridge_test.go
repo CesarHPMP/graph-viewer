@@ -30,12 +30,18 @@ func TestLookup(t *testing.T) {
 			w.Write([]byte(`{"operations":[]}`))
 		case r.URL.Path == "/across/deposit" && q.Get("depositTxnRef") == txA:
 			w.Write([]byte(`{"deposit":{"originChainId":"1","destinationChainId":"42161","depositor":"0xccc","recipient":"0xddd","inputToken":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","outputAmount":"523053883","depositTxHash":"` + txA + `","status":"filled","fillTx":"0xfill"}}`))
+		case r.URL.Path == "/circle/messages/0" && q.Get("transactionHash") == txA:
+			w.Write([]byte(`{"messages":[{"status":"complete","decodedMessage":{"destinationDomain":"5","decodedMessageBody":{"mintRecipient":"SolMint","amount":"2500000","messageSender":"0xeee"}}}]}`))
+		case r.URL.Path == "/deb/Transaction/"+txW+"/orderIds":
+			w.Write([]byte(`{"orderIds":[{"stringValue":"0xord"}]}`))
+		case r.URL.Path == "/deb/Orders/0xord":
+			w.Write([]byte(`{"makerSrc":{"stringValue":"0xfff"},"receiverDst":{"stringValue":"TRecv"},"takeOfferWithMetadata":{"chainId":{"stringValue":"100000026"},"finalAmount":{"stringValue":"7000000"},"symbol":"USDT","decimals":6},"giveOfferWithMetadata":{"chainId":{"stringValue":"42161"}},"state":"Fulfilled","createdSrcEventMetadata":{"transactionHash":{"stringValue":"` + txW + `"}},"fulfilledDstEventMetadata":{"transactionHash":{"stringValue":"trontx"}}}`))
 		default:
 			w.WriteHeader(404)
 		}
 	}))
 	defer srv.Close()
-	LayerZeroAPI, WormholeAPI, AcrossAPI = srv.URL+"/lz", srv.URL+"/wh", srv.URL+"/across"
+	LayerZeroAPI, WormholeAPI, AcrossAPI, CircleAPI, DeBridgeAPI = srv.URL+"/lz", srv.URL+"/wh", srv.URL+"/across", srv.URL+"/circle", srv.URL+"/deb"
 	dir := filepath.Join(t.TempDir(), "run")
 	var log strings.Builder
 	rs, head, err := Run(context.Background(), []string{txA, txW, txL, "not-a-hash"}, dir, audit.StampOptions{}, "test", &log)
@@ -46,16 +52,22 @@ func TestLookup(t *testing.T) {
 		t.Fatalf("results %d head %q", len(rs), head)
 	}
 	a, w, l := rs[0].Hops, rs[1].Hops, rs[2].Hops
-	if len(a) != 1 || a[0].Bridge != "Across" || a[0].DstChain != "arbitrum" || a[0].To != "0xddd" || a[0].Amount != "523.053883" || a[0].Token != "USDC" || a[0].DstTx != "0xfill" {
+	if len(a) != 2 || a[1].Bridge != "Circle CCTP" || a[1].DstChain != "solana" || a[1].To != "SolMint" || a[1].Amount != "2.5" {
+		t.Errorf("cctp %+v", a)
+	}
+	if len(w) != 2 || w[1].Bridge != "deBridge" || w[1].SrcChain != "arbitrum" || w[1].DstChain != "tron" || w[1].To != "TRecv" || w[1].Amount != "7" || w[1].DstTx != "trontx" {
+		t.Errorf("debridge %+v", w)
+	}
+	if a[0].Bridge != "Across" || a[0].DstChain != "arbitrum" || a[0].To != "0xddd" || a[0].Amount != "523.053883" || a[0].Token != "USDC" || a[0].DstTx != "0xfill" {
 		t.Errorf("across %+v", a)
 	}
-	if len(w) != 1 || w[0].DstChain != "solana" || w[0].To != "SoLRecipient" || w[0].Amount != "1.5" || w[0].DstTx != "SolTx" || w[0].Direction != "out" {
+	if w[0].DstChain != "solana" || w[0].To != "SoLRecipient" || w[0].Amount != "1.5" || w[0].DstTx != "SolTx" || w[0].Direction != "out" {
 		t.Errorf("wormhole %+v", w)
 	}
 	if len(l) != 1 || l[0].App != "Stargate" || l[0].DstChain != "arbitrum" || l[0].DstTx != "0xdst" {
 		t.Errorf("layerzero %+v", l)
 	}
-	if rep, _ := audit.Verify(dir); !rep.OK() || rep.Responses != 9 {
+	if rep, _ := audit.Verify(dir); !rep.OK() || rep.Responses != 34 {
 		t.Errorf("audit %+v", rep)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "bridge.json")); err != nil {

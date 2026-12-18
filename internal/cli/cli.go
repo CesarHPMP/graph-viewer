@@ -763,7 +763,7 @@ func Bridge(prog string, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(txs) == 0 {
-		fmt.Fprintf(stderr, "usage: %s bridge [--audit FOLDER [--ots] [--tsa URL]] [--json] TXHASH...\n\nAsks the LayerZero, Wormhole and Across explorers where each transaction's\ncross-chain transfer went (or came from): the other chain, its transaction\nand, where given, the recipient.\n", prog)
+		fmt.Fprintf(stderr, "usage: %s bridge [--audit FOLDER [--ots] [--tsa URL]] [--json] TXHASH...\n\nAsks the LayerZero, Wormhole, Across, Circle CCTP and deBridge explorers where each transaction's\ncross-chain transfer went (or came from): the other chain, its transaction\nand, where given, the recipient.\n", prog)
 		return 2
 	}
 	if dir == "" && (st.OTS || st.TSA.URL != "") {
@@ -799,7 +799,7 @@ func Bridge(prog string, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "  source tx %s\n  destination tx %s\n  status %s, %s\n", h.SrcTx, firstNonEmpty(h.DstTx, "(not yet)"), h.Status, h.Time)
 		}
 		if len(r.Hops) == 0 {
-			fmt.Fprintf(stdout, "%s\n  no cross-chain transfer known to LayerZero, Wormhole or Across\n", r.Tx)
+			fmt.Fprintf(stdout, "%s\n  no cross-chain transfer known to LayerZero, Wormhole, Across, Circle CCTP or deBridge\n", r.Tx)
 		}
 	}
 	return 0
