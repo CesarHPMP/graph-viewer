@@ -1686,8 +1686,8 @@ initCapabilities().then((opened) => { if (!opened) restore().then((ok) => { if (
 let osintKeys = null;
 function osintTargets() {
   const ks = osintKeys || graph.nodes();
-  // addresses only: a 64-character hex value is a transaction
-  return ks.filter((k) => { if (!graph.hasNode(k)) return false; const v = graph.getNodeAttribute(k, 'd').label; return chainOf(v) && !/^[0-9a-f]{64}$/i.test(v); });
+  // addresses, and transaction hashes (searched for mentions only)
+  return ks.filter((k) => { if (!graph.hasNode(k)) return false; const v = graph.getNodeAttribute(k, 'd').label; return chainOf(v) || /^0x[0-9a-f]{64}$/i.test(v); });
 }
 function openOsint(keys) {
   if (blocked('run OSINT')) return;
@@ -1753,7 +1753,7 @@ function applyOsint(rows) {
   const H = rows[0], col = (h) => H.indexOf(h);
   const byValue = new Map();
   graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
-  const keep = ['osint_flags', 'ofac_entity', 'ofac_programs', 'balance', 'balance_unit', 'usdt_balance', 'tx_count', 'is_contract', 'etherscan_tag', 'owner_name', 'owner_category', 'owner_label', 'github_mentions', 'github_urls', 'chainabuse_reports', 'chainabuse_categories', 'osint_errors'];
+  const keep = ['osint_flags', 'ofac_entity', 'ofac_programs', 'balance', 'balance_unit', 'usdt_balance', 'tx_count', 'is_contract', 'etherscan_tag', 'owner_name', 'owner_category', 'owner_label', 'github_mentions', 'github_urls', 'chainabuse_reports', 'chainabuse_categories', 'mentions', 'mention_sources', 'mention_links', 'osint_errors'];
   let updated = 0, flagged = 0, sanctioned = 0;
   const before = [];
   for (let r = 1; r < rows.length; r++) {
@@ -1766,7 +1766,7 @@ function applyOsint(rows) {
     for (const h of keep) { const v = row[col(h)]; if (v !== undefined && v !== '' && v !== 'False' && !(h === 'balance_unit')) props.push([h === 'balance' ? 'balance (' + (row[col('balance_unit')] || '') + ')' : h, v, h]); }
     d.props = props;
     const flags = row[col('osint_flags')] || '', label = row[col('label')] || '';
-    if (/SANCTIONED|SCAM_REPORTS|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
+    if (/SANCTIONED|SCAM_REPORTS|MENTIONED|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
     if (/SANCTIONED/.test(flags)) { sanctioned++; if (!/OFAC/.test(d.notes || '')) d.notes = label + (d.notes ? ' · ' + d.notes : ''); }
     else if (label && !d.notes) d.notes = label;
   }

@@ -56,15 +56,20 @@ var Options = []crawl.Opt{
 	{Name: "--out", Kind: "str", Default: "osint.csv", Help: "One row per address: flags and findings (the viewer adds them to the entities)"},
 	{Name: "--json-out", Kind: "str", Default: "", Help: "Full findings as JSON (default: the --out name with .json)"},
 	{Name: "--limit", Kind: "int", Default: 300, Help: "Most addresses to look up"},
-	{Name: "--only", Kind: "list", Help: "Look up only these addresses (for example the ones selected in the viewer)"},
+	{Name: "--only", Kind: "list", Help: "Look up only these addresses or transaction hashes (for example the ones selected in the viewer)"},
+	{Name: "--txs", Kind: "list", Help: "Edges CSV(s) from a crawl: also search the web and forums for their transaction hashes"},
 	{Name: "--etherscan-key", Kind: "str", Help: "Etherscan API key, for Ethereum balances and contract checks"},
 	{Name: "--trongrid-key", Kind: "str", Help: "TronGrid API key (optional, faster)"},
 	{Name: "--github-token", Kind: "str", Help: "GitHub token, to search public code for each address (code search allows about 10 searches a minute)"},
 	{Name: "--chainabuse-key", Kind: "str", Help: "Chainabuse API key, to count scam reports (the free key allows 10 calls a month)"},
+	{Name: "--reddit-id", Kind: "str", Help: "Reddit app id (a free \"script\" app at reddit.com/prefs/apps), to search Reddit for mentions"},
+	{Name: "--reddit-secret", Kind: "str", Help: "Reddit app secret, with --reddit-id"},
+	{Name: "--web-search-key", Kind: "str", Help: "Brave Search or Tavily API key, to search the whole web for mentions"},
+	{Name: "--web-search", Kind: "str", Default: "brave", Choices: []string{"brave", "tavily"}, Help: "Which web search --web-search-key is for"},
 	{Name: "--chainabuse-limit", Kind: "int", Default: 5, Help: "Most addresses to check on Chainabuse (sanctioned and flagged addresses go first)"},
 	{Name: "--api-base", Kind: "str", Default: "blockstream", Help: "Bitcoin data source: blockstream, mempool, or a full Esplora URL"},
 	{Name: "--ofac-file", Kind: "str", Help: "Use this copy of OFAC's sdn.xml instead of downloading it"},
-	{Name: "--skip", Kind: "list", Help: "Sources to skip: ofac, balance, tags, cryptolabel, github, chainabuse"},
+	{Name: "--skip", Kind: "list", Help: "Sources to skip: ofac, balance, tags, cryptolabel, github, chainabuse, mentions (all of them), bitcointalk, hackernews, reddit, web"},
 	{Name: "--flag-balance-btc", Kind: "float", Default: 0.5, Help: "Flag HIGH_BALANCE above this many BTC"},
 	{Name: "--flag-balance-eth", Kind: "float", Default: 10.0, Help: "Flag HIGH_BALANCE above this many ETH"},
 	{Name: "--flag-balance-usdt", Kind: "float", Default: 10000.0, Help: "Flag HIGH_BALANCE above this many USDT (Tron)"},
@@ -80,7 +85,9 @@ const Desc = "Look up what is publicly known about a crawl's addresses: OFAC san
 
 // Config holds the options.
 type Config struct {
-	Nodes                      []string
+	Nodes, Txs                 []string
+	RedditID, RedditSecret     string
+	WebKey, WebProvider        string
 	Out, JSONOut               string
 	Limit                      int
 	Only                       []string
@@ -98,7 +105,8 @@ type Config struct {
 // ConfigFrom converts parsed options.
 func ConfigFrom(a crawl.Args) Config {
 	c := Config{
-		Nodes: a.List("--nodes"), Out: a.Str("--out"), JSONOut: a.Str("--json-out"), Limit: a.Int("--limit"), Only: a.List("--only"),
+		Nodes: a.List("--nodes"), Txs: a.List("--txs"), RedditID: a.Str("--reddit-id"), RedditSecret: a.Str("--reddit-secret"),
+		WebKey: a.Str("--web-search-key"), WebProvider: a.Str("--web-search"), Out: a.Str("--out"), JSONOut: a.Str("--json-out"), Limit: a.Int("--limit"), Only: a.List("--only"),
 		EtherscanKey: a.Str("--etherscan-key"), TronGridKey: a.Str("--trongrid-key"), GitHubToken: a.Str("--github-token"),
 		ChainabuseKey: a.Str("--chainabuse-key"), ChainabuseLimit: a.Int("--chainabuse-limit"), APIBase: a.Str("--api-base"),
 		OFACFile: a.Str("--ofac-file"), Skip: map[string]bool{},
@@ -116,7 +124,7 @@ func ConfigFrom(a crawl.Args) Config {
 
 // Secrets returns the keys to hide in logs.
 func (c Config) Secrets() []string {
-	return []string{c.EtherscanKey, c.TronGridKey, c.GitHubToken, c.ChainabuseKey}
+	return []string{c.EtherscanKey, c.TronGridKey, c.GitHubToken, c.ChainabuseKey, c.RedditSecret, c.WebKey}
 }
 
 // Finding is everything found about one address.
@@ -131,6 +139,7 @@ type Finding struct {
 	Owner      *labels.Entity `json:"cryptolabel,omitempty"`
 	GitHub     *GitHubHits    `json:"github,omitempty"`
 	Chainabuse *AbuseReports  `json:"chainabuse,omitempty"`
+	Mentions   *Mentions      `json:"mentions,omitempty"`
 	Errors     []string       `json:"errors,omitempty"`
 }
 
@@ -164,9 +173,12 @@ type AbuseReports struct {
 	Categories []string `json:"categories,omitempty"`
 }
 
-// ChainOf guesses an address's chain from its format.
+// ChainOf guesses an address's chain from its format; "tx" is a
+// transaction hash.
 func ChainOf(a string) string {
 	switch {
+	case txRe.MatchString(a):
+		return "tx"
 	case strings.HasPrefix(a, "0x") && len(a) == 42:
 		return "eth"
 	case strings.HasPrefix(a, "T") && len(a) == 34:
@@ -175,12 +187,16 @@ func ChainOf(a string) string {
 	return "btc"
 }
 
+var txRe = regexp.MustCompile(`^(0x)?[0-9a-fA-F]{64}$`)
+
 type runner struct {
-	cfg  Config
-	log  crawl.Log
-	hc   *http.Client
-	ctx  context.Context
-	ofac map[string][]Sanction
+	redditTok string
+	redditExp time.Time
+	cfg       Config
+	log       crawl.Log
+	hc        *http.Client
+	ctx       context.Context
+	ofac      map[string][]Sanction
 	// Etherscan blocks scraping at times; stop asking after the first refusal.
 	tagsRefused bool
 }
@@ -215,6 +231,12 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		}
 	}
 	items = items[:done]
+	if !cfg.Skip["mentions"] && stopErr == nil {
+		r.mentions(items)
+		if ctx.Err() != nil {
+			stopErr = ctx.Err()
+		}
+	}
 	lctx := ctx
 	if stopErr != nil {
 		lctx = context.Background()
@@ -272,9 +294,26 @@ func (r *runner) addresses() ([]*Finding, error) {
 			out = append(out, &Finding{Address: a, Chain: ch, Role: row.String("role")})
 		}
 	}
+	for _, p := range r.cfg.Txs {
+		_, rows, err := pycsv.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			h := strings.TrimSpace(row.String("tx_hash"))
+			if strings.HasPrefix(h, "0x") {
+				h = strings.ToLower(h)
+			}
+			if h == "" || seen[h] || !txRe.MatchString(h) || (len(only) > 0 && !only[h]) {
+				continue
+			}
+			seen[h] = true
+			out = append(out, &Finding{Address: h, Chain: "tx", Role: "TRANSACTION"})
+		}
+	}
 	for _, a := range r.cfg.Only { // selected addresses not in any nodes file
 		a = strings.TrimSpace(a)
-		if ChainOf(a) == "eth" {
+		if ChainOf(a) == "eth" || strings.HasPrefix(a, "0x") {
 			a = strings.ToLower(a)
 		}
 		if a != "" && !seen[a] {
@@ -406,6 +445,9 @@ func (r *runner) loadOFAC() error {
 // ---- per-address lookups ----------------------------------------------------
 
 func (r *runner) basic(f *Finding) {
+	if f.Chain == "tx" {
+		return // sanctions, balances and tags are about addresses
+	}
 	if r.ofac != nil {
 		f.Sanctions = r.ofac[f.Address]
 		if len(f.Sanctions) > 0 {
@@ -562,8 +604,9 @@ func (r *runner) tronBalance(f *Finding) error {
 func (r *runner) owners(ctx context.Context, items []*Finding) {
 	by := map[string][]string{}
 	for _, f := range items {
-		ch := map[string]string{"btc": "bitcoin", "eth": "ethereum", "tron": "tron"}[f.Chain]
-		by[ch] = append(by[ch], f.Address)
+		if ch := map[string]string{"btc": "bitcoin", "eth": "ethereum", "tron": "tron"}[f.Chain]; ch != "" {
+			by[ch] = append(by[ch], f.Address)
+		}
 	}
 	found := map[string]labels.Entity{}
 	for _, ch := range []string{"bitcoin", "ethereum", "tron"} {
@@ -623,7 +666,12 @@ func (r *runner) github(items []*Finding) {
 func (r *runner) chainabuse(items []*Finding) {
 	// The free key allows 10 calls a month: ask about the most interesting
 	// addresses first.
-	order := append([]*Finding(nil), items...)
+	var order []*Finding
+	for _, f := range items {
+		if f.Chain != "tx" {
+			order = append(order, f)
+		}
+	}
 	score := func(f *Finding) int {
 		s := 0
 		if len(f.Sanctions) > 0 {
@@ -634,6 +682,9 @@ func (r *runner) chainabuse(items []*Finding) {
 		}
 		if f.Role == "HUB_TERMINAL" {
 			s--
+		}
+		if f.Mentions != nil && f.Mentions.Total > 0 {
+			s += 3
 		}
 		return s
 	}
@@ -722,6 +773,9 @@ func (r *runner) flag(f *Finding) {
 	if f.GitHub != nil && f.GitHub.Total > 0 {
 		add("GITHUB_MENTIONS")
 	}
+	if f.Mentions != nil && f.Mentions.Total > 0 {
+		add("MENTIONED")
+	}
 	if b := f.Balance; b != nil {
 		if b.IsContract {
 			add("CONTRACT")
@@ -743,7 +797,7 @@ func (r *runner) flag(f *Finding) {
 func (f *Finding) Notable() bool {
 	for _, fl := range f.Flags {
 		switch fl {
-		case "SANCTIONED", "SCAM_REPORTS", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE":
+		case "SANCTIONED", "SCAM_REPORTS", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "MENTIONED", "HIGH_BALANCE":
 			return true
 		}
 	}
@@ -766,10 +820,13 @@ func (f *Finding) Summary() string {
 	} else if f.Owner != nil && f.Owner.Label != "" {
 		p = append(p, f.Owner.Label)
 	}
+	if f.Mentions != nil && f.Mentions.Total > 0 {
+		p = append(p, "mentioned: "+CountList(f.Mentions.Counts))
+	}
 	return strings.Join(p, " · ")
 }
 
-var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "osint_errors"}
+var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "osint_errors"}
 
 func (r *runner) write(items []*Finding) error {
 	var rows []*pycsv.Row
@@ -835,6 +892,19 @@ func (r *runner) write(items []*Finding) error {
 			set("chainabuse_reports", "")
 			set("chainabuse_categories", "")
 		}
+		if m := f.Mentions; m != nil {
+			set("mentions", int64(m.Total))
+			set("mention_sources", CountList(m.Counts))
+			var l []string
+			for _, it := range m.Items {
+				l = append(l, it.URL+" ("+it.Title+")")
+			}
+			set("mention_links", strings.Join(l, "\n"))
+		} else {
+			set("mentions", "")
+			set("mention_sources", "")
+			set("mention_links", "")
+		}
 		set("osint_errors", strings.Join(f.Errors, "; "))
 		rows = append(rows, row)
 	}
@@ -845,7 +915,7 @@ func (r *runner) write(items []*Finding) error {
 	for _, s := range []struct {
 		name string
 		on   bool
-	}{{"ofac", r.ofac != nil}, {"balance", !r.cfg.Skip["balance"]}, {"etherscan_tags", !r.cfg.Skip["tags"]}, {"cryptolabel", !r.cfg.Skip["cryptolabel"]}, {"github", r.cfg.GitHubToken != "" && !r.cfg.Skip["github"]}, {"chainabuse", r.cfg.ChainabuseKey != "" && !r.cfg.Skip["chainabuse"]}} {
+	}{{"ofac", r.ofac != nil}, {"balance", !r.cfg.Skip["balance"]}, {"etherscan_tags", !r.cfg.Skip["tags"]}, {"cryptolabel", !r.cfg.Skip["cryptolabel"]}, {"github", r.cfg.GitHubToken != "" && !r.cfg.Skip["github"]}, {"chainabuse", r.cfg.ChainabuseKey != "" && !r.cfg.Skip["chainabuse"]}, {"mentions", !r.cfg.Skip["mentions"]}} {
 		if s.on {
 			sources = append(sources, s.name)
 		}
@@ -867,7 +937,7 @@ func (r *runner) write(items []*Finding) error {
 		}
 	}
 	var parts []string
-	for _, k := range []string{"SANCTIONED", "SCAM_REPORTS", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE", "EMPTIED", "CONTRACT", "HUB"} {
+	for _, k := range []string{"SANCTIONED", "SCAM_REPORTS", "MENTIONED", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE", "EMPTIED", "CONTRACT", "HUB"} {
 		if counts[k] > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d", k, counts[k]))
 		}

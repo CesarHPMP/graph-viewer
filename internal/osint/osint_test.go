@@ -34,6 +34,14 @@ func TestRun(t *testing.T) {
 			w.Write([]byte(`{"data":[{"balance":2000000,"trc20":[{"` + usdtTron + `":"25000000000"}]}]}`))
 		case strings.HasPrefix(p, "/labels/address/tron/"):
 			w.Write([]byte(`{"entity":{"name":"Binance","readableCategory":"Exchange"},"labels":[{"readableType":"Hot Wallet"}]}`))
+		case p == "/ninja/posts":
+			if r.URL.Query().Get("content") == "1BadBtc" {
+				w.Write([]byte(`{"result":"success","data":{"total_results":3,"posts":[{"post_id":9,"topic_id":7,"author":"victim","title":"<b>Scam</b> campaign","date":"2024-01-01"}]}}`))
+			} else {
+				w.Write([]byte(`{"result":"success","data":{"total_results":0,"posts":[]}}`))
+			}
+		case p == "/hn/search":
+			w.Write([]byte(`{"nbHits":0,"hits":[]}`))
 		case strings.HasPrefix(p, "/labels/"):
 			w.Write([]byte(`{"entity":{"name":"Unknown"},"labels":[]}`))
 		default:
@@ -41,7 +49,7 @@ func TestRun(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	OFACURL, TronGridAPI = srv.URL+"/sdn.xml", srv.URL
+	OFACURL, TronGridAPI, NinjasticAPI, HNAPI = srv.URL+"/sdn.xml", srv.URL, srv.URL+"/ninja", srv.URL+"/hn"
 	old := labels.APIBase
 	labels.APIBase = srv.URL + "/labels"
 	defer func() { labels.APIBase = old }()
@@ -49,7 +57,9 @@ func TestRun(t *testing.T) {
 	dir := t.TempDir()
 	nodes := filepath.Join(dir, "n.csv")
 	os.WriteFile(nodes, []byte("address,role\n1BadBtc,SEED\n0xABCDEF0000000000000000000000000000000001,PATH\nTJRabPrwbZy45sbavfcjinPJC18kjpRTv8,HUB_TERMINAL\n"), 0o644)
-	cfg := Config{Nodes: []string{nodes}, Out: filepath.Join(dir, "o.csv"), JSONOut: filepath.Join(dir, "o.json"), Limit: 10,
+	edges := filepath.Join(dir, "e.csv")
+	os.WriteFile(edges, []byte("tx_hash,from,to\n"+strings.Repeat("ab", 32)+",1BadBtc,x\n"), 0o644)
+	cfg := Config{Nodes: []string{nodes}, Txs: []string{edges}, Out: filepath.Join(dir, "o.csv"), JSONOut: filepath.Join(dir, "o.json"), Limit: 10,
 		APIBase: srv.URL + "/esplora", Skip: map[string]bool{"tags": true}, FlagBTC: 0.5, FlagETH: 10, FlagUSDT: 10000}
 	var out, errb bytes.Buffer
 	if err := Run(context.Background(), cfg, crawl.Log{Out: &out, Err: &errb}); err != nil {
@@ -62,7 +72,8 @@ func TestRun(t *testing.T) {
 	for _, f := range res.Results {
 		got[f.Address] = f
 	}
-	if f := got["1BadBtc"]; len(f.Sanctions) != 1 || f.Sanctions[0].Name != "BAD ACTOR" || strings.Join(f.Flags, " ") != "SANCTIONED EMPTIED" {
+	if f := got["1BadBtc"]; len(f.Sanctions) != 1 || f.Sanctions[0].Name != "BAD ACTOR" || strings.Join(f.Flags, " ") != "SANCTIONED MENTIONED EMPTIED" ||
+		f.Mentions.Total != 3 || f.Mentions.Items[0].URL != "https://bitcointalk.org/index.php?topic=7.msg9#msg9" || f.Mentions.Items[0].Title != "Scam campaign" {
 		t.Fatalf("btc: %+v", f)
 	}
 	if f := got["0xabcdef0000000000000000000000000000000001"]; len(f.Sanctions) != 1 {
@@ -70,6 +81,9 @@ func TestRun(t *testing.T) {
 	}
 	if f := got["TJRabPrwbZy45sbavfcjinPJC18kjpRTv8"]; f.Balance == nil || f.Balance.USDT != 25000 || strings.Join(f.Flags, " ") != "EXCHANGE HIGH_BALANCE HUB" || f.Summary() != "Binance" {
 		t.Fatalf("tron: %+v %v", f, f.Balance)
+	}
+	if f := got[strings.Repeat("ab", 32)]; f.Chain != "tx" || f.Mentions == nil || f.Balance != nil {
+		t.Fatalf("tx: %+v", f)
 	}
 	csv, _ := os.ReadFile(cfg.Out)
 	if !strings.Contains(string(csv), "OFAC SANCTIONED: BAD ACTOR") || strings.Contains(string(csv), "X123") {

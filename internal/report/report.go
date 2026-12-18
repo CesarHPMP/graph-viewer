@@ -81,6 +81,16 @@ func loadOSINT(dir string) []osintRow {
 		if f.Owner != nil {
 			det = append(det, "CryptoLabel: "+strings.TrimSpace(f.Owner.Name+" "+f.Owner.Label))
 		}
+		if m := f.Mentions; m != nil && m.Total > 0 {
+			var l []string
+			for i, it := range m.Items {
+				if i == 3 {
+					break
+				}
+				l = append(l, it.URL)
+			}
+			det = append(det, fmt.Sprintf("Menções públicas: %d (%s): %s", m.Total, osint.CountList(m.Counts), strings.Join(l, " ")))
+		}
 		if f.GitHub != nil && f.GitHub.Total > 0 {
 			det = append(det, fmt.Sprintf("GitHub: citado em %d arquivo(s) de código público", f.GitHub.Total))
 		}
@@ -335,7 +345,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	if len(osintRows) > 0 && len(osintRows[0]) > 0 {
 		w(`<h2>5-A. Achados de fontes abertas (OSINT)</h2>
 <p class="small">Endereços com achados relevantes. As fontes são públicas e as respostas brutas estão preservadas como evidência e registradas acima. Associações de titularidade (CryptoLabel, Etherscan) são indícios de terceiros e devem ser confirmadas por outros meios; a correspondência na lista SDN da OFAC é exata.</p>
-<table><tr><th>Endereço</th><th>Rede</th><th>Sinalizações</th><th>Achados</th></tr>`)
+<table><tr><th>Endereço ou transação</th><th>Rede</th><th>Sinalizações</th><th>Achados</th></tr>`)
 		for _, o := range osintRows[0] {
 			w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(o.Address), h(o.Chain), h(o.Flags), h(o.Detail))
 		}
