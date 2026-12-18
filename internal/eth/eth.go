@@ -55,6 +55,7 @@ type Config struct {
 	Internal     bool
 	LookupLabels bool
 	LookupLimit  int
+	Identify     bool // --identify-contracts
 	Net          Network     // resolved from NetworkName by Run
 	Tokens       TokenFilter // resolved from TokensSpec by Run
 }
@@ -332,6 +333,7 @@ type crawler struct {
 	unfinished  string // address being expanded when the run was stopped
 	exclude     map[string]bool
 	entities    map[string]labels.Entity
+	contracts   map[string][2]string // address -> verified name, kind
 }
 
 func (k *crawler) visit(a string) {
@@ -808,10 +810,61 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 			k.entities = labels.Lookup(lctx, "ethereum", k.nodeOrder, cfg.LookupLimit, cfg.Transport, log)
 		}
 	}
+	if cfg.Identify {
+		k.identify(stopped)
+	}
 	if err := k.write(); err != nil {
 		return err
 	}
 	return crawlErr
+}
+
+// identify asks Etherscan for the verified name of each contract node and
+// classifies it. Proxies are followed to their implementation's name.
+func (k *crawler) identify(stopped bool) {
+	k.contracts = map[string][2]string{}
+	c := *k.c
+	if stopped {
+		c.ctx = context.Background()
+	}
+	name := func(addr string) (string, string) {
+		data, err := c.get(url.Values{"module": {"contract"}, "action": {"getsourcecode"}, "address": {addr}})
+		crawl.Sleep(c.ctx, c.sleep)
+		if err != nil || data["status"] != "1" {
+			return "", ""
+		}
+		res, _ := data["result"].([]any)
+		if len(res) == 0 {
+			return "", ""
+		}
+		m, _ := res[0].(map[string]any)
+		n, _ := m["ContractName"].(string)
+		impl, _ := m["Implementation"].(string)
+		return n, impl
+	}
+	n := 0
+	for _, a := range k.nodeOrder {
+		if b, _ := k.nodes[a].IsContract.(bool); !b {
+			continue
+		}
+		nm, impl := name(a)
+		if impl != "" && !strings.EqualFold(impl, a) {
+			if in, _ := name(impl); in != "" {
+				nm = in
+			}
+		}
+		if nm == "" {
+			nm = "(not verified)"
+			k.contracts[a] = [2]string{nm, "CONTRACT"}
+		} else {
+			k.contracts[a] = [2]string{nm, crawl.ContractKind(nm)}
+		}
+		n++
+		if kd := k.contracts[a][1]; kd != "CONTRACT" && kd != "TOKEN" {
+			k.log.Printf("  [contracts] %s is %s (%s)", a, nm, kd)
+		}
+	}
+	k.log.Printf("  [contracts] identified %d contract(s)", n)
 }
 
 func (k *crawler) write() error {
@@ -852,6 +905,9 @@ func (k *crawler) write() error {
 	if cfg.LookupLabels {
 		nodeFields = append(nodeFields, "entity_name", "entity_category", "entity_label", "entity_source")
 	}
+	if cfg.Identify {
+		nodeFields = append(nodeFields, "contract_name", "contract_kind")
+	}
 	nrows := make([]*pycsv.Row, 0, len(k.nodeOrder))
 	inWin, hubs, paths, seeds := 0, 0, 0, 0
 	for _, a := range k.nodeOrder {
@@ -870,6 +926,10 @@ func (k *crawler) write() error {
 			r.Set("entity_category", e.Category)
 			r.Set("entity_label", e.Label)
 			r.Set("entity_source", e.Source)
+		}
+		if k.cfg.Identify {
+			r.Set("contract_name", k.contracts[a][0])
+			r.Set("contract_kind", k.contracts[a][1])
 		}
 		nrows = append(nrows, r)
 		switch n.Role {
@@ -932,6 +992,7 @@ var Options = []crawl.Opt{
 	{Name: "--network", Kind: "str", Default: "ethereum", Help: "EVM network to crawl through Etherscan: ethereum, bsc, polygon, arbitrum, optimism, base, avalanche, linea, scroll, zksync, or a chain id (a free API key may not cover every network)"},
 	{Name: "--tokens", Kind: "list", Help: "Also follow ERC-20 transfers: 'all', or tokens by symbol (USDT USDC DAI WETH, official contracts only) or contract address"},
 	{Name: "--internal", Kind: "flag", Help: "Also follow internal transfers (value moved by contracts)"},
+	{Name: "--identify-contracts", Kind: "flag", Help: "After the crawl, ask Etherscan for the verified name of every contract found and classify it as SWAP (router, DEX), BRIDGE (funds leave for another chain), MIXER, TOKEN or CONTRACT; adds contract_name and contract_kind to the nodes file"},
 	{Name: "--lookup-labels", Kind: "flag", Help: "After the crawl, look the addresses up in CryptoLabel's free database of known owners (exchanges, services…). This sends the addresses to cryptolabel.io; 1,000 lookups a day without a key (GV_CRYPTOLABEL_KEY)"},
 	{Name: "--lookup-limit", Kind: "int", Default: 200, Help: "Most addresses to look up with --lookup-labels"},
 	{Name: "--audit", Kind: "str", Help: "Folder for a forensic audit log: a hash-chained record of every step and API call, the raw responses, and SHA-256 of every input and output file"},
@@ -950,7 +1011,7 @@ func ConfigFrom(a crawl.Args) Config {
 		TerminalMode: a.Str("--terminal-mode"), ResumeFromNodes: a.Str("--resume-from-nodes"), ResumeFromEdges: a.Str("--resume-from-edges"), ResumeUnexpanded: a.Flag("--resume-unexpanded"),
 		ReexpandHubs: a.Flag("--reexpand-hubs"), LabelCSV: a.Str("--label-csv"),
 		NetworkName: a.Str("--network"), TokensSpec: strings.Join(a.List("--tokens"), ","), Internal: a.Flag("--internal"),
-		LookupLabels: a.Flag("--lookup-labels"), LookupLimit: a.Int("--lookup-limit"),
+		LookupLabels: a.Flag("--lookup-labels"), LookupLimit: a.Int("--lookup-limit"), Identify: a.Flag("--identify-contracts"),
 	}
 }
 

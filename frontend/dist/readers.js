@@ -451,6 +451,10 @@
         const owner = (en >= 0 && rows[r][en]) || (el >= 0 && rows[r][el]) || '';
         // (the entity keeps its address as its value; the owner is its label)
         if (owner && !n.csvLabel) n.csvLabel = owner + (el >= 0 && rows[r][el] && rows[r][el] !== owner ? ' (' + rows[r][el] + ')' : '');
+        // --identify-contracts: name swaps, bridges and mixers.
+        const ck = H.indexOf('contract_kind'), cn = H.indexOf('contract_name');
+        const kind = ck >= 0 ? rows[r][ck] : '';
+        if (kind && kind !== 'CONTRACT' && kind !== 'TOKEN') n.csvLabel = (n.csvLabel ? n.csvLabel + ' · ' : '') + kind + ': ' + (rows[r][cn] || '');
         header.forEach((h, i) => { if (i !== m.id && i !== m.label && rows[r][i] !== '' && rows[r][i] !== undefined) n.props.push([h, rows[r][i], h]); });
       }
     }

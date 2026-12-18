@@ -107,6 +107,23 @@ empty on token rows. Without them, the output is exactly the Python
 crawler's. In the app these are under the Ethereum chain, with USDT, USDC
 and internal transfers on by default.
 
+### Swaps, bridges and mixers
+
+`--identify-contracts` (Ethereum and Tron; on by default in the app) asks
+Etherscan or TronGrid for the verified name of every contract the crawl
+reached, following proxies to their implementation, and classifies it:
+
+| Kind | Meaning | Examples of names |
+| --- | --- | --- |
+| SWAP | Funds were exchanged for another asset | UniversalRouter, AggregationRouterV6, SunswapV2Router02 |
+| BRIDGE | Funds left for another chain: look for the matching deposit there by amount and time | L1StandardBridge, OptimismPortal, SpokePool |
+| MIXER | Funds went into a mixer | TornadoCashETH |
+| TOKEN | A token contract | TetherToken, FiatTokenV2_2 |
+
+The nodes file gets `contract_name` and `contract_kind`, and the viewer shows
+the kind in the entity's label. The kind comes from the contract's own name,
+so it is a strong hint, not proof.
+
 ### Bitcoin analysis: CoinJoins, clusters, likely change
 
 `--analyze` adds what commercial tracing tools are built on, using only the
@@ -207,6 +224,13 @@ graph-viewer tags list               # every pack with its SHA-256
 - **OSINT:** the library is an OSINT source (on by default, `--skip library`
   to turn it off). Matches add the flags ABUSE (scams, hacks, sanctions),
   MIXER, DEFI, EXCHANGE or NAMED, and `tag_*` columns.
+
+**Likely exchange deposit addresses.** When the graph has entities tagged as
+an exchange (by the library or OSINT), the Tags dialog also finds addresses
+whose every outgoing link goes to one exchange and that received funds from
+outside it: these are probably that exchange's deposit addresses, which is
+where a court order to the exchange gets results. They are marked as a guess
+(`likely_deposit_of` and an `inference` note), not as a tag.
 
 Public tags are only as good as their source: each tag says where it came
 from and when, so check it before relying on it.

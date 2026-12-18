@@ -64,6 +64,7 @@ type Config struct {
 	NoTRX              bool
 	LabelCSV           string
 	LookupLabels       bool
+	Identify           bool
 	LookupLimit        int
 	Transport          http.RoundTripper
 }
@@ -87,6 +88,7 @@ var Options = []crawl.Opt{
 	{Name: "--tokens", Kind: "list", Help: "TRC-20 tokens to follow: USDT (default), USDC, USDD, contract addresses, 'all', or 'none'"},
 	{Name: "--no-trx", Kind: "flag", Help: "Don't follow plain TRX transfers"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
+	{Name: "--identify-contracts", Kind: "flag", Help: "After the crawl, ask TronGrid which addresses are contracts and their names, and classify them as SWAP, BRIDGE, MIXER, TOKEN or CONTRACT (up to 300 addresses; adds is_contract, contract_name and contract_kind)"},
 	{Name: "--lookup-labels", Kind: "flag", Help: "After the crawl, look the addresses up in CryptoLabel's free database of known owners (exchanges, services…). This sends the addresses to cryptolabel.io; 1,000 lookups a day without a key (GV_CRYPTOLABEL_KEY)"},
 	{Name: "--lookup-limit", Kind: "int", Default: 200, Help: "Most addresses to look up with --lookup-labels"},
 	{Name: "--audit", Kind: "str", Help: "Folder for a forensic audit log: a hash-chained record of every step and API call, the raw responses, and SHA-256 of every input and output file"},
@@ -103,7 +105,7 @@ func ConfigFrom(a crawl.Args) Config {
 		WindowDays: int64(a.Int("--window-days")), Direction: a.Str("--direction"), AnchorDate: a.Str("--anchor-date"),
 		StartDate: a.Str("--start-date"), HubFanoutThreshold: a.Int("--hub-fanout-threshold"), MaxPages: a.Int("--max-pages"),
 		Tokens: a.List("--tokens"), NoTRX: a.Flag("--no-trx"), LabelCSV: a.Str("--label-csv"),
-		LookupLabels: a.Flag("--lookup-labels"), LookupLimit: a.Int("--lookup-limit"),
+		LookupLabels: a.Flag("--lookup-labels"), LookupLimit: a.Int("--lookup-limit"), Identify: a.Flag("--identify-contracts"),
 	}
 }
 
@@ -406,6 +408,8 @@ type crawler struct {
 	rows      []*pycsv.Row
 	cache     map[string]fetched
 	entities  map[string]labels.Entity
+	named     map[string][2]string // contract address -> name, kind
+	idDone    map[string]bool      // addresses asked about
 }
 
 type fetched struct {
@@ -706,6 +710,9 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		}
 		k.entities = labels.Lookup(lctx, "tron", k.order, cfg.LookupLimit, cfg.Transport, log)
 	}
+	if cfg.Identify {
+		k.identify(stopped)
+	}
 	if err := k.write(); err != nil {
 		return err
 	}
@@ -739,12 +746,20 @@ func (k *crawler) write() error {
 	if k.cfg.LookupLabels {
 		nf = append(nf, "entity_name", "entity_category", "entity_label", "entity_source")
 	}
+	if k.cfg.Identify {
+		nf = append(nf, "contract_name", "contract_kind")
+	}
 	var nrows []*pycsv.Row
 	hubs, unchecked := 0, 0
 	for _, a := range k.order {
 		n := k.nodes[a]
 		r := pycsv.NewRow()
-		for i, v := range []pycsv.Value{n.addr, n.role, n.depth, n.receivedAt, nil, n.hubReason, n.senders, n.recipients} {
+		var isC pycsv.Value // unknown unless asked
+		if k.idDone[a] {
+			_, ok := k.named[a]
+			isC = ok
+		}
+		for i, v := range []pycsv.Value{n.addr, n.role, n.depth, n.receivedAt, isC, n.hubReason, n.senders, n.recipients} {
 			r.Set(nf[i], v)
 		}
 		if len(labels) > 0 {
@@ -757,6 +772,10 @@ func (k *crawler) write() error {
 			r.Set("entity_category", e.Category)
 			r.Set("entity_label", e.Label)
 			r.Set("entity_source", e.Source)
+		}
+		if k.cfg.Identify {
+			r.Set("contract_name", k.named[a][0])
+			r.Set("contract_kind", k.named[a][1])
 		}
 		nrows = append(nrows, r)
 		if n.role == "HUB_TERMINAL" {
@@ -792,4 +811,43 @@ func maxF(a, b float64) float64 {
 		return a
 	}
 	return b
+}
+
+// identify asks TronGrid which addresses are contracts, and their names.
+func (k *crawler) identify(stopped bool) {
+	k.named, k.idDone = map[string][2]string{}, map[string]bool{}
+	c := *k.c
+	if stopped {
+		c.ctx = context.Background()
+	}
+	n := 0
+	for i, a := range k.order {
+		if i >= 300 {
+			k.log.Errorf("  [contracts] checked the first 300 addresses only")
+			break
+		}
+		d, err := c.get("/wallet/getcontract", url.Values{"value": {a}, "visible": {"true"}})
+		crawl.Sleep(c.ctx, c.sleep)
+		if err != nil {
+			if c.ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		k.idDone[a] = true
+		if _, ok := d["contract_address"]; !ok {
+			continue
+		}
+		name, _ := d["name"].(string)
+		kind := crawl.ContractKind(name)
+		if name == "" {
+			name, kind = "(no name)", "CONTRACT"
+		}
+		k.named[a] = [2]string{name, kind}
+		n++
+		if kind != "CONTRACT" && kind != "TOKEN" {
+			k.log.Printf("  [contracts] %s is %s (%s)", a, name, kind)
+		}
+	}
+	k.log.Printf("  [contracts] %d contract(s) among the addresses", n)
 }

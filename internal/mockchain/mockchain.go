@@ -263,6 +263,10 @@ func (w *ETH) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			code = "0x"
 		}
 		send(map[string]any{"jsonrpc": "2.0", "id": 1, "result": code})
+	case "contract/getsourcecode":
+		names := map[string][2]string{EC: {"TransparentUpgradeableProxy", "0x1111000000000000000000000000000000000001"}, "0x1111000000000000000000000000000000000001": {"UniversalRouter", ""}}
+		n := names[addr]
+		send(map[string]any{"status": "1", "message": "OK", "result": []any{map[string]any{"ContractName": n[0], "Implementation": n[1], "Proxy": map[bool]string{true: "1", false: "0"}[n[1] != ""]}}})
 	case "account/txlist":
 		var all []etx
 		for _, x := range w.txs {

@@ -1460,6 +1460,7 @@ function crawlArgs(dir) {
   if (chain === 'btc' && $('cSrc').value !== 'blockstream') A.push('--api-base', $('cSrc').value);
   if (chain === 'btc' && $('cAnalyze').checked) A.push('--analyze');
   if ($('cLookup').checked) A.push('--lookup-labels');
+  if (chain !== 'btc' && $('cIdent').checked) A.push('--identify-contracts');
   const ex = v('cExclude').split(/[\s,]+/).filter(Boolean); if (ex.length) A.push('--exclude', ...ex);
   const pre = dir ? dir + '/' : '';
   A.push('--out', pre + chain + '_graph.csv', '--nodes-out', pre + chain + '_nodes_out.csv');
@@ -1479,6 +1480,7 @@ function updateCmd() {
   $('cTronRow').style.display = chain === 'tron' ? '' : 'none';
   $('cSrcRow').style.display = chain === 'btc' ? '' : 'none';
   $('cAnalyzeRow').style.display = chain === 'btc' ? '' : 'none';
+  $('cIdentRow').style.display = chain === 'btc' ? 'none' : '';
   $('cResumeRow').style.display = lastRun && lastRun.chain === chain && chain !== 'tron' ? '' : 'none';
   const args = crawlArgs(null).map((a) => (a === '__KEY__' ? (chain === 'tron' ? '"$TRONGRID_KEY"' : '"$ETHERSCAN_KEY"') : shq(a)));
   $('cCmd').textContent = 'graph-viewer ' + chain + ' ' + args.join(' ');
@@ -1493,6 +1495,7 @@ function openCrawler(chain, seed) {
   $('cSrc').value = store.get('btcSrc', 'blockstream');
   $('cAnalyze').checked = store.get('btcAnalyze', '1') === '1';
   $('cLookup').checked = store.get('lookupLabels', '0') === '1';
+  $('cIdent').checked = store.get('identContracts', '1') === '1';
   $('cRemember').checked = !!store.get('ethKey', '');
   $('cTronRemember').checked = !!store.get('tronKey', '');
   $('cAddRow').style.display = graph && graph.order ? '' : 'none';
@@ -1543,6 +1546,7 @@ async function runCrawler() {
   store.set('btcSrc', $('cSrc').value);
   store.set('btcAnalyze', $('cAnalyze').checked ? '1' : '0');
   store.set('lookupLabels', $('cLookup').checked ? '1' : '0');
+  store.set('identContracts', $('cIdent').checked ? '1' : '0');
   $('cLog').textContent = '';
   const setRun = (on) => { $('cRun').textContent = on ? 'Stop' : 'Run crawler'; $('cRun').classList.toggle('danger', on); };
   try {
@@ -1785,7 +1789,34 @@ function applyOsint(rows) {
 // ---------- tag library ----------
 // Who an address belongs to, from the local library of TagPacks. Matching
 // happens in the desktop app; nothing is sent anywhere.
-let tagMatches = new Map();
+let tagMatches = new Map(), depositGuesses = new Map();
+// The exchange an entity belongs to, from library tags or OSINT owner data.
+function exchangeOf(k) {
+  const d = graph.getNodeAttribute(k, 'd');
+  const ts = tagMatches.get(d.label) || [];
+  const t = ts.find((x) => /exchange/i.test(x.category));
+  if (t) return (t.actor || t.label.split(/\s/)[0]).toLowerCase();
+  const p = (key) => (d.props.find((x) => (x[2] || x[0]) === key) || [])[1] || '';
+  if (/exchange/i.test(p('owner_category')) && p('owner_name')) return p('owner_name').toLowerCase();
+  if (/exchange/i.test(p('tag_category'))) return p('tag_label').split(/\s/)[0].toLowerCase();
+  return '';
+}
+// Likely deposit addresses: every outgoing link goes to one exchange, and
+// funds came in from outside it. A rule of thumb, not proof.
+function findDeposits() {
+  const ex = new Map();
+  graph.forEachNode((k) => { const e = exchangeOf(k); if (e) ex.set(k, e); });
+  const out = new Map();
+  if (!ex.size) return out;
+  graph.forEachNode((k, a) => {
+    if (ex.has(k) || !chainOf(a.d.label)) return;
+    let target = null, ok = true, outs = 0, ins = 0;
+    graph.forEachOutNeighbor(k, (t) => { outs++; const e = ex.get(t); if (!e || (target && e !== target)) ok = false; else target = e; });
+    graph.forEachInNeighbor(k, (s2) => { if (!ex.has(s2)) ins++; });
+    if (ok && outs && ins && target) out.set(k, target);
+  });
+  return out;
+}
 const tagCurrency = (v) => ({ eth: 'ETH', tron: 'TRX', btc: 'BTC' })[chainOf(v)] || '';
 function tagLine(t) {
   const what = [t.category, t.abuse].filter(Boolean).join(', ');
@@ -1815,8 +1846,10 @@ async function tagCheckGraph() {
   try { m = await GV.app.TagsMatch(vals); } catch (e) { $('tMatch').textContent = String(e.message || e); return; }
   tagMatches = new Map(Object.entries(m));
   const n = tagMatches.size;
-  $('tMatch').textContent = !vals.length ? 'This graph has no addresses.' : n ? `${fmt(n)} of ${fmt(vals.length)} addresses are in the library.` : `None of the ${fmt(vals.length)} addresses are in the library.`;
-  $('tApply').disabled = !n;
+  depositGuesses = findDeposits();
+  $('tMatch').textContent = (!vals.length ? 'This graph has no addresses.' : n ? `${fmt(n)} of ${fmt(vals.length)} addresses are in the library.` : `None of the ${fmt(vals.length)} addresses are in the library.`)
+    + (depositGuesses.size ? ` ${depositGuesses.size === 1 ? 'One more looks like an exchange deposit address: everything it sends' : fmt(depositGuesses.size) + ' more look like exchange deposit addresses: everything each sends'} goes to one exchange. That is a guess, and is marked as one.` : '');
+  $('tApply').disabled = !n && !depositGuesses.size;
 }
 function tagMineList() {
   const rows = [];
@@ -1876,10 +1909,19 @@ $('tApply').onclick = (ev) => {
     if (!d.notes) d.notes = (ts[0].label || ts[0].category) + (ts[0].category && ts[0].label ? ' (' + ts[0].category + ')' : '');
     n++;
   }
+  for (const [k, exn] of depositGuesses) {
+    if (!graph.hasNode(k)) continue;
+    const d = graph.getNodeAttribute(k, 'd');
+    before.push([k, JSON.parse(JSON.stringify(d))]);
+    d.props = d.props.filter((p) => !['likely_deposit_of', 'inference'].includes(p[2] || p[0]));
+    d.props.push(['likely_deposit_of', exn, 'likely_deposit_of'], ['inference', 'Guess: every outgoing link goes to ' + exn + ', which is tagged as an exchange. Confirm with the exchange before relying on it.', 'inference']);
+    if (!d.notes) d.notes = 'Likely ' + exn + ' deposit (guess)';
+    n++;
+  }
   searchIndex = null;
   pushUndo('Tags from the library', () => { for (const [k, d] of before) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
   applyFilters(); refresh(); scheduleSave();
-  step('tags applied', { entities: n, values: [...tagMatches.keys()].slice(0, 500) });
+  step('tags applied', { entities: n, values: [...tagMatches.keys()].slice(0, 500), likely_deposits: [...depositGuesses].map(([k, e]) => [graph.hasNode(k) ? graph.getNodeAttribute(k, 'd').label : k, e]) });
   toast(`Tags added to ${fmt(n)} entities`);
   if (selected) renderDetails(selected);
 };
