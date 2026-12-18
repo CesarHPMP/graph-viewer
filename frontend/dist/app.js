@@ -45,7 +45,16 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', onTheme);
 const shorten = (s) => (s.length > 26 ? s.slice(0, 10) + '…' + s.slice(-6) : s);
 const typeName = (t) => (meta.types[t] && meta.types[t].name) || String(t).replace(/^maltego\./, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
 const display = (d) => (d.notes ? d.notes + ' · ' + shorten(d.label) : shorten(d.label));
-const refresh = () => renderer && renderer.refresh({ skipIndexation: true });
+// The drawing controls, read when they change rather than for every link on every frame.
+let view = {};
+function readView() {
+  view = {
+    labels: $('showLabels').checked, edges: $('showEdges').checked, mode: $('edgeLabelMode').value,
+    width: $('widthAmt').checked && !$('widthAmtL').hidden,
+  };
+}
+const refresh = () => { readView(); if (renderer) renderer.refresh({ skipIndexation: true }); };
+readView();
 function busy(text) { const b = $('busy'); b.textContent = text || ''; b.classList.toggle('on', !!text); }
 function toast(text) { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2800); }
 function colorFor(t) {
@@ -483,7 +492,7 @@ function nodeReducer(k, a) {
     else { r.color = T.dim; r.label = ''; r.zIndex = 0; }
     return r;
   }
-  if (!$('showLabels').checked) r.label = '';
+  if (!view.labels) r.label = '';
   if (k === linkFrom) { r.highlighted = true; r.forceLabel = true; r.color = T.acc; r.label = a.label; return r; }
   if (!focusSet && labelSet && r.label) { if (labelSet.has(k)) r.forceLabel = true; else r.label = ''; }
   if (focusSet) {
@@ -496,7 +505,7 @@ function nodeReducer(k, a) {
 function edgeReducer(k, a) {
   const [s, t] = graph.extremities(k);
   if (hiddenNodes.has(s) || hiddenNodes.has(t) || hiddenEdges.has(a.pdup || k)) return { ...a, hidden: true };
-  const mode = $('edgeLabelMode').value;
+  const mode = view.mode;
   if (pathEdges) {
     if (pathEdges.has(k)) return { ...a, color: T.acc, size: 3.5, zIndex: 2, label: mode === 'off' ? '' : a.pn ? a.plabel : a.dlabel === 'link' ? '' : a.dlabel };
     if (graph.size > 3000 || a.pdup) return { ...a, hidden: true };
@@ -506,19 +515,19 @@ function edgeReducer(k, a) {
   if (a.pdup) return { ...a, hidden: true };
   const lab = a.pn ? a.plabel : a.dlabel === 'link' ? '' : a.dlabel;
   if (a.pn) a = { ...a, size: Math.min(6, 1 + Math.log2(a.pn)) };
-  if (a.w && $('widthAmt').checked && !$('widthAmtL').hidden) a = { ...a, size: a.w };
+  if (a.w && view.width) a = { ...a, size: a.w };
   const active = hovered || selected;
   if (active) {
     if (s === active || t === active) {
-      const wide = a.pn || (a.w && $('widthAmt').checked && !$('widthAmtL').hidden);
+      const wide = a.pn || (a.w && view.width);
       const size = wide ? a.size + 0.6 : activeDeg > 60 ? 0.8 : 1.6;
       const showLabel = mode !== 'off' && (activeDeg <= 40 || a.pn);
       return { ...a, color: T.edgeHi, size, zIndex: 1, label: showLabel ? lab : '' };
     }
-    if (!$('showEdges').checked || graph.size > 3000) return { ...a, hidden: true };
+    if (!view.edges || graph.size > 3000) return { ...a, hidden: true };
     return { ...a, color: T.dim, label: '' };
   }
-  if (!$('showEdges').checked) return { ...a, hidden: true };
+  if (!view.edges) return { ...a, hidden: true };
   return { ...a, color: a.note ? T.edgeHi : T.edge, size: a.note ? 2 : a.size, label: mode === 'always' || (a.note && mode !== 'off') ? lab : '' };
 }
 
@@ -1360,11 +1369,21 @@ let hits = [], cursor = -1, searchT = 0;
 function runSearch() {
   const qs = $('q').value.trim().toLowerCase();
   if (!qs || !graph) { hideResults(); return; }
-  if (!searchIndex) { searchIndex = []; graph.forEachNode((k, a) => searchIndex.push([k, (a.d.label + ' ' + a.d.notes + ' ' + a.d.type + ' ' + a.d.props.map((p) => p[1]).join(' ')).toLowerCase()])); }
-  const terms = qs.split(/\s+/);
-  hits = [];
-  for (const [k, s] of searchIndex) { if (graph.hasNode(k) && terms.every((t) => s.includes(t))) { hits.push(k); if (hits.length >= 60) break; } }
-  hits.sort((x, y) => graph.degree(y) - graph.degree(x));
+  if (!searchIndex) {
+    searchIndex = [];
+    graph.forEachNode((k, a) => {
+      const all = a.d.label + ' ' + a.d.notes + ' ' + a.d.type + ' ' + a.d.props.map((p) => p[1]).join(' ');
+      searchIndex.push([k, all.toLowerCase(), [a.d.label.toLowerCase(), a.d.notes.toLowerCase()]]);
+    });
+  }
+  // Best matches first: the exact value or label, then ones that start with
+  // the search, then the rest; busier entities first within each group.
+  const terms = qs.split(/\s+/), rank = new Map();
+  for (const [k, s, names] of searchIndex) {
+    if (!graph.hasNode(k) || !terms.every((t) => s.includes(t))) continue;
+    rank.set(k, names.includes(qs) ? 0 : names.some((n) => n.startsWith(qs)) ? 1 : 2);
+  }
+  hits = [...rank.keys()].sort((x, y) => rank.get(x) - rank.get(y) || graph.degree(y) - graph.degree(x)).slice(0, 60);
   cursor = hits.length ? 0 : -1;
   drawResults();
 }

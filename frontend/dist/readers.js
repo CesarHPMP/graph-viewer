@@ -489,9 +489,10 @@
   }
 
   // Adds one transaction [count, value, date, coinjoin] to a link being built.
-  // Rows without a hash are kept under their own key, so they still count.
+  // A row without a hash is keyed by its date and amount (starting with \u0000),
+  // so it still counts and the same row in another crawl is still recognised.
   function addTx(e, hash, [n, v, d, cj]) {
-    const key = hash || '\u0000' + e.tx.size;
+    const key = hash || '\u0000' + d + '\u0000' + v;
     const x = e.tx.get(key) || [0, 0, '', 0];
     e.tx.set(key, [x[0] + n, x[1] + v, x[2] && x[2] < d ? x[2] : d || x[2], x[3] + cj]);
     e.n += n; e.v += v; e.coinjoin = (e.coinjoin || 0) + cj;
@@ -510,7 +511,7 @@
     if (e.change) props.push(['Likely change', `Probably change back to the sender (${String(e.change).replace(/_/g, ' ').replace('+', ' and ')})`, 'change']);
     if (hashes.length) props.push(['Transaction hashes', hashes.slice(0, 25).join('\n') + (hashes.length > 25 ? `\n… ${hashes.length - 25} more` : ''), 'hashes']);
     const lbl = e.hasV ? fmtNum(e.v) + e.unit : e.n > 1 ? e.n + ' tx' : '';
-    const tx = hashes.length ? { unit: e.unit, hasV: e.hasV, change: e.change, rows: Object.fromEntries(hashes.map((h) => [h, e.tx.get(h)])) } : undefined;
+    const tx = { unit: e.unit, hasV: e.hasV, change: e.change, rows: Object.fromEntries(e.tx) };
     return { s: e.s, t: e.t, label: (e.coinjoin ? 'CoinJoin · ' : '') + lbl, props, tx };
   }
 
