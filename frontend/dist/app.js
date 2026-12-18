@@ -29,8 +29,8 @@ let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
 let bundles = new Map(), leavesOf = new Map(), expandedHubs = new Set(), forcedHubs = new Set();
 let clusters = new Map(), wallets = new Map(), walletOf = new Map(), flippedClusters = new Set();
 const clusterId = (d) => (d.props.find((p) => p[0] === 'cluster_id') || [])[1] || '';
-const nodeChange = new Map(), edgeChange = new Map(); // key -> 'new' | 'gone', from the last Compare import
-const CHANGE_COLORS = { new: '#3cc48a', gone: '#e5484d' };
+const nodeChange = new Map(), edgeChange = new Map(); // key -> 'new' | 'gone' | 'partial' (links), from the last Compare import
+const CHANGE_COLORS = { new: '#3cc48a', gone: '#e5484d', partial: '#f08c2e' };
 const homes = new Map(); // collapsed wallet address -> [wallet entity, dx, dy]: where it sits when expanded
 const homeOf = (k) => { const [h, dx, dy] = homes.get(k), p = graph.getNodeAttributes(graph.hasNode(h) ? h : k); return [p.x + dx, p.y + dy]; };
 let walletSig = '';
@@ -63,6 +63,7 @@ function readView() {
   view = {
     labels: $('showLabels').checked, edges: $('showEdges').checked, mode: $('edgeLabelMode').value,
     width: $('widthAmt').checked && !$('widthAmtL').hidden,
+    changes: $('changes').checked && (nodeChange.size > 0 || edgeChange.size > 0),
   };
 }
 const refresh = () => { readView(); if (renderer) renderer.refresh({ skipIndexation: true }); };
@@ -311,17 +312,18 @@ function markGone(g, idMap) {
     else links.add([s, t, e.label || ''].join('\u0000'));
   }
   graph.forEachEdge((e, a, s, t) => {
-    const kept = a.tx ? Object.keys(a.tx.rows).some((row) => txs.has([s, t, a.tx.unit, row].join('\u0000'))) : links.has([s, t, a.label].join('\u0000'));
-    if (!kept) edgeChange.set(e, 'gone');
+    if (!a.tx) { if (!links.has([s, t, a.label].join('\u0000'))) edgeChange.set(e, 'gone'); return; }
+    const rows = Object.keys(a.tx.rows), kept = rows.filter((row) => txs.has([s, t, a.tx.unit, row].join('\u0000'))).length;
+    if (kept < rows.length) edgeChange.set(e, kept ? 'partial' : 'gone'); // partial: lost some of its transactions
   });
 }
 function changeSummary() {
   const count = (m, v) => [...m.values()].filter((x) => x === v).length;
   return `New: ${fmt(count(nodeChange, 'new'))} entities, ${fmt(count(edgeChange, 'new'))} links · not in the new crawl: `
-    + `${fmt(count(nodeChange, 'gone'))} entities, ${fmt(count(edgeChange, 'gone'))} links`;
+    + `${fmt(count(nodeChange, 'gone'))} entities, ${fmt(count(edgeChange, 'gone'))} links · partly missing: ${fmt(count(edgeChange, 'partial'))} links`;
 }
-// While changes are highlighted: new in green, gone in red, the rest dimmed.
-function changeColor(change) { return $('changes').checked && (nodeChange.size || edgeChange.size) ? CHANGE_COLORS[change] || T.dim : ''; }
+// While changes are highlighted: new in green, gone in red, partly gone in orange, the rest dimmed.
+function changeColor(change) { return view.changes ? CHANGE_COLORS[change] || T.dim : ''; }
 
 // labels: [[value,label,cat]] applied to entities; txLabels: [[hash,label]] to transaction entities and links
 function applyLabels(labels, txLabels) {
@@ -624,8 +626,11 @@ function edgeReducer(k, a) {
   if (hiddenNodes.has(s0) || hiddenNodes.has(t0) || hiddenEdges.has(a.pdup || k)) return { ...a, hidden: true };
   const s = walletOf.get(s0) || s0, t = walletOf.get(t0) || t0;
   if (s === t && walletOf.has(s0)) return { ...a, hidden: true }; // inside one wallet
-  const group = (parallel.get(k) || [k]).map((e) => edgeChange.get(e));
-  const cc = changeColor(group.includes('new') ? 'new' : group.every((c) => c === 'gone') ? 'gone' : '');
+  let cc = '';
+  if (view.changes) {
+    const group = (parallel.get(k) || [k]).map((e) => edgeChange.get(e));
+    cc = changeColor(group.includes('new') ? 'new' : group.every((c) => c === 'gone') ? 'gone' : group.some(Boolean) ? 'partial' : '');
+  }
   const mode = view.mode;
   if (pathEdges) {
     if (pathEdges.has(k)) return { ...a, color: T.acc, size: 3.5, zIndex: 2, label: mode === 'off' ? '' : a.dlabel === 'link' ? '' : a.dlabel };
@@ -1536,6 +1541,7 @@ function renderEdgeDetails(e) {
     <div class="ends"><button class="nb" data-k="${esc(s)}"><span class="dot" style="background:${sa.color}"></span><span class="l">${esc(sa.label)}</span></button
       ><div class="arrow">↓</div><button class="nb" data-k="${esc(t)}"><span class="dot" style="background:${ta.color}"></span><span class="l">${esc(ta.label)}</span></button></div>
     ${parallelList(e)}
+    ${edgeChange.has(e) ? `<p class="small">${{ new: 'New in the compared crawl', gone: 'Not in the compared crawl', partial: 'Some of its transactions are not in the compared crawl' }[edgeChange.get(e)]}</p>` : ''}
     <label class="fl">Transaction label<input id="lNote" value="${esc(a.note || '')}" placeholder="e.g. Ransom payment, peel chain hop"></label>
     <label class="fl">Value or link text<input id="lLab" value="${esc(a.label || '')}"></label>
     <h2>Properties</h2>${propsEditor(a.p || [])}
