@@ -404,6 +404,24 @@ to the case log at that moment, so the chain-of-custody report lists it in a
 section of its own, *Trilhas de fundos salvas pelo examinador*. Saved traces
 are listed in the Export dialog, where **Show** highlights one again.
 
+## Following bridges
+
+On an Ethereum (or other EVM) address or transaction, **Follow bridge** asks
+the public explorers of LayerZero (Stargate and other apps), Wormhole (Portal,
+NTT) and Across where the funds in its transactions crossed to another chain,
+or came from. Each transfer found is added to the graph as a link to the
+recipient on the other chain (or to the destination transaction when the
+explorer does not name a recipient, or when it is the same address), with the
+bridge, both chains, both transactions, amount, status and time. The lookups
+run in their own audited run folder, with every answer kept as evidence.
+
+```bash
+graph-viewer bridge --audit FOLDER 0xTXHASH...
+```
+
+No key is needed. Bridges not covered yet include Circle CCTP, deBridge and
+the chains' own canonical bridges.
+
 ## Offline mode
 
 The **Online / Offline** button in the top bar (or `--offline` on any command,

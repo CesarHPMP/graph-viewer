@@ -1085,6 +1085,7 @@ function renderDetails(k, editing) {
       <button class="btn sm" id="pinV" aria-pressed="${a.fixed ? 'true' : 'false'}" title="Pinned entities stay put when you run a layout">${a.fixed ? 'Unpin' : 'Pin'}</button>
       ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k) ? 'Show ' + fmt(bundles.get(k)) + ' bundled' : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
       ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV" title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
+      ${GV.native && bridgeTxs(k).length ? `<button class="btn sm edit" id="bridgeV" title="Ask LayerZero, Wormhole and Across where funds in these transactions crossed to another chain">Follow bridge</button>` : ''}
       ${chain && GV.native && !/^(0x)?[0-9a-f]{64}$/i.test(n.label) ? `<button class="btn sm" id="watchV" aria-pressed="${isWatched(n.label)}" title="Alert me when funds move at this address">${isWatched(n.label) ? 'Watching' : 'Watch'}</button>` : ''}
       ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}
       <button class="btn sm danger edit" id="delV">Delete</button>
@@ -1113,6 +1114,7 @@ function renderDetails(k, editing) {
   $('pinV').onclick = () => { setPinned(k, !graph.getNodeAttribute(k, 'fixed')); renderDetails(k); };
   if ($('bundleV')) $('bundleV').onclick = () => { if (bundles.has(k)) { expandedHubs.add(k); forcedHubs.delete(k); } else { forcedHubs.add(k); expandedHubs.delete(k); } applyFilters(); renderDetails(k); };
   if (chain) { $('crawlV').onclick = () => openCrawler(chain, n.label); $('osintV').onclick = () => openOsint([k]); }
+  if ($('bridgeV')) $('bridgeV').onclick = () => followBridge(k);
   $('copyV').onclick = async (ev) => { try { await navigator.clipboard.writeText(n.label); ev.target.textContent = 'Copied'; } catch { ev.target.textContent = 'Blocked'; } setTimeout(() => (ev.target.textContent = 'Copy'), 1400); };
   $('delV').onclick = (ev) => { if (ev.target.dataset.armed) deleteNode(k); else { ev.target.dataset.armed = '1'; ev.target.textContent = 'Click to confirm'; } };
   D.querySelectorAll('.nb').forEach((b) => { b.onclick = () => select(b.dataset.k, true); b.onmouseenter = () => { hovered = b.dataset.k; setFocus(); }; b.onmouseleave = () => { hovered = null; setFocus(); }; });
@@ -2157,4 +2159,56 @@ $('rSign').onclick = async (ev) => {
     $('rShow').hidden = false; $('rShow').onclick = (e) => { e.preventDefault(); GV.app.ShowInFolder(r.path); };
   } catch (e) { $('rOut').className = 'small bad'; $('rOut').textContent = String(e.message || e); $('rSign').disabled = false; }
 };
+
+// ---------- following bridges ----------
+// Transaction hashes on an entity: its own value if it is an EVM or Solana
+// transaction, and those recorded on its links (at most 40).
+function bridgeTxs(k) {
+  const out = new Set(), v = graph.getNodeAttribute(k, 'd').label;
+  const ok = (h) => /^0x[0-9a-fA-F]{64}$/.test(h) || /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(h);
+  if (ok(v)) out.add(v);
+  if (/^(bc1|[13])/.test(v)) return [];
+  const take = (e) => {
+    for (const p of graph.getEdgeAttribute(e, 'p') || []) {
+      if (!/hash/i.test(p[2] || p[0])) continue;
+      for (const h of String(p[1]).split(/[\s,;]+/)) if (ok(h)) out.add(h);
+    }
+  };
+  graph.forEachEdge(k, (e) => { if (out.size < 40) take(e); });
+  return [...out].slice(0, 40);
+}
+async function followBridge(k) {
+  if (blocked('crawl')) return;
+  if (offline) { toast('Offline: bridge explorers are online services'); return; }
+  const txs = bridgeTxs(k);
+  const b = $('bridgeV'); if (b) { b.disabled = true; b.textContent = `Asking about ${txs.length} transaction${txs.length === 1 ? '' : 's'}…`; }
+  const ts = stampSettings();
+  let r;
+  try { r = await GV.app.BridgeLookup(txs, ts.ots, ts.tsa); } catch (e) { toast(String(e.message || e)); if (b) { b.disabled = false; b.textContent = 'Follow bridge'; } return; }
+  const from = graph.getNodeAttribute(k, 'd').label;
+  const nodes = [], edges = [], ids = new Map();
+  const node = (label, type, props) => { const key = label.toLowerCase(); if (!ids.has(key)) { ids.set(key, 'b' + ids.size); nodes.push({ id: ids.get(key), label, type, props: props || [] }); } return ids.get(key); };
+  let n = 0;
+  for (const res of r.results) for (const h of res.hops) {
+    n++;
+    const src = h.direction === 'in' ? (h.to || from) : (h.from || from);
+    let other = h.direction === 'in' ? (h.from || h.src_tx) : (h.to || h.dst_tx);
+    // Same address on both chains (common with EVM wallets): show the other
+    // chain's transaction instead of a loop.
+    if (other && other.toLowerCase() === String(src).toLowerCase()) other = h.direction === 'in' ? h.src_tx : (h.dst_tx || '');
+    if (!other) continue;
+    const otherChain = h.direction === 'in' ? h.src_chain : h.dst_chain;
+    const isTx = other === h.dst_tx || other === h.src_tx;
+    const o = node(other, isTx ? 'Transaction' : 'Address', [['Chain', otherChain], ['Reached through', h.bridge + (h.app ? ' (' + h.app + ')' : '')]].concat(isTx && h.to ? [['Recipient', h.to]] : []));
+    const s = node(src, 'Address');
+    const props = [['Bridge', h.bridge + (h.app ? ' · ' + h.app : '')], ['From chain', h.src_chain], ['To chain', h.dst_chain], ['Source transaction', h.src_tx], ['Destination transaction', h.dst_tx || 'not yet'], ['Status', h.status || ''], ['Time', h.time || ''], ['Explorer', h.link || ''], ['Evidence', r.run_dir + '/audit.jsonl']];
+    if (h.amount) props.push(['Amount', (h.amount + ' ' + (h.token || '')).trim()]);
+    const lab = `${h.bridge} ${h.src_chain} → ${h.dst_chain}` + (h.amount ? ' · ' + h.amount + (h.token && h.token.length < 10 ? ' ' + h.token : '') : '');
+    if (h.direction === 'in') edges.push({ s: o, t: s, label: lab, props }); else edges.push({ s, t: o, label: lab, props });
+  }
+  if (b) { b.disabled = false; b.textContent = 'Follow bridge'; }
+  if (!n) { toast(`No cross-chain transfer found in ${txs.length} transaction${txs.length === 1 ? '' : 's'} (LayerZero, Wormhole, Across)`); return; }
+  merge({ nodes, edges, format: 'Bridge lookup' }, 'bridges', 'add');
+  toast(`${n} cross-chain transfer${n === 1 ? '' : 's'} added. Evidence: ${r.run_dir}`);
+}
 }

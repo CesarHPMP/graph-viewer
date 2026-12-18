@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
+	"github.com/CesarHPMP/graph-viewer/internal/bridge"
 	"github.com/CesarHPMP/graph-viewer/internal/btc"
 	"github.com/CesarHPMP/graph-viewer/internal/casepkg"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
@@ -38,7 +39,7 @@ func IsCrawlCommand(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "eth", "btc", "tron", "osint", "verify", "stamp", "report", "tags", "watch", "review":
+	case "eth", "btc", "tron", "osint", "verify", "stamp", "report", "tags", "watch", "review", "bridge":
 		return true
 	}
 	return false
@@ -68,6 +69,8 @@ func Main(prog string, args []string, stdout, stderr io.Writer) int {
 		return Verify(prog, args[1:], stdout, stderr)
 	case "review":
 		return Review(prog, args[1:], stdout, stderr)
+	case "bridge":
+		return Bridge(prog, args[1:], stdout, stderr)
 	case "stamp":
 		return Stamp(prog, args[1:], stdout, stderr)
 	case "report":
@@ -726,6 +729,78 @@ func Review(prog string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  timestamp failed: %s\n", r.StampErr)
 	} else if r.Stamped {
 		fmt.Fprintln(stdout, "  timestamped")
+	}
+	return 0
+}
+
+// Bridge looks up where cross-chain transfers went.
+func Bridge(prog string, args []string, stdout, stderr io.Writer) int {
+	var txs []string
+	var dir string
+	var st audit.StampOptions
+	asJSON := false
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; a {
+		case "--audit":
+			if i+1 < len(args) {
+				i++
+				dir = args[i]
+			}
+		case "--ots":
+			st.OTS = true
+		case "--tsa":
+			if i+1 < len(args) {
+				i++
+				st.TSA = job.TSAConfig(args[i])
+			}
+		case "--json":
+			asJSON = true
+		case "-h", "--help":
+			txs = nil
+			i = len(args)
+		default:
+			txs = append(txs, a)
+		}
+	}
+	if len(txs) == 0 {
+		fmt.Fprintf(stderr, "usage: %s bridge [--audit FOLDER [--ots] [--tsa URL]] [--json] TXHASH...\n\nAsks the LayerZero, Wormhole and Across explorers where each transaction's\ncross-chain transfer went (or came from): the other chain, its transaction\nand, where given, the recipient.\n", prog)
+		return 2
+	}
+	if dir == "" && (st.OTS || st.TSA.URL != "") {
+		fmt.Fprintln(stderr, "--ots and --tsa need --audit FOLDER")
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	rs, _, err := bridge.Run(ctx, txs, dir, st, job.Version, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if asJSON {
+		b, _ := json.MarshalIndent(rs, "", "  ")
+		fmt.Fprintln(stdout, string(b))
+		return 0
+	}
+	found := 0
+	for _, r := range rs {
+		for _, h := range r.Hops {
+			found++
+			fmt.Fprintf(stdout, "%s\n  %s%s, %s: %s -> %s\n", r.Tx, h.Bridge, map[bool]string{true: " (" + h.App + ")", false: ""}[h.App != ""], map[string]string{"out": "sent", "in": "received"}[h.Direction], h.SrcChain, h.DstChain)
+			if h.From != "" {
+				fmt.Fprintf(stdout, "  from %s\n", h.From)
+			}
+			if h.To != "" {
+				fmt.Fprintf(stdout, "  to   %s\n", h.To)
+			}
+			if h.Amount != "" {
+				fmt.Fprintf(stdout, "  amount %s %s\n", h.Amount, h.Token)
+			}
+			fmt.Fprintf(stdout, "  source tx %s\n  destination tx %s\n  status %s, %s\n", h.SrcTx, firstNonEmpty(h.DstTx, "(not yet)"), h.Status, h.Time)
+		}
+		if len(r.Hops) == 0 {
+			fmt.Fprintf(stdout, "%s\n  no cross-chain transfer known to LayerZero, Wormhole or Across\n", r.Tx)
+		}
 	}
 	return 0
 }

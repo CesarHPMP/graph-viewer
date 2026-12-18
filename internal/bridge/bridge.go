@@ -1,0 +1,322 @@
+// Package bridge follows funds across chains: given a source transaction, it
+// asks the public explorers of LayerZero (Stargate and other apps), Wormhole
+// (Portal, NTT) and Across where the transfer arrived: the destination chain,
+// transaction and, where the explorer gives it, the recipient.
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Explorer API addresses; tests point them at a local server.
+var (
+	LayerZeroAPI = "https://scan.layerzero-api.com/v1"
+	WormholeAPI  = "https://api.wormholescan.io/api/v1"
+	AcrossAPI    = "https://app.across.to/api"
+)
+
+// Hop is one transfer from a source transaction to another chain.
+type Hop struct {
+	Bridge   string `json:"bridge"`
+	App      string `json:"app,omitempty"` // e.g. Stargate, Portal, NTT
+	SrcChain string `json:"src_chain"`
+	SrcTx    string `json:"src_tx"`
+	From     string `json:"from,omitempty"`
+	DstChain string `json:"dst_chain"`
+	DstTx    string `json:"dst_tx,omitempty"`
+	To       string `json:"to,omitempty"`
+	Amount   string `json:"amount,omitempty"` // in token units when known
+	Token    string `json:"token,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Time     string `json:"time,omitempty"`
+	Link     string `json:"link,omitempty"` // explorer page
+	// Direction is "out" when the looked-up transaction sent the funds,
+	// "in" when it received them from another chain.
+	Direction string `json:"direction"`
+}
+
+// Result is what one transaction gave.
+type Result struct {
+	Tx     string   `json:"tx"`
+	Hops   []Hop    `json:"hops"`
+	Errors []string `json:"errors,omitempty"`
+}
+
+// Lookup asks every explorer about each transaction. pause runs between
+// calls (rate limits).
+func Lookup(ctx context.Context, rt http.RoundTripper, txs []string, pause func()) []Result {
+	hc := &http.Client{Timeout: 30 * time.Second, Transport: rt}
+	var out []Result
+	for _, tx := range txs {
+		tx = strings.TrimSpace(tx)
+		if tx == "" {
+			continue
+		}
+		r := Result{Tx: tx}
+		for _, f := range []func(context.Context, *http.Client, string) ([]Hop, error){layerZero, wormhole, across} {
+			if ctx.Err() != nil {
+				break
+			}
+			hs, err := f(ctx, hc, tx)
+			if err != nil {
+				r.Errors = append(r.Errors, err.Error())
+			}
+			for _, h := range hs {
+				h.Direction = "out"
+				if !strings.EqualFold(h.SrcTx, tx) && strings.EqualFold(h.DstTx, tx) {
+					h.Direction = "in"
+				}
+				r.Hops = append(r.Hops, h)
+			}
+			if pause != nil {
+				pause()
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func get(ctx context.Context, hc *http.Client, u string, v any) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return resp.StatusCode, err
+	}
+	if resp.StatusCode == 404 || resp.StatusCode == 400 {
+		return resp.StatusCode, nil // not a transfer this explorer knows
+	}
+	if resp.StatusCode != 200 {
+		return resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return 200, json.Unmarshal(b, v)
+}
+
+// ---------- LayerZero ----------
+
+var lzChains = map[int]string{30101: "ethereum", 30102: "bsc", 30106: "avalanche", 30109: "polygon", 30110: "arbitrum", 30111: "optimism", 30184: "base", 30183: "linea", 30165: "zksync", 30181: "mantle", 30214: "scroll", 30420: "tron", 30168: "solana", 30332: "sonic", 30362: "berachain", 30367: "hyperliquid"}
+
+func layerZero(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
+	var d struct {
+		Data []struct {
+			Pathway struct {
+				SrcEid   int                                   `json:"srcEid"`
+				DstEid   int                                   `json:"dstEid"`
+				Sender   struct{ Address, Name, Chain string } `json:"sender"`
+				Receiver struct{ Address, Name, Chain string } `json:"receiver"`
+			} `json:"pathway"`
+			Source struct {
+				Status string `json:"status"`
+				Tx     struct {
+					TxHash         string `json:"txHash"`
+					From           string `json:"from"`
+					BlockTimestamp int64  `json:"blockTimestamp"`
+				} `json:"tx"`
+			} `json:"source"`
+			Destination struct {
+				Status string `json:"status"`
+				Tx     struct {
+					TxHash string `json:"txHash"`
+				} `json:"tx"`
+			} `json:"destination"`
+			GUID   string `json:"guid"`
+			Status struct {
+				Name string `json:"name"`
+			} `json:"status"`
+		} `json:"data"`
+	}
+	if code, err := get(ctx, hc, LayerZeroAPI+"/messages/tx/"+url.PathEscape(tx), &d); err != nil || code != 200 {
+		if err != nil {
+			return nil, fmt.Errorf("layerzero: %v", err)
+		}
+		return nil, nil
+	}
+	var out []Hop
+	for _, m := range d.Data {
+		p := m.Pathway
+		h := Hop{Bridge: "LayerZero", App: firstOf(p.Sender.Name, p.Receiver.Name), SrcTx: m.Source.Tx.TxHash, From: m.Source.Tx.From,
+			SrcChain: firstOf(p.Sender.Chain, lzChains[p.SrcEid], strconv.Itoa(p.SrcEid)), DstChain: firstOf(p.Receiver.Chain, lzChains[p.DstEid], strconv.Itoa(p.DstEid)),
+			DstTx: m.Destination.Tx.TxHash, Status: firstOf(m.Status.Name, m.Destination.Status), Link: "https://layerzeroscan.com/tx/" + m.Source.Tx.TxHash}
+		if m.Source.Tx.BlockTimestamp > 0 {
+			h.Time = time.Unix(m.Source.Tx.BlockTimestamp, 0).UTC().Format(time.RFC3339)
+		}
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+// ---------- Wormhole ----------
+
+var whChains = map[int]string{1: "solana", 2: "ethereum", 4: "bsc", 5: "polygon", 6: "avalanche", 10: "fantom", 13: "klaytn", 14: "celo", 15: "near", 16: "moonbeam", 21: "sui", 22: "aptos", 23: "arbitrum", 24: "optimism", 30: "base", 34: "scroll", 35: "mantle", 38: "linea", 40: "sei", 44: "unichain", 47: "hyperevm"}
+
+func wormhole(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
+	var d struct {
+		Operations []struct {
+			ID      string `json:"id"`
+			Content struct {
+				SP struct {
+					AppIDs      []string `json:"appIds"`
+					FromChain   int      `json:"fromChain"`
+					FromAddress string   `json:"fromAddress"`
+					ToChain     int      `json:"toChain"`
+					ToAddress   string   `json:"toAddress"`
+					TokenAddr   string   `json:"tokenAddress"`
+					Amount      string   `json:"amount"`
+					Decimals    int      `json:"normalizedDecimals"`
+				} `json:"standarizedProperties"`
+			} `json:"content"`
+			Source struct {
+				ChainID   int    `json:"chainId"`
+				Timestamp string `json:"timestamp"`
+				From      string `json:"from"`
+				Tx        struct {
+					TxHash string `json:"txHash"`
+				} `json:"transaction"`
+			} `json:"sourceChain"`
+			Target *struct {
+				ChainID int    `json:"chainId"`
+				Status  string `json:"status"`
+				Tx      struct {
+					TxHash string `json:"txHash"`
+				} `json:"transaction"`
+			} `json:"targetChain"`
+		} `json:"operations"`
+	}
+	if code, err := get(ctx, hc, WormholeAPI+"/operations?txHash="+url.QueryEscape(tx), &d); err != nil || code != 200 {
+		if err != nil {
+			return nil, fmt.Errorf("wormhole: %v", err)
+		}
+		return nil, nil
+	}
+	var out []Hop
+	for _, o := range d.Operations {
+		sp := o.Content.SP
+		to := sp.ToChain
+		h := Hop{Bridge: "Wormhole", App: strings.Join(sp.AppIDs, ", "), SrcTx: o.Source.Tx.TxHash, From: firstOf(sp.FromAddress, o.Source.From),
+			SrcChain: chainName(whChains, firstInt(o.Source.ChainID, sp.FromChain)), To: sp.ToAddress, Token: sp.TokenAddr, Time: o.Source.Timestamp,
+			Link: "https://wormholescan.io/#/tx/" + o.Source.Tx.TxHash, Status: "pending"}
+		if sp.Amount != "" && sp.Decimals > 0 {
+			h.Amount = scale(sp.Amount, sp.Decimals)
+		}
+		if o.Target != nil {
+			to = firstInt(o.Target.ChainID, to)
+			h.DstTx, h.Status = o.Target.Tx.TxHash, o.Target.Status
+		}
+		h.DstChain = chainName(whChains, to)
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+// ---------- Across ----------
+
+var evmChains = map[int]string{1: "ethereum", 10: "optimism", 56: "bsc", 130: "unichain", 137: "polygon", 324: "zksync", 480: "worldchain", 534352: "scroll", 999: "hyperevm", 8453: "base", 34443: "mode", 42161: "arbitrum", 59144: "linea", 81457: "blast", 7777777: "zora", 34268394551451: "solana"}
+
+func across(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
+	var d struct {
+		Deposit struct {
+			OriginChainID      json.Number `json:"originChainId"`
+			DestinationChainID json.Number `json:"destinationChainId"`
+			Depositor          string      `json:"depositor"`
+			Recipient          string      `json:"recipient"`
+			InputToken         string      `json:"inputToken"`
+			InputAmount        string      `json:"inputAmount"`
+			OutputToken        string      `json:"outputToken"`
+			OutputAmount       string      `json:"outputAmount"`
+			DepositTxHash      string      `json:"depositTxHash"`
+			DepositTime        string      `json:"depositBlockTimestamp"`
+			Status             string      `json:"status"`
+			FillTx             string      `json:"fillTx"`
+		} `json:"deposit"`
+	}
+	if code, err := get(ctx, hc, AcrossAPI+"/deposit?depositTxnRef="+url.QueryEscape(tx), &d); err != nil || code != 200 {
+		if err != nil {
+			return nil, fmt.Errorf("across: %v", err)
+		}
+		return nil, nil
+	}
+	dp := d.Deposit
+	if dp.DepositTxHash == "" {
+		return nil, nil
+	}
+	oc, _ := dp.OriginChainID.Int64()
+	dc, _ := dp.DestinationChainID.Int64()
+	h := Hop{Bridge: "Across", SrcChain: chainName(evmChains, int(oc)), SrcTx: dp.DepositTxHash, From: dp.Depositor,
+		DstChain: chainName(evmChains, int(dc)), DstTx: dp.FillTx, To: dp.Recipient, Token: dp.OutputToken, Status: dp.Status, Time: dp.DepositTime,
+		Link: "https://app.across.to/transactions"}
+	if tok, ok := knownTokens[strings.ToLower(dp.InputToken)]; ok {
+		h.Amount, h.Token = scale(dp.OutputAmount, tok.dec), tok.sym
+	} else {
+		h.Amount = dp.OutputAmount + " (base units)"
+	}
+	return []Hop{h}, nil
+}
+
+type token struct {
+	sym string
+	dec int
+}
+
+// Common tokens on Ethereum mainnet, to show amounts in units.
+var knownTokens = map[string]token{
+	"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": {"USDC", 6},
+	"0xdac17f958d2ee523a2206206994597c13d831ec7": {"USDT", 6},
+	"0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2": {"WETH", 18},
+	"0x2260fac5e5542a773aa44fbcfedf7c193bc2c599": {"WBTC", 8},
+	"0x6b175474e89094c44da98b954eedeac495271d0f": {"DAI", 18},
+}
+
+func scale(v string, dec int) string {
+	n, ok := new(big.Int).SetString(v, 10)
+	if !ok {
+		return v
+	}
+	f := new(big.Float).Quo(new(big.Float).SetInt(n), new(big.Float).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(dec)), nil)))
+	return strings.TrimRight(strings.TrimRight(f.Text('f', dec), "0"), ".")
+}
+
+func chainName(m map[int]string, id int) string {
+	if n, ok := m[id]; ok {
+		return n
+	}
+	if id == 0 {
+		return ""
+	}
+	return "chain " + strconv.Itoa(id)
+}
+
+func firstOf(a ...string) string {
+	for _, s := range a {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func firstInt(a ...int) int {
+	for _, n := range a {
+		if n != 0 {
+			return n
+		}
+	}
+	return 0
+}
