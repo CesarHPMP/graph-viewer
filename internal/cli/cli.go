@@ -738,13 +738,18 @@ func Bridge(prog string, args []string, stdout, stderr io.Writer) int {
 	var txs []string
 	var dir string
 	var st audit.StampOptions
-	asJSON := false
+	asJSON, network := false, ""
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
 		case "--audit":
 			if i+1 < len(args) {
 				i++
 				dir = args[i]
+			}
+		case "--network":
+			if i+1 < len(args) {
+				i++
+				network = args[i]
 			}
 		case "--ots":
 			st.OTS = true
@@ -763,7 +768,7 @@ func Bridge(prog string, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(txs) == 0 {
-		fmt.Fprintf(stderr, "usage: %s bridge [--audit FOLDER [--ots] [--tsa URL]] [--json] TXHASH...\n\nAsks the LayerZero, Wormhole, Across, Circle CCTP and deBridge explorers where each transaction's\ncross-chain transfer went (or came from): the other chain, its transaction\nand, where given, the recipient.\n", prog)
+		fmt.Fprintf(stderr, "usage: %s bridge [--network NAME] [--audit FOLDER [--ots] [--tsa URL]] [--json] TXHASH...\n\nAsks the LayerZero, Wormhole, Across, Circle CCTP and deBridge explorers where each transaction's\ncross-chain transfer went (or came from): the other chain, its transaction\nand, where given, the recipient. --network (e.g. ethereum, base) is the chain the\ntransactions are on; it saves Circle CCTP lookups, which otherwise try each chain.\n", prog)
 		return 2
 	}
 	if dir == "" && (st.OTS || st.TSA.URL != "") {
@@ -772,7 +777,7 @@ func Bridge(prog string, args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	rs, _, err := bridge.Run(ctx, txs, dir, st, job.Version, stderr)
+	rs, _, err := bridge.Run(ctx, txs, network, dir, st, job.Version, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

@@ -19,6 +19,8 @@ let meta = { label: '', format: '', types: {} };
 let typeColors = new Map(), typeInfo = new Map();
 let hiddenTypes = new Set(), hiddenNodes = new Set();
 let selected = null, selectedEdge = null, hovered = null, focusSet = null, activeDeg = 0, labelSet = null;
+// linkShown: whether a single link passes the amount and date filters.
+let linkShown = () => true;
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
 let bundles = new Map(), leavesOf = new Map(), expandedHubs = new Set(), forcedHubs = new Set();
@@ -101,12 +103,14 @@ function parseFiles(files, label) {
 function fail(e) { console.error(e); busy(''); toast(e.message || String(e)); }
 
 // ---------- building / merging ----------
-// Transactions already in the graph from s to t in this unit, by hash.
+// Transactions already in the graph from s to t in this unit: how many times
+// each key (a hash, or a hashless row's date and amount) occurs.
 function txsInGraph(s, t, unit) {
-  const have = new Set();
+  const have = new Map();
   for (const e of graph.outEdges(s, t)) {
     const tx = graph.getEdgeAttribute(e, 'tx');
-    if (tx && tx.unit === unit) Object.keys(tx.rows).forEach((h) => have.add(h));
+    if (!tx || tx.unit !== unit) continue;
+    for (const [k, x] of Object.entries(tx.rows)) have.set(k, (have.get(k) || 0) + x[0]);
   }
   return have;
 }
@@ -231,14 +235,17 @@ function merge(g, label, mode) {
     // existing links (and any label typed on them) stay as they are.
     let link = e;
     if (!replace && e.tx) {
-      const have = txsInGraph(s, t, e.tx.unit);
-      const shared = Object.keys(e.tx.rows).filter((h) => have.has(h));
-      if (shared.length === Object.keys(e.tx.rows).length) continue;
-      if (shared.length) link = R.withoutTxs(e, new Set(shared));
+      // A hash in the graph covers all of its rows; a hashless row is dropped
+      // only as many times as the graph already has it.
+      const have = txsInGraph(s, t, e.tx.unit), drop = new Map();
+      for (const k of Object.keys(e.tx.rows)) if (have.has(k)) drop.set(k, k[0] === '\u0000' ? have.get(k) : Infinity);
+      const rows = Object.entries(e.tx.rows);
+      if (rows.every(([k, x]) => (drop.get(k) || 0) >= x[0])) continue;
+      if (drop.size) link = R.withoutTxs(e, drop);
     }
     const props = (link.props || []).filter((p) => p[0] !== 'Transaction label');
     const k = linkKey(s, t, link.label || '', props);
-    if (!replace && seen.has(k)) continue;
+    if (!replace && !link.tx && seen.has(k)) continue; // links with tx were compared above
     seen.add(k);
     const note = (link.props || []).find((p) => p[0] === 'Transaction label');
     graph.addEdge(s, t, { label: link.label || '', size: 1, p: props, note: note ? note[1] : undefined, tx: link.tx });
@@ -507,7 +514,7 @@ function edgeReducer(k, a) {
   if (hiddenNodes.has(s) || hiddenNodes.has(t) || hiddenEdges.has(a.pdup || k)) return { ...a, hidden: true };
   const mode = view.mode;
   if (pathEdges) {
-    if (pathEdges.has(k)) return { ...a, color: T.acc, size: 3.5, zIndex: 2, label: mode === 'off' ? '' : a.pn ? a.plabel : a.dlabel === 'link' ? '' : a.dlabel };
+    if (pathEdges.has(k)) return { ...a, color: T.acc, size: 3.5, zIndex: 2, label: mode === 'off' ? '' : a.dlabel === 'link' ? '' : a.dlabel };
     if (graph.size > 3000 || a.pdup) return { ...a, hidden: true };
     return { ...a, color: T.dim, label: '' };
   }
@@ -664,13 +671,14 @@ function renderTypes() {
 function applyFilters() {
   if (!graph) return;
   const minDeg = +$('minDeg').value, notes = $('onlyNotes').checked, leaves = $('hideLeaves').checked;
-  hiddenNodes = new Set(); hiddenEdges = new Set();
+  hiddenNodes = new Set(); hiddenEdges = new Set(); linkShown = () => true;
   const minAmt = parseFloat($('minAmt').value) || 0;
   const day0 = $('dateFilter').hidden ? NaN : Date.parse($('dFrom').value), day1 = $('dateFilter').hidden ? NaN : Date.parse($('dTo').value) + 864e5;
   const dayStart = (t) => Date.parse(new Date(t).toISOString().slice(0, 10));
   const dates = !isNaN(flow.t0) && ((!isNaN(day0) && day0 > dayStart(flow.t0)) || (!isNaN(day1) && day1 < dayStart(flow.t1) + 864e5));
   if (minAmt > 0 || dates) {
     const ok = (a) => (!(minAmt > 0) || isNaN(a.amt) || a.amt >= minAmt) && (!dates || isNaN(a.t0) || ((isNaN(day1) || a.t0 < day1) && (isNaN(day0) || a.t1 >= day0)));
+    linkShown = ok;
     graph.forEachEdge((e, a) => { if (a.pdup) return; const list = parallel.get(e) || [e]; if (!list.some((x) => ok(graph.getEdgeAttributes(x)))) hiddenEdges.add(e); });
     // Hide entities left with no visible link (never the selected one).
     graph.forEachNode((k) => {
@@ -702,7 +710,11 @@ function applyFilters() {
 let amtT = 0; $('minAmt').addEventListener('input', () => { clearTimeout(amtT); amtT = setTimeout(applyFilters, 250); });
 $('dReset').onclick = () => { if (isNaN(flow.t0)) return; const day = (t) => new Date(t).toISOString().slice(0, 10); $('dFrom').value = day(flow.t0); $('dTo').value = day(flow.t1); applyFilters(); };
 $('widthAmt').addEventListener('change', refresh);
-$('minDeg').addEventListener('input', () => { $('minDegL').textContent = 'Minimum links: ' + $('minDeg').value; applyFilters(); });
+let degT = 0;
+$('minDeg').addEventListener('input', () => {
+  $('minDegL').textContent = 'Minimum links: ' + $('minDeg').value;
+  clearTimeout(degT); degT = setTimeout(applyFilters, 150);
+});
 ['showLabels', 'showEdges', 'edgeLabelMode'].forEach((id) => $(id).addEventListener('change', refresh));
 $('allT').onclick = () => { if (!graph) return; hiddenTypes.clear(); renderTypes(); applyFilters(); };
 $('noneT').onclick = () => { if (!graph) return; hiddenTypes = new Set(typeInfo.keys()); renderTypes(); applyFilters(); };
@@ -1016,42 +1028,41 @@ function startPathMode(from) {
   $('modeText').textContent = 'Click or search the entity to trace the money to (Esc cancels)';
 }
 function endPathMode() { pathFrom = null; $('modeBar').classList.remove('on'); }
+// Shortest route from a to b over the links shown, as { nodes, edges: [[link, forward]] }.
 function bfs(a, b, dir) {
   // Forward search never takes a link dated before the money reached u.
   // An entity is visited again when money reaches it earlier, since that
-  // can open links the first, later arrival could not take.
+  // can open links the first, later arrival could not take. Among parallel
+  // links the one giving the earliest arrival wins, so the path shows it.
   const prev = new Map([[a, null]]), at = new Map([[a, -Infinity]]), q = [a];
   for (let i = 0; i < q.length; i++) {
     const u = q[i];
-    const go = (v, t = -Infinity) => {
+    const go = (v, e, t = -Infinity) => {
       if (hiddenNodes.has(v) || at.get(v) <= t) return;
-      prev.set(v, u); at.set(v, t); q.push(v);
+      prev.set(v, [u, e]); at.set(v, t); q.push(v);
     };
-    if (dir === 'out') {
-      graph.forEachOutEdge(u, (e, x, s, v) => {
-        if (!(x.t1 < at.get(u))) go(v, Math.max(at.get(u), x.t0 || -Infinity));
-      });
-    } else {
-      graph.forEachNeighbor(u, (v) => go(v));
-    }
+    const each = dir === 'out' ? graph.forEachOutEdge : graph.forEachEdge;
+    each.call(graph, u, (e, x, s, t) => {
+      if (!linkShown(x)) return;
+      const v = s === u ? t : s;
+      if (dir !== 'out') go(v, e);
+      else if (!(x.t1 < at.get(u))) go(v, e, Math.max(at.get(u), x.t0 || -Infinity));
+    });
   }
   if (!prev.has(b)) return null;
-  const path = [];
-  for (let x = b; x !== null; x = prev.get(x)) path.push(x);
-  return path.reverse();
-}
-function pathLink(u, v) {
-  const pick = (list) => list.find((e) => !graph.getEdgeAttribute(e, 'pdup')) || list[0];
-  const f = graph.outEdges(u, v); if (f.length) return [pick(f), true];
-  const r = graph.outEdges(v, u); return r.length ? [pick(r), false] : [null, true];
+  const nodes = [b], edges = [];
+  for (let x = b; prev.get(x); x = prev.get(x)[0]) {
+    const [u, e] = prev.get(x);
+    nodes.push(u); edges.push([e, graph.source(e) === u]);
+  }
+  return { nodes: nodes.reverse(), edges: edges.reverse() };
 }
 function tracePath(a, b) {
-  let nodes = bfs(a, b, 'out'), how = 'forward';
-  if (!nodes) { const back = bfs(b, a, 'out'); if (back) { nodes = back; how = 'backward'; } }
-  if (!nodes) { nodes = bfs(a, b, 'any'); how = 'mixed'; }
-  if (!nodes) { toast('These two entities are not connected by the links shown'); return; }
-  const edges = [];
-  for (let i = 0; i + 1 < nodes.length; i++) edges.push(pathLink(nodes[i], nodes[i + 1]));
+  let found = bfs(a, b, 'out'), how = 'forward';
+  if (!found) { found = bfs(b, a, 'out'); how = 'backward'; }
+  if (!found) { found = bfs(a, b, 'any'); how = 'mixed'; }
+  if (!found) { toast('These two entities are not connected by the links shown'); return; }
+  const { nodes, edges } = found;
   pathNodes = new Set(nodes); pathEdges = new Set(edges.map((x) => x[0]).filter(Boolean)); pathEnds = [nodes[0], nodes[nodes.length - 1]];
   selected = null; selectedEdge = null; hovered = null; focusSet = null; labelSet = null;
   refresh(); renderPath(nodes, edges, how); fitNodes(nodes);
@@ -1069,17 +1080,25 @@ function fitNodes(list) {
 function renderPath(nodes, edges, how) {
   const D = $('details'), hops = nodes.length - 1;
   const notes = {
-    forward: 'Money flows along every link, and no link is dated before the one that brought the money in.',
+    forward: 'Money flows along every link.',
     backward: 'No forward route, so this is the route the money took the other way, from the second entity back to the first.',
     mixed: 'No route follows the money in one direction, so some links are walked against their arrow.',
   };
-  const note = notes[how];
+  const undated = edges.filter(([e]) => isNaN(graph.getEdgeAttribute(e, 't0'))).length;
+  let note = notes[how];
+  if (how === 'mixed' && edges.every(([, fwd]) => fwd)) {
+    note = 'No route follows the money in time order, so this one ignores the link dates.';
+  } else if (how !== 'mixed') {
+    if (!undated) note += ' No link is dated before the one that brought the money in.';
+    else if (undated === edges.length) note += ' No link on this route has a date, so their order in time was not checked.';
+    else note += ` ${undated} of the ${edges.length} links have no date; only the dated ones were checked against when the money arrived.`;
+  }
   const steps = nodes.map((k, i) => {
     const a = graph.getNodeAttributes(k), n = a.d;
     let hop = '';
     if (i < edges.length) {
       const [e, fwd] = edges[i], ea = e ? graph.getEdgeAttributes(e) : {};
-      const lab = ea.pn ? ea.plabel : ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '';
+      const lab = ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '';
       const when = !isNaN(ea.t0) && ea.t0 !== undefined ? new Date(ea.t0).toISOString().slice(0, 10) : '';
       hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}</div>`;
     }
@@ -1103,7 +1122,7 @@ function renderPath(nodes, edges, how) {
       let t = (i + 1) + '. ' + d.label + (d.notes ? ' (' + d.notes + ')' : '');
       if (i < edges.length && edges[i][0]) {
         const ea = graph.getEdgeAttributes(edges[i][0]);
-        const l = ea.pn ? ea.plabel : ea.dlabel;
+        const l = ea.dlabel;
         if (l && l !== 'link') t += '\n   ' + (edges[i][1] ? '-> ' : '<- ') + l;
       }
       return t;
@@ -1381,7 +1400,9 @@ function runSearch() {
   const terms = qs.split(/\s+/), rank = new Map();
   for (const [k, s, names] of searchIndex) {
     if (!graph.hasNode(k) || !terms.every((t) => s.includes(t))) continue;
-    rank.set(k, names.includes(qs) ? 0 : names.some((n) => n.startsWith(qs)) ? 1 : 2);
+    const r = names.includes(qs) ? 0 : names.some((n) => n.startsWith(qs)) ? 1 : 2;
+    if (qs.length > 1 || r < 2) rank.set(k, r); // one letter matches almost everything: starts-with only
+
   }
   hits = [...rank.keys()].sort((x, y) => rank.get(x) - rank.get(y) || graph.degree(y) - graph.degree(x)).slice(0, 60);
   cursor = hits.length ? 0 : -1;
@@ -2534,7 +2555,7 @@ function traceRecord(name, nodes, edges, how) {
         const ea = graph.getEdgeAttributes(edges[i][0]);
         h.link = {
           forward: !!edges[i][1],
-          label: ea.pn ? ea.plabel : ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '',
+          label: ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '',
           date: !isNaN(ea.t0) && ea.t0 !== undefined ? new Date(ea.t0).toISOString().slice(0, 19) + 'Z' : '',
           tx_hashes: prop(ea, 'hashes', 'Transaction hashes'),
         };
@@ -2688,7 +2709,9 @@ async function followBridge(k) {
   const b = $('bridgeV'); if (b) { b.disabled = true; b.textContent = `Asking about ${txs.length} transaction${txs.length === 1 ? '' : 's'}…`; }
   const ts = stampSettings();
   let r;
-  try { r = await GV.app.BridgeLookup(txs, ts.ots, ts.tsa); } catch (e) { toast(String(e.message || e)); if (b) { b.disabled = false; b.textContent = 'Follow bridge'; } return; }
+  // The entity's chain, when the graph knows it, saves Circle CCTP from trying each chain.
+  const chain = (graph.getNodeAttribute(k, 'd').props.find((p) => /^(chain|network)$/i.test(p[0])) || [])[1] || '';
+  try { r = await GV.app.BridgeLookup(txs, chain.toLowerCase(), ts.ots, ts.tsa); } catch (e) { toast(String(e.message || e)); if (b) { b.disabled = false; b.textContent = 'Follow bridge'; } return; }
   const from = graph.getNodeAttribute(k, 'd').label;
   const nodes = [], edges = [], ids = new Map();
   const node = (label, type, props) => {

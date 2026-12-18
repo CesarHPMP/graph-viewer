@@ -54,9 +54,13 @@ type Result struct {
 }
 
 // Lookup asks every explorer about each transaction. pause runs between
-// calls (rate limits).
-func Lookup(ctx context.Context, rt http.RoundTripper, txs []string, pause func()) []Result {
+// calls (rate limits). network, when known, is the chain the transactions are
+// on, so Circle CCTP is asked about that chain only.
+func Lookup(ctx context.Context, rt http.RoundTripper, txs []string, network string, pause func()) []Result {
 	hc := &http.Client{Timeout: 30 * time.Second, Transport: rt}
+	cctpOn := func(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
+		return cctp(ctx, hc, tx, network, pause)
+	}
 	var out []Result
 	for _, tx := range txs {
 		tx = strings.TrimSpace(tx)
@@ -64,7 +68,7 @@ func Lookup(ctx context.Context, rt http.RoundTripper, txs []string, pause func(
 			continue
 		}
 		r := Result{Tx: tx}
-		for _, f := range []func(context.Context, *http.Client, string) ([]Hop, error){layerZero, wormhole, across, cctp, deBridge} {
+		for _, f := range []func(context.Context, *http.Client, string) ([]Hop, error){layerZero, wormhole, across, cctpOn, deBridge} {
 			if ctx.Err() != nil {
 				break
 			}
@@ -274,14 +278,22 @@ func across(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 
 // ---------- Circle CCTP ----------
 
-// Circle's domain numbers; the source domain must be known, so each is tried.
+// Circle's domain numbers; the source domain must be known, so without a
+// network each is tried in turn.
 var cctpDomains = map[int]string{0: "ethereum", 1: "avalanche", 2: "optimism", 3: "arbitrum", 5: "solana", 6: "base", 7: "polygon", 10: "unichain", 11: "linea", 14: "worldchain"}
 
-func cctp(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
+func cctp(ctx context.Context, hc *http.Client, tx, network string, pause func()) ([]Hop, error) {
+	asked := 0
 	for _, dom := range []int{0, 3, 6, 2, 7, 1, 10, 11, 14, 5} { // busiest first
 		chain := cctpDomains[dom]
 		if (dom == 5) == strings.HasPrefix(tx, "0x") { // only Solana (domain 5) has non-0x hashes
 			continue
+		}
+		if network != "" && !strings.EqualFold(network, chain) {
+			continue
+		}
+		if asked++; asked > 1 && pause != nil {
+			pause()
 		}
 		var d struct {
 			Messages []struct {

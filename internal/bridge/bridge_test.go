@@ -44,7 +44,7 @@ func TestLookup(t *testing.T) {
 	LayerZeroAPI, WormholeAPI, AcrossAPI, CircleAPI, DeBridgeAPI = srv.URL+"/lz", srv.URL+"/wh", srv.URL+"/across", srv.URL+"/circle", srv.URL+"/deb"
 	dir := filepath.Join(t.TempDir(), "run")
 	var log strings.Builder
-	rs, head, err := Run(context.Background(), []string{txA, txW, txL, "not-a-hash"}, dir, audit.StampOptions{}, "test", &log)
+	rs, head, err := Run(context.Background(), []string{txA, txW, txL, "not-a-hash"}, "", dir, audit.StampOptions{}, "test", &log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,5 +72,13 @@ func TestLookup(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "bridge.json")); err != nil {
 		t.Error(err)
+	}
+	// With the network known, Circle is asked once per transaction, not up to 9 times.
+	dir2 := filepath.Join(t.TempDir(), "run2")
+	if _, _, err := Run(context.Background(), []string{txA}, "ethereum", dir2, audit.StampOptions{}, "test", &log); err != nil {
+		t.Fatal(err)
+	}
+	if rep, _ := audit.Verify(dir2); rep.Responses != 5 {
+		t.Errorf("with a network: %d calls, want 5 (one per explorer)", rep.Responses)
 	}
 }

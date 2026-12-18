@@ -505,7 +505,8 @@
   function linkOut(e) {
     const hashes = [...e.tx.keys()].filter((h) => h[0] !== '\u0000');
     const props = [['Transactions', String(e.n), 'count']];
-    if (e.hasV) props.push(['Total value', fmtNum(e.v) + e.unit, 'value']);
+    // The label rounds big totals; the property keeps the exact one.
+    if (e.hasV) props.push(['Total value', e.v.toLocaleString('en-US', { maximumFractionDigits: 8 }) + e.unit, 'value']);
     if (e.first) props.push(['First seen', e.first, 'first'], ['Last seen', e.last, 'last']);
     if (e.coinjoin) props.push(['CoinJoin', `${e.coinjoin} of these look like CoinJoin mixing: the sender can't be tied to a specific output`, 'coinjoin']);
     if (e.change) props.push(['Likely change', `Probably change back to the sender (${String(e.change).replace(/_/g, ' ').replace('+', ' and ')})`, 'change']);
@@ -515,11 +516,15 @@
     return { s: e.s, t: e.t, label: (e.coinjoin ? 'CoinJoin · ' : '') + lbl, props, tx };
   }
 
-  // The same link without the transactions in drop (a Set of hashes).
+  // The same link less some transactions: drop maps a key to how many of its
+  // occurrences to remove (a hashless row can occur more than once).
   function withoutTxs(link, drop) {
     const { unit, hasV, change, rows } = link.tx;
     const e = { s: link.s, t: link.t, n: 0, v: 0, tx: new Map(), first: '', last: '', unit, hasV, change };
-    for (const [h, x] of Object.entries(rows)) if (!drop.has(h)) addTx(e, h, x);
+    for (const [h, [n, v, d, cj]] of Object.entries(rows)) {
+      const left = n - Math.min(n, drop.get(h) || 0);
+      if (left) addTx(e, h, [left, (v * left) / n, d, Math.min(cj, left)]);
+    }
     return linkOut(e);
   }
 

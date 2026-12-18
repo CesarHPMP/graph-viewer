@@ -20,7 +20,7 @@ var TxPattern = regexp.MustCompile(`^(0x[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{80,
 
 // Run looks up txs and, with an audit folder, records every call and keeps
 // the answers as evidence there, writing bridge.json next to the log.
-func Run(ctx context.Context, txs []string, auditDir string, stamp audit.StampOptions, version string, log io.Writer) ([]Result, string, error) {
+func Run(ctx context.Context, txs []string, network, auditDir string, stamp audit.StampOptions, version string, log io.Writer) ([]Result, string, error) {
 	var clean []string
 	seen := map[string]bool{}
 	for _, t := range txs {
@@ -35,16 +35,16 @@ func Run(ctx context.Context, txs []string, auditDir string, stamp audit.StampOp
 	}
 	pause := func() { crawl.Sleep(ctx, 0.3) }
 	if auditDir == "" {
-		return Lookup(ctx, nil, clean, pause), "", nil
+		return Lookup(ctx, nil, clean, network, pause), "", nil
 	}
 	l, err := audit.Create(auditDir, nil, true)
 	if err != nil {
 		return nil, "", err
 	}
 	host, _ := os.Hostname()
-	l.Add("start", map[string]any{"tool": "graph-viewer", "version": version, "chain": "bridge", "args": clean, "host": host})
+	l.Add("start", map[string]any{"tool": "graph-viewer", "version": version, "chain": "bridge", "network": network, "args": clean, "host": host})
 	fmt.Fprintf(log, "[bridge] looking up %d transaction(s) at LayerZero, Wormhole, Across, Circle CCTP and deBridge ...\n", len(clean))
-	rs := Lookup(ctx, l.Transport(nil), clean, pause)
+	rs := Lookup(ctx, l.Transport(nil), clean, network, pause)
 	n := 0
 	for _, r := range rs {
 		for _, h := range r.Hops {

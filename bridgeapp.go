@@ -20,7 +20,8 @@ type BridgeFound struct {
 }
 
 // BridgeLookup asks the bridge explorers about txs, in an audited run folder.
-func (a *App) BridgeLookup(txs []string, ots bool, tsaURL string) (BridgeFound, error) {
+// network is the chain the txs are on, or "" when unknown.
+func (a *App) BridgeLookup(txs []string, network string, ots bool, tsaURL string) (BridgeFound, error) {
 	dir, err := a.NewRunDir("bridge")
 	if err != nil {
 		return BridgeFound{}, err
@@ -28,7 +29,7 @@ func (a *App) BridgeLookup(txs []string, ots bool, tsaURL string) (BridgeFound, 
 	var msg strings.Builder
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	defer cancel()
-	rs, h, err := bridge.Run(ctx, txs, dir, audit.StampOptions{OTS: ots, TSA: job.TSAConfig(tsaURL)}, Version, &msg)
+	rs, h, err := bridge.Run(ctx, txs, network, dir, audit.StampOptions{OTS: ots, TSA: job.TSAConfig(tsaURL)}, Version, &msg)
 	if err != nil {
 		os.Remove(dir)
 		return BridgeFound{}, err
