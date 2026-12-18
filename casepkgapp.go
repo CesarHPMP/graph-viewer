@@ -115,6 +115,10 @@ func (a *App) SignOffPackage(s casepkg.SignOff, ots bool, tsaURL string) (casepk
 	if err != nil {
 		return r, err
 	}
-	a.LogStep("case package reviewed", map[string]any{"package": a.opened.Path, "package_sha256": a.opened.SHA256, "reviewer": s.Reviewer, "role": s.Role, "verdict": s.Verdict, "remarks": s.Remarks, "reviewed_package": r.Path, "reviewed_sha256": r.SHA256, "review_log": r.LogHash})
+	a.LogStep("case package reviewed", map[string]any{
+		"package": a.opened.Path, "package_sha256": a.opened.SHA256,
+		"reviewer": s.Reviewer, "role": s.Role, "verdict": s.Verdict, "remarks": s.Remarks,
+		"reviewed_package": r.Path, "reviewed_sha256": r.SHA256, "review_log": r.LogHash,
+	})
 	return r, nil
 }

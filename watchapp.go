@@ -92,7 +92,8 @@ func (a *App) WatchCheck(ethKey, tronKey, apiBase string) (WatchChecked, error) 
 	home, _ := os.UserHomeDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	res, err := watch.Check(ctx, s, watch.Options{RunsDir: filepath.Join(home, ".graph-viewer", "runs"), EtherscanKey: ethKey, TronGridKey: tronKey, APIBase: apiBase}, crawl.Log{Out: io.Discard, Err: io.Discard})
+	opts := watch.Options{RunsDir: filepath.Join(home, ".graph-viewer", "runs"), EtherscanKey: ethKey, TronGridKey: tronKey, APIBase: apiBase}
+	res, err := watch.Check(ctx, s, opts, crawl.Log{Out: io.Discard, Err: io.Discard})
 	if err != nil {
 		return WatchChecked{}, err
 	}

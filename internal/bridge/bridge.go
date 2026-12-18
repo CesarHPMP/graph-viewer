@@ -286,6 +286,7 @@ func cctp(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 		var d struct {
 			Messages []struct {
 				Status string `json:"status"`
+				DstTx  string `json:"destinationMintTxHash"`
 				Msg    struct {
 					Dst  json.Number `json:"destinationDomain"`
 					Body struct {
@@ -302,7 +303,7 @@ func cctp(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 		var out []Hop
 		for _, m := range d.Messages {
 			dst, _ := m.Msg.Dst.Int64()
-			out = append(out, Hop{Bridge: "Circle CCTP", SrcChain: chain, SrcTx: tx, From: m.Msg.Body.Sender, DstChain: chainName(cctpDomains, int(dst)),
+			out = append(out, Hop{Bridge: "Circle CCTP", SrcChain: chain, SrcTx: tx, From: m.Msg.Body.Sender, DstChain: chainName(cctpDomains, int(dst)), DstTx: m.DstTx,
 				To: m.Msg.Body.MintRecipient, Amount: scale(m.Msg.Body.Amount, 6), Token: "USDC", Status: m.Status})
 		}
 		if len(out) > 0 {

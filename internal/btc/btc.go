@@ -907,7 +907,11 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	}
 	k := &crawler{
 		cfg: cfg, log: log,
-		c:       &client{seen: seenMap(cfg), base: apiBaseFor(cfg.APIBase), http: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport}, sleep: cfg.RateSleep, floor: cfg.RateSleep, log: log, ctx: ctx},
+		c: &client{
+			seen: seenMap(cfg), base: apiBaseFor(cfg.APIBase),
+			http:  &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport},
+			sleep: cfg.RateSleep, floor: cfg.RateSleep, log: log, ctx: ctx,
+		},
 		visited: map[string]bool{}, hubCache: map[string]hubResult{}, nodes: map[string]*Node{}, exclude: map[string]bool{},
 	}
 	for _, a := range cfg.Exclude {

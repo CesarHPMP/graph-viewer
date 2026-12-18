@@ -9,7 +9,10 @@ const R = MaltegoReader;
 
 const PALETTE = ['#4e9cf5', '#f08c2e', '#3cc48a', '#e8618c', '#a07cf0', '#2fbfcf', '#c9b02a', '#8fbf3a', '#d65db1', '#8a9bb0', '#6f7cf2', '#d9822b'];
 const ROLE_COLORS = { SEED: '#e5484d', PATH: '#f08c2e', HUB_TERMINAL: '#a07cf0', Address: '#4e9cf5' };
-const TYPE_PRESETS = ['maltego.BTCAddress', 'maltego.BTCTransaction', 'maltego.ETHAddress', 'maltego.ETHTransaction', 'Address', 'Transaction', 'Person', 'Exchange', 'Wallet', 'Email', 'Phone', 'Domain', 'Organization'];
+const TYPE_PRESETS = [
+  'maltego.BTCAddress', 'maltego.BTCTransaction', 'maltego.ETHAddress', 'maltego.ETHTransaction',
+  'Address', 'Transaction', 'Person', 'Exchange', 'Wallet', 'Email', 'Phone', 'Domain', 'Organization',
+];
 
 let graph = null, renderer = null, fa2 = null;
 let meta = { label: '', format: '', types: {} };
@@ -66,7 +69,12 @@ function explorerLink(d) {
   if (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(v)) return ['Tronscan', 'https://tronscan.org/#/address/' + v];
   return null;
 }
-const chainOf = (v) => (/^0x[0-9a-f]{40}$/i.test(v) ? 'eth' : /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(v) ? 'tron' : /^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(v) || /^[0-9a-f]{64}$/i.test(v) ? 'btc' : null);
+function chainOf(v) {
+  if (/^0x[0-9a-f]{40}$/i.test(v)) return 'eth';
+  if (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(v)) return 'tron';
+  if (/^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(v) || /^[0-9a-f]{64}$/i.test(v)) return 'btc';
+  return null;
+}
 
 // ---------- worker parsing (Maltego / GraphML / JSON) ----------
 let worker = null;
@@ -84,6 +92,26 @@ function parseFiles(files, label) {
 function fail(e) { console.error(e); busy(''); toast(e.message || String(e)); }
 
 // ---------- building / merging ----------
+// A link's full set of transaction hashes, or null when it lists none or only some.
+function linkHashes(props) {
+  const p = props.find((x) => x[0] === 'Transaction hashes');
+  return p && !p[1].includes('…') ? new Set(p[1].split('\n')) : null;
+}
+const isSubset = (a, b) => [...a].every((h) => b.has(h));
+// Two crawls of the same pair share transactions: keep the link that holds
+// all of them, so totals don't count the shared ones twice. Returns true
+// when an existing link already covers the new one.
+function coveredByOverlap(s, t, props) {
+  const mine = linkHashes(props);
+  if (!mine) return false;
+  for (const e of graph.outEdges(s, t)) {
+    const theirs = linkHashes(graph.getEdgeAttribute(e, 'p') || []);
+    if (!theirs) continue;
+    if (isSubset(mine, theirs)) return true;
+    if (isSubset(theirs, mine)) graph.dropEdge(e);
+  }
+  return false;
+}
 function ensureGraph() {
   if (graph) return;
   graph = new graphology.MultiDirectedGraph();
@@ -202,13 +230,17 @@ function merge(g, label, mode) {
     if (s === undefined || t === undefined) continue;
     const props = (e.props || []).filter((p) => p[0] !== 'Transaction label');
     const k = linkKey(s, t, e.label || '', props);
-    if (!replace && seen.has(k)) continue;
+    if (!replace && (seen.has(k) || coveredByOverlap(s, t, props))) continue;
     seen.add(k);
     const note = (e.props || []).find((p) => p[0] === 'Transaction label');
     graph.addEdge(s, t, { label: e.label || '', size: 1, p: props, note: note ? note[1] : undefined });
   }
   const nl = applyLabels(g.labels || [], g.txLabels || []);
-  step(restoring ? 'session restored' : 'graph loaded', { source: label || '', format: g.format || '', mode: replace ? 'replace' : 'add', entities_read: g.nodes.length, links_read: (g.edges || []).length, labels_applied: nl || 0, entities_now: graph.order, links_now: graph.size });
+  step(restoring ? 'session restored' : 'graph loaded', {
+    source: label || '', format: g.format || '', mode: replace ? 'replace' : 'add',
+    entities_read: g.nodes.length, links_read: (g.edges || []).length, labels_applied: nl || 0,
+    entities_now: graph.order, links_now: graph.size,
+  });
   hasSavedLayout = false;
   graph.forEachNode((k, a) => { if (a.mx !== undefined) hasSavedLayout = true; });
   if (replace) {
@@ -289,7 +321,17 @@ function groupParallel() {
     return a;
   }, { attributes: ['pn', 'plabel', 'pdup'] });
   // link width from the amount it carries (summed for grouped links), on a log scale
-  const amtOf = (e, a) => { const list = parallel.get(e); if (!list) return a.amt; let v = 0, any = false; for (const x of list) { const m = graph.getEdgeAttribute(x, 'amt'); if (m > 0) { v += m; any = true; } } return any ? v : NaN; };
+  // A bundle of parallel links counts the sum of its amounts.
+  const amtOf = (e, a) => {
+    const list = parallel.get(e);
+    if (!list) return a.amt;
+    let v = 0, any = false;
+    for (const x of list) {
+      const m = graph.getEdgeAttribute(x, 'amt');
+      if (m > 0) { v += m; any = true; }
+    }
+    return any ? v : NaN;
+  };
   let lo = Infinity, hi = -Infinity;
   graph.forEachEdge((e, a) => { if (a.pdup) return; const v = amtOf(e, a); if (v > 0) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
   const L0 = Math.log(lo), span = Math.log(hi) - L0;
@@ -353,7 +395,12 @@ function restyle() {
   sorted.forEach(([t]) => colorFor(t));
   typeInfo = new Map(sorted.map(([t, c]) => [t, { color: colorFor(t), count: c, name: typeName(t) }]));
   const N = graph.order, f = N > 20000 ? 0.7 : 1.1;
-  graph.updateEachNodeAttributes((k, a) => { a.color = colorFor(a.d.type); a.label = display(a.d); a.size = Math.min(22, (N < 300 ? 5 : 2.6) + Math.sqrt(graph.degree(k)) * f); return a; }, { attributes: ['color', 'label', 'size'] });
+  graph.updateEachNodeAttributes((k, a) => {
+    a.color = colorFor(a.d.type);
+    a.label = display(a.d);
+    a.size = Math.min(22, (N < 300 ? 5 : 2.6) + Math.sqrt(graph.degree(k)) * f);
+    return a;
+  }, { attributes: ['color', 'label', 'size'] });
   graph.updateEachEdgeAttributes((e, a) => { a.dlabel = a.note ? a.note + (a.label && a.label !== 'link' ? ' · ' + a.label : '') : a.label; return a; }, { attributes: ['dlabel'] });
   measureFlow();
   groupParallel();
@@ -463,7 +510,12 @@ function edgeReducer(k, a) {
   if (a.w && $('widthAmt').checked && !$('widthAmtL').hidden) a = { ...a, size: a.w };
   const active = hovered || selected;
   if (active) {
-    if (s === active || t === active) return { ...a, color: T.edgeHi, size: a.pn || (a.w && $('widthAmt').checked && !$('widthAmtL').hidden) ? a.size + 0.6 : activeDeg > 60 ? 0.8 : 1.6, zIndex: 1, label: mode !== 'off' && (activeDeg <= 40 || a.pn) ? lab : '' };
+    if (s === active || t === active) {
+      const wide = a.pn || (a.w && $('widthAmt').checked && !$('widthAmtL').hidden);
+      const size = wide ? a.size + 0.6 : activeDeg > 60 ? 0.8 : 1.6;
+      const showLabel = mode !== 'off' && (activeDeg <= 40 || a.pn);
+      return { ...a, color: T.edgeHi, size, zIndex: 1, label: showLabel ? lab : '' };
+    }
     if (!$('showEdges').checked || graph.size > 3000) return { ...a, hidden: true };
     return { ...a, color: T.dim, label: '' };
   }
@@ -552,7 +604,15 @@ function bindRenderer() {
     select(node, false);
   });
   renderer.on('clickEdge', ({ edge }) => { if (!linkFrom) selectEdge(edge); });
-  renderer.on('clickStage', () => { if (dragMoved) return; if (pathFrom) { endPathMode(); return; } if (linkFrom) { endLinkMode(); return; } if (pathNodes) { clearPath(); return; } selected = null; selectedEdge = null; closeDetails(); setFocus(); });
+  // A click on empty space leaves the current mode, or else clears the selection.
+  renderer.on('clickStage', () => {
+    if (dragMoved) return;
+    if (pathFrom) { endPathMode(); return; }
+    if (linkFrom) { endLinkMode(); return; }
+    if (pathNodes) { clearPath(); return; }
+    selected = null; selectedEdge = null;
+    closeDetails(); setFocus();
+  });
   renderer.on('doubleClickNode', ({ node, preventSigmaDefault }) => { preventSigmaDefault(); select(node, true); });
   renderer.on('downNode', ({ node }) => { dragging = node; dragMoved = false; const a = graph.getNodeAttributes(node); dragging0 = [a.x, a.y]; });
   renderer.getMouseCaptor().on('mousemovebody', (e) => {
@@ -563,7 +623,14 @@ function bindRenderer() {
     e.preventSigmaDefault(); e.original.preventDefault(); e.original.stopPropagation();
   });
   renderer.getMouseCaptor().on('mouseup', () => {
-    if (dragging && dragMoved) { const k = dragging, [x, y] = dragging0, was = !!graph.getNodeAttribute(k, 'fixed'); graph.setNodeAttribute(k, 'fixed', true); pushUndo('Move entity', () => graph.hasNode(k) && graph.mergeNodeAttributes(k, { x, y, fixed: was })); pinsChanged(); scheduleSave(); if (k === selected) renderDetails(k); }
+    if (dragging && dragMoved) {
+      // A dragged entity stays pinned where it was dropped.
+      const k = dragging, [x, y] = dragging0, was = !!graph.getNodeAttribute(k, 'fixed');
+      graph.setNodeAttribute(k, 'fixed', true);
+      pushUndo('Move entity', () => graph.hasNode(k) && graph.mergeNodeAttributes(k, { x, y, fixed: was }));
+      pinsChanged(); scheduleSave();
+      if (k === selected) renderDetails(k);
+    }
     dragging = null; setTimeout(() => (dragMoved = false), 0);
   });
 }
@@ -571,8 +638,18 @@ function bindRenderer() {
 // ---------- filters ----------
 function renderTypes() {
   const keys = [...typeInfo.keys()];
-  $('types').innerHTML = keys.length ? keys.map((t, idx) => { const i = typeInfo.get(t); return `<label title="${esc(t)}"><input type="checkbox" data-t="${idx}" ${hiddenTypes.has(t) ? '' : 'checked'}><span class="dot" style="background:${i.color}"></span><span class="nm">${esc(i.name)}</span><span class="n">${fmt(i.count)}</span></label>`; }).join('') : '<p class="small">No entities yet.</p>';
-  $('types').querySelectorAll('input').forEach((el) => el.addEventListener('change', () => { const t = keys[+el.dataset.t]; el.checked ? hiddenTypes.delete(t) : hiddenTypes.add(t); applyFilters(); }));
+  const typeRow = (t, idx) => {
+    const i = typeInfo.get(t);
+    return `<label title="${esc(t)}"><input type="checkbox" data-t="${idx}" ${hiddenTypes.has(t) ? '' : 'checked'}>`
+      + `<span class="dot" style="background:${i.color}"></span><span class="nm">${esc(i.name)}</span>`
+      + `<span class="n">${fmt(i.count)}</span></label>`;
+  };
+  $('types').innerHTML = keys.length ? keys.map(typeRow).join('') : '<p class="small">No entities yet.</p>';
+  $('types').querySelectorAll('input').forEach((el) => el.addEventListener('change', () => {
+    const t = keys[+el.dataset.t];
+    el.checked ? hiddenTypes.delete(t) : hiddenTypes.add(t);
+    applyFilters();
+  }));
   let maxDeg = 0; graph.forEachNode((k) => { maxDeg = Math.max(maxDeg, graph.degree(k)); });
   $('minDeg').max = String(Math.max(5, Math.min(50, maxDeg)));
 }
@@ -587,7 +664,13 @@ function applyFilters() {
   if (minAmt > 0 || dates) {
     const ok = (a) => (!(minAmt > 0) || isNaN(a.amt) || a.amt >= minAmt) && (!dates || isNaN(a.t0) || ((isNaN(day1) || a.t0 < day1) && (isNaN(day0) || a.t1 >= day0)));
     graph.forEachEdge((e, a) => { if (a.pdup) return; const list = parallel.get(e) || [e]; if (!list.some((x) => ok(graph.getEdgeAttributes(x)))) hiddenEdges.add(e); });
-    graph.forEachNode((k) => { if (k === selected || graph.degree(k) === 0) return; let vis = false; graph.forEachEdge(k, (e, a) => { if (!vis && !hiddenEdges.has(a.pdup || e)) vis = true; }); if (!vis) hiddenNodes.add(k); });
+    // Hide entities left with no visible link (never the selected one).
+    graph.forEachNode((k) => {
+      if (k === selected || graph.degree(k) === 0) return;
+      let vis = false;
+      graph.forEachEdge(k, (e, a) => { if (!vis && !hiddenEdges.has(a.pdup || e)) vis = true; });
+      if (!vis) hiddenNodes.add(k);
+    });
   }
   graph.forEachNode((k, a) => {
     const d = graph.degree(k);
@@ -617,7 +700,10 @@ $('allT').onclick = () => { if (!graph) return; hiddenTypes.clear(); renderTypes
 $('noneT').onclick = () => { if (!graph) return; hiddenTypes = new Set(typeInfo.keys()); renderTypes(); applyFilters(); };
 
 // ---------- layouts ----------
-function setLayoutButton(name) { document.querySelectorAll('#layouts button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.l === name))); $('layoutMaltego').disabled = !hasSavedLayout; }
+function setLayoutButton(name) {
+  document.querySelectorAll('#layouts button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.l === name)));
+  $('layoutMaltego').disabled = !hasSavedLayout;
+}
 function stopForce() {
   if (fa2) { fa2.kill(); fa2 = null; scheduleSave(); }
   clearTimeout(stopForce.t);
@@ -640,8 +726,22 @@ function startForce(ms) {
 // pinned entities: dragged by hand, left in place by every layout
 function pinCount() { let n = 0; graph && graph.forEachNode((k, a) => { if (a.fixed) n++; }); return n; }
 function pinsChanged() { const n = pinCount(); $('unpinAll').hidden = !n; $('unpinAll').textContent = n === 1 ? 'Unpin 1 entity' : `Unpin ${fmt(n)} entities`; }
-function setPinned(k, on) { const was = !!graph.getNodeAttribute(k, 'fixed'); graph.setNodeAttribute(k, 'fixed', on); pushUndo(on ? 'Pin' : 'Unpin', () => graph.hasNode(k) && graph.setNodeAttribute(k, 'fixed', was)); pinsChanged(); }
-$('unpinAll').onclick = () => { const was = []; graph.forEachNode((k, a) => { if (a.fixed) was.push(k); }); graph.updateEachNodeAttributes((k, a) => { a.fixed = false; return a; }, { attributes: ['fixed'] }); pushUndo('Unpin all', () => { for (const k of was) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'fixed', true); }); pinsChanged(); if (selected) renderDetails(selected); };
+function setPinned(k, on) {
+  const was = !!graph.getNodeAttribute(k, 'fixed');
+  graph.setNodeAttribute(k, 'fixed', on);
+  pushUndo(on ? 'Pin' : 'Unpin', () => graph.hasNode(k) && graph.setNodeAttribute(k, 'fixed', was));
+  pinsChanged();
+}
+$('unpinAll').onclick = () => {
+  const was = [];
+  graph.forEachNode((k, a) => { if (a.fixed) was.push(k); });
+  graph.updateEachNodeAttributes((k, a) => { a.fixed = false; return a; }, { attributes: ['fixed'] });
+  pushUndo('Unpin all', () => {
+    for (const k of was) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'fixed', true);
+  });
+  pinsChanged();
+  if (selected) renderDetails(selected);
+};
 
 // animate to target positions (Map key -> [x,y])
 function moveTo(target, name) {
@@ -658,13 +758,25 @@ function moveTo(target, name) {
   const t0 = performance.now(), dur = 450;
   const step = (now) => {
     const t = Math.min(1, (now - t0) / dur), e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-    graph.updateEachNodeAttributes((k, a) => { const p = target.get(k), q0 = before.get(k); if (p && q0) { a.x = q0[0] + (p[0] - q0[0]) * e; a.y = q0[1] + (p[1] - q0[1]) * e; } return a; }, { attributes: ['x', 'y'] });
+    graph.updateEachNodeAttributes((k, a) => {
+      const p = target.get(k), q0 = before.get(k);
+      if (p && q0) {
+        a.x = q0[0] + (p[0] - q0[0]) * e;
+        a.y = q0[1] + (p[1] - q0[1]) * e;
+      }
+      return a;
+    }, { attributes: ['x', 'y'] });
     if (t < 1) requestAnimationFrame(step); else { fit(); scheduleSave(); }
   };
   requestAnimationFrame(step);
 }
 
-const byTypeThenDegree = (a, b) => { const ta = graph.getNodeAttribute(a, 'd').type, tb = graph.getNodeAttribute(b, 'd').type; return ta === tb ? graph.degree(b) - graph.degree(a) : (typeInfo.get(tb)?.count || 0) - (typeInfo.get(ta)?.count || 0) || (ta < tb ? -1 : 1); };
+// Most common type first, then by name; within a type, most links first.
+const byTypeThenDegree = (a, b) => {
+  const ta = graph.getNodeAttribute(a, 'd').type, tb = graph.getNodeAttribute(b, 'd').type;
+  if (ta === tb) return graph.degree(b) - graph.degree(a);
+  return (typeInfo.get(tb)?.count || 0) - (typeInfo.get(ta)?.count || 0) || (ta < tb ? -1 : 1);
+};
 
 function rootsFor() {
   if (selected && graph.hasNode(selected)) return [selected];
@@ -698,7 +810,15 @@ function layoutHierarchy() {
   layers.forEach((layer, li) => {
     if (!layer) return;
     if (li > 0) {
-      const bc = new Map(layer.map((k) => { let s = 0, c = 0; graph.forEachNeighbor(k, (nb) => { const p = pos.get(nb); if (p && depth.get(nb) < li) { s += p[1]; c++; } }); return [k, c ? s / c : 0]; }));
+      // Barycentre: the average height of each entity's neighbours in earlier layers.
+      const bc = new Map(layer.map((k) => {
+        let s = 0, c = 0;
+        graph.forEachNeighbor(k, (nb) => {
+          const p = pos.get(nb);
+          if (p && depth.get(nb) < li) { s += p[1]; c++; }
+        });
+        return [k, c ? s / c : 0];
+      }));
       layer.sort((a, b) => bc.get(b) - bc.get(a));
     } else layer.sort(byTypeThenDegree);
     const cols = Math.ceil(layer.length / maxCol), per = Math.ceil(layer.length / cols);
@@ -770,7 +890,10 @@ function layoutMaltego() {
   moveTo(pos, 'maltego');
 }
 
-const LAYOUTS = { force: () => (fa2 ? stopForce() : startForce(0)), maltego: layoutMaltego, hierarchy: layoutHierarchy, radial: layoutRadial, circle: layoutCircle, type: layoutByType, grid: layoutGrid, spread: layoutSpread };
+const LAYOUTS = {
+  force: () => (fa2 ? stopForce() : startForce(0)), maltego: layoutMaltego, hierarchy: layoutHierarchy,
+  radial: layoutRadial, circle: layoutCircle, type: layoutByType, grid: layoutGrid, spread: layoutSpread,
+};
 document.querySelectorAll('#layouts button').forEach((b) => (b.onclick = () => { if (graph && graph.order) LAYOUTS[b.dataset.l](); }));
 
 // ---------- camera ----------
@@ -827,7 +950,13 @@ function deleteNode(k) {
   graph.forEachEdge(k, (e, ea, s, t) => edges.push([e, s, t, { ...ea }]));
   step('delete entity', { value: a.d.label, type: a.d.type, links: edges.length });
   graph.dropNode(k);
-  pushUndo('Delete entity', () => { if (graph.hasNode(k)) return; graph.addNode(k, a); for (const [e, s, t, ea] of edges) if (graph.hasNode(s) && graph.hasNode(t) && !graph.hasEdge(e)) graph.addEdgeWithKey(e, s, t, ea); });
+  pushUndo('Delete entity', () => {
+    if (graph.hasNode(k)) return;
+    graph.addNode(k, a);
+    for (const [e, s, t, ea] of edges) {
+      if (graph.hasNode(s) && graph.hasNode(t) && !graph.hasEdge(e)) graph.addEdgeWithKey(e, s, t, ea);
+    }
+  });
   selected = null; closeDetails(); restyle(); scheduleSave();
 }
 function deleteEdge(e) {
@@ -853,7 +982,14 @@ function editEdge(e, label, note, props) {
   if (blocked('edit')) return;
   const old = { label: graph.getEdgeAttribute(e, 'label'), note: graph.getEdgeAttribute(e, 'note'), p: graph.getEdgeAttribute(e, 'p') };
   graph.mergeEdgeAttributes(e, { label, note: note || undefined, p: props });
-  { const [s, t] = graph.extremities(e); step('edit link', { from: nodeLabel(s), to: nodeLabel(t), before: { label: old.label || '', note: old.note || '', props: old.p || [] }, after: { label: label || '', note: note || '', props: props || [] } }); }
+  {
+    const [s, t] = graph.extremities(e);
+    step('edit link', {
+      from: nodeLabel(s), to: nodeLabel(t),
+      before: { label: old.label || '', note: old.note || '', props: old.p || [] },
+      after: { label: label || '', note: note || '', props: props || [] },
+    });
+  }
   pushUndo('Edit link', () => graph.hasEdge(e) && graph.mergeEdgeAttributes(e, old));
   restyle(); scheduleSave();
 }
@@ -874,19 +1010,26 @@ function startPathMode(from) {
 function endPathMode() { pathFrom = null; $('modeBar').classList.remove('on'); }
 function bfs(a, b, dir) {
   // Forward search never takes a link dated before the money reached u.
+  // An entity is visited again when money reaches it earlier, since that
+  // can open links the first, later arrival could not take.
   const prev = new Map([[a, null]]), at = new Map([[a, -Infinity]]), q = [a];
   for (let i = 0; i < q.length; i++) {
     const u = q[i];
-    if (u === b) break;
-    const go = (v, t) => {
-      if (!prev.has(v) && !hiddenNodes.has(v)) { prev.set(v, u); at.set(v, t); q.push(v); }
-      else if (prev.get(v) === u && t < at.get(v)) at.set(v, t); // parallel links: the money arrives with the earliest
+    const go = (v, t = -Infinity) => {
+      if (hiddenNodes.has(v) || at.get(v) <= t) return;
+      prev.set(v, u); at.set(v, t); q.push(v);
     };
-    if (dir === 'out') graph.forEachOutEdge(u, (e, x, s, v) => { if (!(x.t1 < at.get(u))) go(v, Math.max(at.get(u), x.t0 || -Infinity)); });
-    else graph.forEachNeighbor(u, (v) => go(v));
+    if (dir === 'out') {
+      graph.forEachOutEdge(u, (e, x, s, v) => {
+        if (!(x.t1 < at.get(u))) go(v, Math.max(at.get(u), x.t0 || -Infinity));
+      });
+    } else {
+      graph.forEachNeighbor(u, (v) => go(v));
+    }
   }
   if (!prev.has(b)) return null;
-  const path = []; for (let x = b; x !== null; x = prev.get(x)) path.push(x);
+  const path = [];
+  for (let x = b; x !== null; x = prev.get(x)) path.push(x);
   return path.reverse();
 }
 function pathLink(u, v) {
@@ -917,7 +1060,12 @@ function fitNodes(list) {
 }
 function renderPath(nodes, edges, how) {
   const D = $('details'), hops = nodes.length - 1;
-  const note = how === 'forward' ? 'Money flows along every link, and no link is dated before the one that brought the money in.' : how === 'backward' ? 'No forward route, so this is the route the money took the other way, from the second entity back to the first.' : 'No route follows the money in one direction, so some links are walked against their arrow.';
+  const notes = {
+    forward: 'Money flows along every link, and no link is dated before the one that brought the money in.',
+    backward: 'No forward route, so this is the route the money took the other way, from the second entity back to the first.',
+    mixed: 'No route follows the money in one direction, so some links are walked against their arrow.',
+  };
+  const note = notes[how];
   const steps = nodes.map((k, i) => {
     const a = graph.getNodeAttributes(k), n = a.d;
     let hop = '';
@@ -927,7 +1075,9 @@ function renderPath(nodes, edges, how) {
       const when = !isNaN(ea.t0) && ea.t0 !== undefined ? new Date(ea.t0).toISOString().slice(0, 10) : '';
       hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}</div>`;
     }
-    return `<li><button class="nb" data-k="${esc(k)}"><span class="dot" style="background:${a.color}"></span><span class="l">${esc(a.label)}</span>${n.notes ? `<span class="e tag">${esc(n.notes)}</span>` : ''}</button>${hop}</li>`;
+    const tag = n.notes ? `<span class="e tag">${esc(n.notes)}</span>` : '';
+    return `<li><button class="nb" data-k="${esc(k)}"><span class="dot" style="background:${a.color}"></span>`
+      + `<span class="l">${esc(a.label)}</span>${tag}</button>${hop}</li>`;
   }).join('');
   D.innerHTML = `
     <div class="dhead"><span class="pill">Path · ${fmt(hops)} ${hops === 1 ? 'hop' : 'hops'}</span><button class="x" id="closeD" aria-label="Close path">×</button></div>
@@ -940,10 +1090,23 @@ function renderPath(nodes, edges, how) {
   $('closeD').onclick = clearPath; $('pClear').onclick = clearPath;
   $('pSaveF').onsubmit = (ev) => { ev.preventDefault(); saveTrace($('pName').value.trim(), nodes, edges, how); };
   $('pCopy').onclick = async (ev) => {
-    const lines = nodes.map((k, i) => { const d = graph.getNodeAttribute(k, 'd'); let t = (i + 1) + '. ' + d.label + (d.notes ? ' (' + d.notes + ')' : ''); if (i < edges.length && edges[i][0]) { const ea = graph.getEdgeAttributes(edges[i][0]); const l = ea.pn ? ea.plabel : ea.dlabel; if (l && l !== 'link') t += '\n   ' + (edges[i][1] ? '-> ' : '<- ') + l; } return t; });
+    const lines = nodes.map((k, i) => {
+      const d = graph.getNodeAttribute(k, 'd');
+      let t = (i + 1) + '. ' + d.label + (d.notes ? ' (' + d.notes + ')' : '');
+      if (i < edges.length && edges[i][0]) {
+        const ea = graph.getEdgeAttributes(edges[i][0]);
+        const l = ea.pn ? ea.plabel : ea.dlabel;
+        if (l && l !== 'link') t += '\n   ' + (edges[i][1] ? '-> ' : '<- ') + l;
+      }
+      return t;
+    });
     try { await navigator.clipboard.writeText(lines.join('\n')); ev.target.textContent = 'Copied'; } catch { ev.target.textContent = 'Copy blocked'; }
   };
-  D.querySelectorAll('.nb').forEach((b) => { b.onclick = () => goTo(b.dataset.k); b.onmouseenter = () => { hovered = b.dataset.k; refresh(); }; b.onmouseleave = () => { hovered = null; refresh(); }; });
+  D.querySelectorAll('.nb').forEach((b) => {
+    b.onclick = () => goTo(b.dataset.k);
+    b.onmouseenter = () => { hovered = b.dataset.k; refresh(); };
+    b.onmouseleave = () => { hovered = null; refresh(); };
+  });
 }
 
 function askLink(s, t) {
@@ -951,7 +1114,14 @@ function askLink(s, t) {
   $('linkFromTo').textContent = shorten(graph.getNodeAttribute(s, 'd').label) + '  →  ' + shorten(graph.getNodeAttribute(t, 'd').label);
   $('linkLabel').value = ''; $('linkNote').value = '';
   d.showModal(); $('linkNote').focus();
-  $('linkSave').onclick = (ev) => { ev.preventDefault(); const e = addLink(s, t, $('linkLabel').value.trim()); const n = $('linkNote').value.trim(); if (n) { graph.setEdgeAttribute(e, 'note', n); restyle(); } d.close(); selectEdge(e); };
+  $('linkSave').onclick = (ev) => {
+    ev.preventDefault();
+    const e = addLink(s, t, $('linkLabel').value.trim());
+    const n = $('linkNote').value.trim();
+    if (n) { graph.setEdgeAttribute(e, 'note', n); restyle(); }
+    d.close();
+    selectEdge(e);
+  };
 }
 $('linkCancel').onclick = (ev) => { ev.preventDefault(); $('dLink').close(); };
 
@@ -981,7 +1151,12 @@ $('addLink').onclick = () => {
 $('newGraph').onclick = () => {
   if (blocked('start a new graph')) return;
   const b = $('newGraph');
-  if (graph && graph.order && b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to clear'; setTimeout(() => { b.dataset.armed = ''; b.textContent = 'New graph'; }, 3000); return; }
+  // The first click only arms the button, so a graph isn't cleared by accident.
+  if (graph && graph.order && b.dataset.armed !== '1') {
+    b.dataset.armed = '1'; b.textContent = 'Click again to clear';
+    setTimeout(() => { b.dataset.armed = ''; b.textContent = 'New graph'; }, 3000);
+    return;
+  }
   b.dataset.armed = ''; b.textContent = 'New graph';
   merge({ nodes: [], edges: [], types: {}, format: '' }, 'New graph', 'replace');
   $('empty').style.display = 'none';
@@ -1009,12 +1184,18 @@ function neighborRows(list) {
   return list.slice(0, 300).map(([nk, ea, e]) => {
     const a = graph.getNodeAttributes(nk), tip = (ea.p || []).map((p) => p[0] + ': ' + p[1]).join('\n');
     const lab = ea.dlabel === 'link' ? '' : ea.dlabel;
-    return `<div class="nbr"><button class="nb" data-k="${esc(nk)}" title="${esc(tip)}"><span class="dot" style="background:${a.color}"></span><span class="l">${esc(a.label)}</span><span class="e${ea.note ? ' tag' : ''}">${esc(lab)}</span></button><button class="ib" data-e="${esc(e)}" aria-label="Open link" title="Open link to label it">✎</button></div>`;
+    return `<div class="nbr"><button class="nb" data-k="${esc(nk)}" title="${esc(tip)}">`
+      + `<span class="dot" style="background:${a.color}"></span><span class="l">${esc(a.label)}</span>`
+      + `<span class="e${ea.note ? ' tag' : ''}">${esc(lab)}</span></button>`
+      + `<button class="ib" data-e="${esc(e)}" aria-label="Open link" title="Open link to label it">✎</button></div>`;
   }).join('') + (list.length > 300 ? `<p class="small">and ${fmt(list.length - 300)} more</p>` : '');
 }
 
 function propsEditor(props) {
-  return `<div class="pe">${props.map((p, i) => `<div class="pr"><input value="${esc(p[0])}" aria-label="Property name"><textarea rows="1" aria-label="Property value">${esc(p[1])}</textarea><button class="ib edit" data-pdel aria-label="Remove property">×</button></div>`).join('')}</div><button class="btn sm" data-padd>+ Property</button>`;
+  const row = (p) => `<div class="pr"><input value="${esc(p[0])}" aria-label="Property name">`
+    + `<textarea rows="1" aria-label="Property value">${esc(p[1])}</textarea>`
+    + '<button class="ib edit" data-pdel aria-label="Remove property">×</button></div>';
+  return `<div class="pe">${props.map(row).join('')}</div><button class="btn sm" data-padd>+ Property</button>`;
 }
 function readProps(root) {
   const out = [];
@@ -1022,7 +1203,16 @@ function readProps(root) {
   return out;
 }
 function wireProps(root) {
-  root.querySelector('[data-padd]').onclick = () => { const pe = root.querySelector('.pe'); const div = document.createElement('div'); div.className = 'pr'; div.innerHTML = '<input placeholder="Name" aria-label="Property name"><textarea rows="1" placeholder="Value" aria-label="Property value"></textarea><button class="ib" aria-label="Remove property">×</button>'; div.querySelector('button').onclick = () => div.remove(); pe.appendChild(div); div.querySelector('input').focus(); };
+  root.querySelector('[data-padd]').onclick = () => {
+    const div = document.createElement('div');
+    div.className = 'pr';
+    div.innerHTML = '<input placeholder="Name" aria-label="Property name">'
+      + '<textarea rows="1" placeholder="Value" aria-label="Property value"></textarea>'
+      + '<button class="ib" aria-label="Remove property">×</button>';
+    div.querySelector('button').onclick = () => div.remove();
+    root.querySelector('.pe').appendChild(div);
+    div.querySelector('input').focus();
+  };
   root.querySelectorAll('[data-pdel]').forEach((b) => (b.onclick = () => b.closest('.pr').remove()));
 }
 
@@ -1040,7 +1230,17 @@ function renderDetails(k, editing) {
       <div class="acts"><button class="btn pri" id="eSave">Save</button><button class="btn" id="eCancel">Cancel</button></div>`;
     typeOptions(); wireProps(D);
     $('eCancel').onclick = () => renderDetails(k);
-    $('eSave').onclick = () => { const v = $('eVal').value.trim() || n.label; editNode(k, { ...n, label: v, type: $('eType').value.trim() || n.type, notes: $('eNote').value.trim(), props: readProps(D) }); renderDetails(k); toast('Entity saved'); };
+    $('eSave').onclick = () => {
+      editNode(k, {
+        ...n,
+        label: $('eVal').value.trim() || n.label,
+        type: $('eType').value.trim() || n.type,
+        notes: $('eNote').value.trim(),
+        props: readProps(D),
+      });
+      renderDetails(k);
+      toast('Entity saved');
+    };
     $('closeD').onclick = close;
     D.classList.add('on'); $('eNote').focus();
     return;
@@ -1055,7 +1255,8 @@ function renderDetails(k, editing) {
       <button class="x" id="closeD" aria-label="Close details">×</button></div>
     ${n.notes ? `<div class="note">${esc(n.notes)}</div>` : ''}
     <div class="val">${esc(n.label)}</div>
-    <form class="quick edit" id="qNote"><input id="qNoteIn" value="${esc(n.notes)}" placeholder="Add a label, e.g. Exchange deposit" aria-label="Label"><button class="btn sm">${n.notes ? 'Update' : 'Add label'}</button></form>
+    <form class="quick edit" id="qNote"><input id="qNoteIn" value="${esc(n.notes)}"
+      placeholder="Add a label, e.g. Exchange deposit" aria-label="Label"><button class="btn sm">${n.notes ? 'Update' : 'Add label'}</button></form>
     <div class="acts">
       <button class="btn sm edit" id="editV">Edit</button>
       <button class="btn sm" id="pathV" title="Find the shortest money trail to another entity">Trace to…</button>
@@ -1063,10 +1264,15 @@ function renderDetails(k, editing) {
       <button class="btn sm" id="copyV">Copy</button>
       <button class="btn sm" id="zoomV">Zoom to</button>
       <button class="btn sm" id="pinV" aria-pressed="${a.fixed ? 'true' : 'false'}" title="Pinned entities stay put when you run a layout">${a.fixed ? 'Unpin' : 'Pin'}</button>
-      ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k) ? 'Show ' + fmt(bundles.get(k)) + ' bundled' : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
-      ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV" title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
-      ${GV.native && bridgeTxs(k).length ? `<button class="btn sm edit" id="bridgeV" title="Ask LayerZero, Wormhole, Across, Circle CCTP and deBridge where funds in these transactions crossed to another chain">Follow bridge</button>` : ''}
-      ${chain && GV.native && !/^(0x)?[0-9a-f]{64}$/i.test(n.label) ? `<button class="btn sm" id="watchV" aria-pressed="${isWatched(n.label)}" title="Alert me when funds move at this address">${isWatched(n.label) ? 'Watching' : 'Watch'}</button>` : ''}
+      ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k)
+        ? 'Show ' + fmt(bundles.get(k)) + ' bundled'
+        : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
+      ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV"
+        title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
+      ${GV.native && bridgeTxs(k).length ? `<button class="btn sm edit" id="bridgeV"
+        title="Ask LayerZero, Wormhole, Across, Circle CCTP and deBridge where funds in these transactions crossed to another chain">Follow bridge</button>` : ''}
+      ${chain && GV.native && !/^(0x)?[0-9a-f]{64}$/i.test(n.label) ? `<button class="btn sm" id="watchV" aria-pressed="${isWatched(n.label)}"
+        title="Alert me when funds move at this address">${isWatched(n.label) ? 'Watching' : 'Watch'}</button>` : ''}
       ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}
       <button class="btn sm danger edit" id="delV">Delete</button>
     </div>
@@ -1092,12 +1298,25 @@ function renderDetails(k, editing) {
   $('pathV').onclick = () => startPathMode(k);
   $('zoomV').onclick = () => goTo(k);
   $('pinV').onclick = () => { setPinned(k, !graph.getNodeAttribute(k, 'fixed')); renderDetails(k); };
-  if ($('bundleV')) $('bundleV').onclick = () => { if (bundles.has(k)) { expandedHubs.add(k); forcedHubs.delete(k); } else { forcedHubs.add(k); expandedHubs.delete(k); } applyFilters(); renderDetails(k); };
+  if ($('bundleV')) $('bundleV').onclick = () => {
+    if (bundles.has(k)) { expandedHubs.add(k); forcedHubs.delete(k); }
+    else { forcedHubs.add(k); expandedHubs.delete(k); }
+    applyFilters();
+    renderDetails(k);
+  };
   if (chain) { $('crawlV').onclick = () => openCrawler(chain, n.label); $('osintV').onclick = () => openOsint([k]); }
   if ($('bridgeV')) $('bridgeV').onclick = () => followBridge(k);
-  $('copyV').onclick = async (ev) => { try { await navigator.clipboard.writeText(n.label); ev.target.textContent = 'Copied'; } catch { ev.target.textContent = 'Blocked'; } setTimeout(() => (ev.target.textContent = 'Copy'), 1400); };
+  $('copyV').onclick = async (ev) => {
+    try { await navigator.clipboard.writeText(n.label); ev.target.textContent = 'Copied'; }
+    catch { ev.target.textContent = 'Blocked'; }
+    setTimeout(() => (ev.target.textContent = 'Copy'), 1400);
+  };
   $('delV').onclick = (ev) => { if (ev.target.dataset.armed) deleteNode(k); else { ev.target.dataset.armed = '1'; ev.target.textContent = 'Click to confirm'; } };
-  D.querySelectorAll('.nb').forEach((b) => { b.onclick = () => select(b.dataset.k, true); b.onmouseenter = () => { hovered = b.dataset.k; setFocus(); }; b.onmouseleave = () => { hovered = null; setFocus(); }; });
+  D.querySelectorAll('.nb').forEach((b) => {
+    b.onclick = () => select(b.dataset.k, true);
+    b.onmouseenter = () => { hovered = b.dataset.k; setFocus(); };
+    b.onmouseleave = () => { hovered = null; setFocus(); };
+  });
   D.querySelectorAll('[data-e]').forEach((b) => (b.onclick = () => selectEdge(b.dataset.e)));
 }
 
@@ -1106,7 +1325,8 @@ function renderEdgeDetails(e) {
   const D = $('details');
   D.innerHTML = `
     <div class="dhead"><span class="pill">Link</span><button class="x" id="closeD" aria-label="Close details">×</button></div>
-    <div class="ends"><button class="nb" data-k="${esc(s)}"><span class="dot" style="background:${sa.color}"></span><span class="l">${esc(sa.label)}</span></button><div class="arrow">↓</div><button class="nb" data-k="${esc(t)}"><span class="dot" style="background:${ta.color}"></span><span class="l">${esc(ta.label)}</span></button></div>
+    <div class="ends"><button class="nb" data-k="${esc(s)}"><span class="dot" style="background:${sa.color}"></span><span class="l">${esc(sa.label)}</span></button
+      ><div class="arrow">↓</div><button class="nb" data-k="${esc(t)}"><span class="dot" style="background:${ta.color}"></span><span class="l">${esc(ta.label)}</span></button></div>
     ${parallelList(e, s, t)}
     <label class="fl">Transaction label<input id="lNote" value="${esc(a.note || '')}" placeholder="e.g. Ransom payment, peel chain hop"></label>
     <label class="fl">Value or link text<input id="lLab" value="${esc(a.label || '')}"></label>
@@ -1131,7 +1351,9 @@ function parallelList(e, s, t) {
     const a = graph.getEdgeAttributes(x), lab = a.dlabel && a.dlabel !== 'link' ? a.dlabel : 'Link ' + (i + 1);
     return `<button class="nb${x === e ? ' cur' : ''}" data-pe="${esc(x)}"${x === e ? ' aria-current="true"' : ''}><span class="l">${esc(lab)}</span></button>`;
   }).join('');
-  return `<p class="small">One of ${fmt(list.length)} links between these two entities, drawn as one line.</p><div class="plist">${rows}</div>${list.length > 300 ? `<p class="small">and ${fmt(list.length - 300)} more</p>` : ''}`;
+  const more = list.length > 300 ? `<p class="small">and ${fmt(list.length - 300)} more</p>` : '';
+  return `<p class="small">One of ${fmt(list.length)} links between these two entities, drawn as one line.</p>`
+    + `<div class="plist">${rows}</div>${more}`;
 }
 
 // ---------- search ----------
@@ -1149,7 +1371,14 @@ function runSearch() {
 }
 function drawResults() {
   const r = $('results');
-  r.innerHTML = hits.length ? hits.map((k, i) => { const a = graph.getNodeAttributes(k); return `<button role="option" data-k="${esc(k)}" aria-selected="${i === cursor}"><span class="dot" style="background:${a.color}"></span><span class="l">${esc(a.d.notes ? a.d.notes + ' · ' + a.d.label : a.d.label)}</span><span class="t">${fmt(graph.degree(k))} links</span></button>`; }).join('') : '<p>No matching entities</p>';
+  const option = (k, i) => {
+    const a = graph.getNodeAttributes(k);
+    const name = a.d.notes ? a.d.notes + ' · ' + a.d.label : a.d.label;
+    return `<button role="option" data-k="${esc(k)}" aria-selected="${i === cursor}">`
+      + `<span class="dot" style="background:${a.color}"></span><span class="l">${esc(name)}</span>`
+      + `<span class="t">${fmt(graph.degree(k))} links</span></button>`;
+  };
+  r.innerHTML = hits.length ? hits.map(option).join('') : '<p>No matching entities</p>';
   r.classList.add('on');
   r.querySelectorAll('button').forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); pick(b.dataset.k); }));
 }
@@ -1159,7 +1388,13 @@ $('q').addEventListener('input', () => { clearTimeout(searchT); searchT = setTim
 $('q').addEventListener('focus', () => { if ($('q').value.trim()) runSearch(); });
 $('q').addEventListener('blur', () => setTimeout(hideResults, 120));
 $('q').addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!hits.length) return; cursor = (cursor + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length; drawResults(); $('results').querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!hits.length) return;
+    cursor = (cursor + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length;
+    drawResults();
+    $('results').querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  }
   else if (e.key === 'Enter') { if (hits[cursor] !== undefined) pick(hits[cursor]); }
   else if (e.key === 'Escape') { $('q').value = ''; hideResults(); $('q').blur(); }
 });
@@ -1178,7 +1413,12 @@ addEventListener('keydown', (e) => {
   else if (e.ctrlKey || e.metaKey || e.altKey) return;
   else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
   else if (e.key === '?') { e.preventDefault(); openHelp(); }
-  else if (e.key === 'Escape') { if (pathFrom) endPathMode(); else if (pathNodes) clearPath(); else if (linkFrom) endLinkMode(); else { selected = null; selectedEdge = null; closeDetails(); setFocus(); } }
+  else if (e.key === 'Escape') {
+    if (pathFrom) endPathMode();
+    else if (pathNodes) clearPath();
+    else if (linkFrom) endLinkMode();
+    else { selected = null; selectedEdge = null; closeDetails(); setFocus(); }
+  }
   else if (e.key === 'Delete' && selectedEdge) deleteEdge(selectedEdge);
   else if ((e.key === 'f' || e.key === 'F') && renderer) renderer.getCamera().animatedReset({ duration: 300 });
   else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); $('addEnt').click(); }
@@ -1186,7 +1426,13 @@ addEventListener('keydown', (e) => {
 });
 
 // ---------- import dialog ----------
-const KINDS = [['links', 'Links between entities (from → to)'], ['entities', 'Entities (one per row)'], ['labels', 'Labels for entities (value → label)'], ['txlabels', 'Labels for transactions (hash → label)'], ['skip', 'Skip this file']];
+const KINDS = [
+  ['links', 'Links between entities (from → to)'],
+  ['entities', 'Entities (one per row)'],
+  ['labels', 'Labels for entities (value → label)'],
+  ['txlabels', 'Labels for transactions (hash → label)'],
+  ['skip', 'Skip this file'],
+];
 let pending = []; // [{name, kind:'csv'|'graph', buf?, rows?, map?}]
 
 async function readPicked(fileList, logged) {
@@ -1206,8 +1452,12 @@ function csvItem(name, text) {
   if (!rows.length) return null;
   // a pasted list without a header row: treat as value[,label]
   const looksValue = (c) => /^(0x[0-9a-f]{6,}|[13][a-z0-9]{20,}|bc1[a-z0-9]{10,}|[0-9a-f]{64})$/i.test(c.trim());
-  if (looksValue(rows[0][0]) || rows[0].every((c) => !/^[a-z_ ]+$/i.test(c.trim()))) rows = [rows[0].length > 1 ? ['value', 'label', ...rows[0].slice(2).map((_, i) => 'column ' + (i + 3))] : ['value'], ...rows];
-  return { name, kind: 'csv', rows, map: R.guessMapping(rows[0], name) };
+  if (looksValue(rows[0][0]) || rows[0].every((c) => !/^[a-z_ ]+$/i.test(c.trim()))) {
+    const extra = rows[0].slice(2).map((_, i) => 'column ' + (i + 3));
+    rows = [rows[0].length > 1 ? ['value', 'label', ...extra] : ['value'], ...rows];
+  }
+  // Semicolon files (the Brazilian format) write amounts like 1.234,56.
+  return { name, kind: 'csv', rows, map: R.guessMapping(rows[0], name), decimalComma: delim === ';' };
 }
 async function openFiles(fileList) {
   const files = [...fileList]; if (!files.length) return;
@@ -1226,26 +1476,44 @@ async function openFiles(fileList) {
 }
 
 function colSelect(f, key, header, optional) {
-  return `<select data-map="${key}">${optional ? '<option value="-1">(none)</option>' : ''}${header.map((h, i) => `<option value="${i}" ${f.map[key] === i ? 'selected' : ''}>${esc(h || 'column ' + (i + 1))}</option>`).join('')}</select>`;
+  const none = optional ? '<option value="-1">(none)</option>' : '';
+  const opts = header.map((h, i) => `<option value="${i}" ${f.map[key] === i ? 'selected' : ''}>${esc(h || 'column ' + (i + 1))}</option>`);
+  return `<select data-map="${key}">${none}${opts.join('')}</select>`;
 }
 function mappingFields(f) {
   const h = f.rows[0], m = f.map;
   const row = (label, html) => `<label class="fl">${label}${html}</label>`;
-  if (m.kind === 'links') return row('From', colSelect(f, 'from', h)) + row('To', colSelect(f, 'to', h)) + row('Value on the link', colSelect(f, 'value', h, true)) + row('Transaction hash', colSelect(f, 'hash', h, true)) + row('Date', colSelect(f, 'time', h, true)) + row('Type of new entities', `<input data-text="fromType" list="entTypes" value="${esc(m.fromType)}">`);
-  if (m.kind === 'entities') return row('Value (address, hash, name…)', colSelect(f, 'id', h)) + row('Type column', colSelect(f, 'type', h, true)) + row('Label column', colSelect(f, 'label', h, true)) + row('Type when there is no type column', `<input data-text="typeText" list="entTypes" value="${esc(m.typeText)}">`);
+  if (m.kind === 'links') {
+    return row('From', colSelect(f, 'from', h)) + row('To', colSelect(f, 'to', h))
+      + row('Value on the link', colSelect(f, 'value', h, true))
+      + row('Transaction hash', colSelect(f, 'hash', h, true))
+      + row('Date', colSelect(f, 'time', h, true))
+      + row('Type of new entities', `<input data-text="fromType" list="entTypes" value="${esc(m.fromType)}">`);
+  }
+  if (m.kind === 'entities') {
+    return row('Value (address, hash, name…)', colSelect(f, 'id', h))
+      + row('Type column', colSelect(f, 'type', h, true))
+      + row('Label column', colSelect(f, 'label', h, true))
+      + row('Type when there is no type column', `<input data-text="typeText" list="entTypes" value="${esc(m.typeText)}">`);
+  }
   if (m.kind === 'labels') return row('Value (address)', colSelect(f, 'id', h)) + row('Label', colSelect(f, 'label', h)) + row('Category', colSelect(f, 'cat', h, true));
   if (m.kind === 'txlabels') return row('Transaction hash', colSelect(f, 'hash', h)) + row('Label', colSelect(f, 'label', h));
   return '';
 }
 function previewTable(rows) {
   const r = rows.slice(0, 5);
-  return `<div class="scroll prev"><table><thead><tr>${r[0].map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${r.slice(1).map((x) => `<tr>${x.map((c) => `<td>${esc(String(c).length > 24 ? String(c).slice(0, 22) + '…' : c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const cell = (c) => `<td>${esc(String(c).length > 24 ? String(c).slice(0, 22) + '…' : c)}</td>`;
+  const head = r[0].map((c) => `<th>${esc(c)}</th>`).join('');
+  const body = r.slice(1).map((x) => `<tr>${x.map(cell).join('')}</tr>`).join('');
+  return `<div class="scroll prev"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 function showImport() {
   typeOptions();
   $('impList').innerHTML = pending.length ? pending.map((f, i) => f.kind === 'graph'
-    ? `<div class="imp"><div class="imph"><b>${esc(f.name)}</b><button class="ib" data-rm="${i}" aria-label="Remove file">×</button></div><p class="small">Maltego, GraphML or workspace file. It is read as is.</p></div>`
-    : `<div class="imp" data-i="${i}"><div class="imph"><b>${esc(f.name)}</b><span class="small">${fmt(f.rows.length - 1)} rows</span><button class="ib" data-rm="${i}" aria-label="Remove file">×</button></div>
+    ? `<div class="imp"><div class="imph"><b>${esc(f.name)}</b><button class="ib" data-rm="${i}" aria-label="Remove file">×</button></div>`
+      + '<p class="small">Maltego, GraphML or workspace file. It is read as is.</p></div>'
+    : `<div class="imp" data-i="${i}"><div class="imph"><b>${esc(f.name)}</b><span class="small">${fmt(f.rows.length - 1)} rows</span
+        ><button class="ib" data-rm="${i}" aria-label="Remove file">×</button></div>
         <label class="fl">These rows are<select data-kind>${KINDS.map(([k, l]) => `<option value="${k}" ${f.map.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <div class="grid2">${mappingFields(f)}</div>${previewTable(f.rows)}</div>`).join('') : '';
   $('impList').querySelectorAll('.imp[data-i]').forEach((el) => {
@@ -1282,13 +1550,15 @@ $('impGo').onclick = async (ev) => {
     if (csvs.length) {
       busy('Reading CSV rows');
       await new Promise((r) => setTimeout(r, 20));
-      const g = R.readCsvs(csvs.map((f) => ({ name: f.name, rows: f.rows, map: f.map })));
+      const g = R.readCsvs(csvs);
       const onlyLabels = !g.nodes.length;
       if (onlyLabels && blocked('add labels')) { busy(''); return; }
       if (onlyLabels) {
         if (!graph || !graph.order) { busy(''); toast('Load a graph first, then add labels to it'); return; }
         const n = applyLabels(g.labels, g.txLabels); busy('');
-        step('labels applied', { files: csvs.map((f) => f.name), matched: n }); restyle(); scheduleSave(); toast(n ? `Labelled ${fmt(n)} entities or links` : 'No entity or transaction in the graph matched these labels');
+        step('labels applied', { files: csvs.map((f) => f.name), matched: n });
+        restyle(); scheduleSave();
+        toast(n ? `Labelled ${fmt(n)} entities or links` : 'No entity or transaction in the graph matched these labels');
       } else merge(g, csvs.map((f) => f.name).join(' + '), m);
     }
   } catch (e) { fail(e); }
@@ -1315,7 +1585,11 @@ $('toggleSide').onclick = () => $('side').classList.toggle('open');
 // ---------- export ----------
 function compactJson() {
   const idx = new Map(), n = [], e = [];
-  graph.forEachNode((k, a) => { idx.set(k, n.length); n.push([a.d.label, a.d.type, Math.round(a.x * 100) / 100, Math.round(a.y * 100) / 100, a.d.props.map((p) => [p[0], p[1]]), a.d.notes, a.d.bookmark]); });
+  const round = (v) => Math.round(v * 100) / 100;
+  graph.forEachNode((k, a) => {
+    idx.set(k, n.length);
+    n.push([a.d.label, a.d.type, round(a.x), round(a.y), a.d.props.map((p) => [p[0], p[1]]), a.d.notes, a.d.bookmark]);
+  });
   graph.forEachEdge((k, a, s, t) => { const p = (a.p || []).map((x) => [x[0], x[1]]); if (a.note) p.unshift(['Transaction label', a.note]); e.push([idx.get(s), idx.get(t), a.label, p]); });
   return { format: 'Graph viewer workspace', types: meta.types, n, e };
 }
@@ -1324,14 +1598,22 @@ function entitiesCsv() {
   const keys = new Set(); graph.forEachNode((k, a) => a.d.props.forEach((p) => { if (keys.size < 60) keys.add(p[0]); }));
   const cols = [...keys];
   const lines = [['value', 'type', 'label', 'links', ...cols].map(csvCell).join(',')];
-  graph.forEachNode((k, a) => { const pm = new Map(a.d.props.map((p) => [p[0], p[1]])); lines.push([a.d.label, a.d.type, a.d.notes, graph.degree(k), ...cols.map((c) => pm.get(c) ?? '')].map(csvCell).join(',')); });
+  graph.forEachNode((k, a) => {
+    const pm = new Map(a.d.props.map((p) => [p[0], p[1]]));
+    const cells = [a.d.label, a.d.type, a.d.notes, graph.degree(k), ...cols.map((c) => pm.get(c) ?? '')];
+    lines.push(cells.map(csvCell).join(','));
+  });
   return lines.join('\n');
 }
 function linksCsv() {
   const keys = new Set(); graph.forEachEdge((k, a) => (a.p || []).forEach((p) => { if (keys.size < 30) keys.add(p[0]); }));
   const cols = [...keys];
   const lines = [['from', 'to', 'from_type', 'to_type', 'value', 'transaction_label', ...cols].map(csvCell).join(',')];
-  graph.forEachEdge((k, a, s, t, sa, ta) => { const pm = new Map((a.p || []).map((p) => [p[0], p[1]])); lines.push([sa.d.label, ta.d.label, sa.d.type, ta.d.type, a.label, a.note || '', ...cols.map((c) => pm.get(c) ?? '')].map(csvCell).join(',')); });
+  graph.forEachEdge((k, a, s, t, sa, ta) => {
+    const pm = new Map((a.p || []).map((p) => [p[0], p[1]]));
+    const cells = [sa.d.label, ta.d.label, sa.d.type, ta.d.type, a.label, a.note || '', ...cols.map((c) => pm.get(c) ?? '')];
+    lines.push(cells.map(csvCell).join(','));
+  });
   return lines.join('\n');
 }
 function labelsCsv() {
@@ -1341,12 +1623,24 @@ function labelsCsv() {
 }
 function graphml() {
   const out = ['<?xml version="1.0" encoding="UTF-8"?>', '<graphml xmlns="http://graphml.graphdrawing.org/xmlns">',
-    '<key id="label" for="node" attr.name="label" attr.type="string"/>', '<key id="type" for="node" attr.name="type" attr.type="string"/>', '<key id="note" for="node" attr.name="note" attr.type="string"/>',
+    '<key id="label" for="node" attr.name="label" attr.type="string"/>',
+    '<key id="type" for="node" attr.name="type" attr.type="string"/>',
+    '<key id="note" for="node" attr.name="note" attr.type="string"/>',
     '<key id="x" for="node" attr.name="x" attr.type="double"/>', '<key id="y" for="node" attr.name="y" attr.type="double"/>',
     '<key id="elabel" for="edge" attr.name="label" attr.type="string"/>', '<key id="enote" for="edge" attr.name="note" attr.type="string"/>', '<graph id="G" edgedefault="directed">'];
   const idx = new Map(); let i = 0;
-  graph.forEachNode((k, a) => { const id = 'n' + i++; idx.set(k, id); out.push(`<node id="${id}"><data key="label">${esc(a.d.label)}</data><data key="type">${esc(a.d.type)}</data>${a.d.notes ? `<data key="note">${esc(a.d.notes)}</data>` : ''}<data key="x">${a.x}</data><data key="y">${-a.y}</data></node>`); });
-  graph.forEachEdge((k, a, s, t) => out.push(`<edge source="${idx.get(s)}" target="${idx.get(t)}">${a.label ? `<data key="elabel">${esc(a.label)}</data>` : ''}${a.note ? `<data key="enote">${esc(a.note)}</data>` : ''}</edge>`));
+  graph.forEachNode((k, a) => {
+    const id = 'n' + i++;
+    idx.set(k, id);
+    const note = a.d.notes ? `<data key="note">${esc(a.d.notes)}</data>` : '';
+    out.push(`<node id="${id}"><data key="label">${esc(a.d.label)}</data><data key="type">${esc(a.d.type)}</data>${note}`
+      + `<data key="x">${a.x}</data><data key="y">${-a.y}</data></node>`);
+  });
+  graph.forEachEdge((k, a, s, t) => {
+    const label = a.label ? `<data key="elabel">${esc(a.label)}</data>` : '';
+    const note = a.note ? `<data key="enote">${esc(a.note)}</data>` : '';
+    out.push(`<edge source="${idx.get(s)}" target="${idx.get(t)}">${label}${note}</edge>`);
+  });
   out.push('</graph>', '</graphml>');
   return out.join('\n');
 }
@@ -1374,13 +1668,34 @@ function snapshotPng() {
 let downloads = null;
 $('exportBtn').onclick = () => {
   if (!graph || !graph.order) { toast('Nothing to export yet'); return; }
-  const png = `<div class="exp"><div><b>Image of this view (.png)</b><p class="small">Exactly what is on screen now, with the selection, path and filters, for a report.</p></div><div class="row nw">${downloads ? `<button class="btn sm pri" id="pngDl">Download</button>` : ''}<button class="btn sm" id="pngCp">Copy</button></div></div>`;
-  $('expList').innerHTML = png + Object.entries(EXPORTS).map(([k, [, , t, d]]) => `<div class="exp"><div><b>${t}</b><p class="small">${d}</p></div><div class="row nw">${downloads ? `<button class="btn sm pri" data-dl="${k}">Download</button>` : ''}<button class="btn sm" data-cp="${k}">Copy</button></div></div>`).join('');
+  const png = '<div class="exp"><div><b>Image of this view (.png)</b>'
+    + '<p class="small">Exactly what is on screen now, with the selection, path and filters, for a report.</p></div>'
+    + `<div class="row nw">${downloads ? '<button class="btn sm pri" id="pngDl">Download</button>' : ''}`
+    + '<button class="btn sm" id="pngCp">Copy</button></div></div>';
+  const exportRow = ([k, [, , t, d]]) => `<div class="exp"><div><b>${t}</b><p class="small">${d}</p></div>`
+    + `<div class="row nw">${downloads ? `<button class="btn sm pri" data-dl="${k}">Download</button>` : ''}`
+    + `<button class="btn sm" data-cp="${k}">Copy</button></div></div>`;
+  $('expList').innerHTML = png + Object.entries(EXPORTS).map(exportRow).join('');
   const traces = savedTraces();
   if (traces.length) {
-    $('expList').innerHTML += `<div class="exp"><div><b>Saved traces</b><p class="small">Each is in the case log, so the report lists its hops, amounts, dates and transaction hashes.</p>${traces.slice().reverse().map((t, i) => `<div class="row nw" style="justify-content:space-between;margin-top:4px"><span>${esc(t.name)} <span class="small">· ${t.hops.length - 1} hops · ${esc(t.saved_at.slice(0, 16).replace('T', ' '))}</span></span><span class="row nw"><button class="btn sm" data-tr="${traces.length - 1 - i}">Show</button><button class="btn sm" data-trx="${traces.length - 1 - i}" aria-label="Forget this trace">×</button></span></div>`).join('')}</div></div>`;
+    const traceRow = (t, i) => {
+      const n = traces.length - 1 - i, when = esc(t.saved_at.slice(0, 16).replace('T', ' '));
+      return '<div class="row nw" style="justify-content:space-between;margin-top:4px">'
+        + `<span>${esc(t.name)} <span class="small">· ${t.hops.length - 1} hops · ${when}</span></span>`
+        + `<span class="row nw"><button class="btn sm" data-tr="${n}">Show</button>`
+        + `<button class="btn sm" data-trx="${n}" aria-label="Forget this trace">×</button></span></div>`;
+    };
+    $('expList').innerHTML += '<div class="exp"><div><b>Saved traces</b>'
+      + '<p class="small">Each is in the case log, so the report lists its hops, amounts, dates and transaction hashes.</p>'
+      + traces.slice().reverse().map(traceRow).join('') + '</div></div>';
     $('expList').querySelectorAll('[data-tr]').forEach((b) => { b.onclick = () => showTrace(traces[+b.dataset.tr]); });
-    $('expList').querySelectorAll('[data-trx]').forEach((b) => { b.onclick = () => { const t = traces[+b.dataset.trx]; store.set('traces', JSON.stringify(savedTraces().filter((x) => x.name !== t.name))); b.closest('.row').parentElement.remove(); }; });
+    $('expList').querySelectorAll('[data-trx]').forEach((b) => {
+      b.onclick = () => {
+        const t = traces[+b.dataset.trx];
+        store.set('traces', JSON.stringify(savedTraces().filter((x) => x.name !== t.name)));
+        b.closest('.row').parentElement.remove();
+      };
+    });
   }
   const get = (k) => { const d = EXPORTS[k][1](); return typeof d === 'string' ? d : JSON.stringify(d); };
   $('expList').querySelectorAll('[data-dl]').forEach((b) => (b.onclick = async () => {
@@ -1388,11 +1703,24 @@ $('exportBtn').onclick = () => {
     try { await downloads.save({ filename: base + '_' + EXPORTS[b.dataset.dl][0], data: get(b.dataset.dl) }); b.textContent = 'Saved'; } catch (e) { b.textContent = 'Not saved'; }
   }));
   $('expList').querySelectorAll('[data-cp]').forEach((b) => (b.onclick = async () => {
-    try { const t = get(b.dataset.cp); await navigator.clipboard.writeText(t); b.textContent = 'Copied'; step('copied to clipboard', { what: EXPORTS[b.dataset.cp][0], bytes: new TextEncoder().encode(t).length, sha256: await sha256Hex(t) }); } catch { b.textContent = 'Copy blocked'; }
+    try {
+      const t = get(b.dataset.cp);
+      await navigator.clipboard.writeText(t);
+      b.textContent = 'Copied';
+      step('copied to clipboard', { what: EXPORTS[b.dataset.cp][0], bytes: new TextEncoder().encode(t).length, sha256: await sha256Hex(t) });
+    } catch { b.textContent = 'Copy blocked'; }
   }));
   const base = () => (meta.label || 'graph').replace(/\(sample\)/g, '').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'graph';
-  if ($('pngDl')) $('pngDl').onclick = async (ev) => { const b = ev.currentTarget; try { await downloads.save({ filename: base() + '.png', data: await snapshotPng() }); b.textContent = 'Saved'; } catch (e) { b.textContent = 'Not saved'; } };
-  $('pngCp').onclick = async (ev) => { const b = ev.currentTarget; try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': snapshotPng() })]); b.textContent = 'Copied'; } catch { b.textContent = 'Copy blocked'; } };
+  if ($('pngDl')) $('pngDl').onclick = async (ev) => {
+    const b = ev.currentTarget;
+    try { await downloads.save({ filename: base() + '.png', data: await snapshotPng() }); b.textContent = 'Saved'; }
+    catch (e) { b.textContent = 'Not saved'; }
+  };
+  $('pngCp').onclick = async (ev) => {
+    const b = ev.currentTarget;
+    try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': snapshotPng() })]); b.textContent = 'Copied'; }
+    catch { b.textContent = 'Copy blocked'; }
+  };
   if (GV.native) showCaseLog();
   $('dExport').showModal();
 };
@@ -1400,9 +1728,31 @@ $('expClose').onclick = (ev) => { ev.preventDefault(); $('dExport').close(); };
 
 // ---------- autosave (this browser only) ----------
 const DBN = 'graph-viewer', STORE = 'ws';
-function idb() { return new Promise((res, rej) => { const r = indexedDB.open(DBN, 1); r.onupgradeneeded = () => r.result.createObjectStore(STORE); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
-async function idbSet(v) { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction(STORE, 'readwrite'); tx.objectStore(STORE).put(v, 'current'); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
-async function idbGet() { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction(STORE, 'readonly'); const r = tx.objectStore(STORE).get('current'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(DBN, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function idbSet(v) {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).put(v, 'current');
+    tx.oncomplete = res;
+    tx.onerror = () => rej(tx.error);
+  });
+}
+async function idbGet() {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const r = db.transaction(STORE, 'readonly').objectStore(STORE).get('current');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
 let saveT = 0;
 function scheduleSave() {
   if (viewLocked) return;
@@ -1506,8 +1856,17 @@ function openCrawler(chain, seed) {
 $('crawlBtn').onclick = () => { const v = selected ? graph.getNodeAttribute(selected, 'd').label : null; openCrawler(v ? chainOf(v) : null, v && chainOf(v) ? v : null); };
 $('dCrawl').addEventListener('input', updateCmd);
 $('dCrawl').addEventListener('change', updateCmd);
-$('cCopy').onclick = async (ev) => { ev.preventDefault(); try { await navigator.clipboard.writeText($('cCmd').textContent); ev.target.textContent = 'Copied'; } catch { ev.target.textContent = 'Copy blocked'; } };
-$('cCopyLabels').onclick = async (ev) => { ev.preventDefault(); if (!graph) return; try { await navigator.clipboard.writeText(labelsCsv()); ev.target.textContent = 'Copied labels.csv'; } catch { ev.target.textContent = 'Copy blocked'; } };
+$('cCopy').onclick = async (ev) => {
+  ev.preventDefault();
+  try { await navigator.clipboard.writeText($('cCmd').textContent); ev.target.textContent = 'Copied'; }
+  catch { ev.target.textContent = 'Copy blocked'; }
+};
+$('cCopyLabels').onclick = async (ev) => {
+  ev.preventDefault();
+  if (!graph) return;
+  try { await navigator.clipboard.writeText(labelsCsv()); ev.target.textContent = 'Copied labels.csv'; }
+  catch { ev.target.textContent = 'Copy blocked'; }
+};
 $('cClose').onclick = (ev) => { ev.preventDefault(); $('dCrawl').close(); };
 let logTarget = 'cLog';
 function log(t) { const l = $(logTarget); l.style.display = ''; l.textContent += t; if (l.textContent.length > 60000) l.textContent = l.textContent.slice(-50000); l.scrollTop = l.scrollHeight; }
@@ -1535,10 +1894,20 @@ async function runCrawler() {
   const seed = $('cSeed').value.trim();
   if (!seed && !resume) { $('cSeed').focus(); toast('Enter a seed address or transaction'); return; }
   if (chain === 'btc' && $('cSrc').value === 'own' && !$('cOwn').value.trim()) { $('cOwn').focus(); toast("Enter your server's address"); return; }
-  if (offline && !(chain === 'btc' && $('cSrc').value === 'own')) { toast(chain === 'btc' ? 'Offline: choose "Your own server" as the Bitcoin data source, or go online' : 'Offline: Etherscan and TronGrid are online services. Go online to crawl ' + (chain === 'eth' ? 'Ethereum' : 'Tron')); return; }
+  if (offline && !(chain === 'btc' && $('cSrc').value === 'own')) {
+    toast(chain === 'btc'
+      ? 'Offline: choose "Your own server" as the Bitcoin data source, or go online'
+      : 'Offline: Etherscan and TronGrid are online services. Go online to crawl ' + (chain === 'eth' ? 'Ethereum' : 'Tron'));
+    return;
+  }
   if (!resume) {
-    const ok = chain === 'eth' ? /^0x[0-9a-fA-F]{40}$/.test(seed) : chain === 'tron' ? /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(seed) : /^([13][1-9A-HJ-NP-Za-km-z]{25,34}|(bc1|tb1)[02-9ac-hj-np-z]{8,87}|[0-9a-fA-F]{64})$/.test(seed);
-    if (!ok) { $('cSeed').focus(); toast(chain === 'eth' ? 'That is not an EVM address (0x followed by 40 hex characters)' : chain === 'tron' ? 'That is not a Tron address (T followed by 33 characters)' : 'That is not a Bitcoin address or transaction hash'); return; }
+    const seeds = {
+      eth: [/^0x[0-9a-fA-F]{40}$/, 'That is not an EVM address (0x followed by 40 hex characters)'],
+      tron: [/^T[1-9A-HJ-NP-Za-km-z]{33}$/, 'That is not a Tron address (T followed by 33 characters)'],
+      btc: [/^([13][1-9A-HJ-NP-Za-km-z]{25,34}|(bc1|tb1)[02-9ac-hj-np-z]{8,87}|[0-9a-fA-F]{64})$/, 'That is not a Bitcoin address or transaction hash'],
+    };
+    const [pattern, problem] = seeds[chain] || seeds.btc;
+    if (!pattern.test(seed)) { $('cSeed').focus(); toast(problem); return; }
   }
   for (const id of ['cStart', 'cAnchor']) if ($(id).value.trim() && !/^\d{4}-\d{2}-\d{2}$/.test($(id).value.trim())) { $(id).focus(); toast('Write dates as YYYY-MM-DD'); return; }
   const key = chain === 'tron' ? $('cTronKey').value.trim() : $('cKey').value.trim();
@@ -1583,7 +1952,10 @@ async function runCrawler() {
   } catch (e) { log('\n' + (e.message || e) + '\n'); setRun(false); proc = null; crawlEnd = null; }
 }
 $('cRun').onclick = (ev) => { ev.preventDefault(); if (proc) { GV.app.StopCrawl(); log('\nStopping, saving what was found so far…\n'); } else runCrawler(); };
-$('cShow').onclick = async (ev) => { ev.preventDefault(); if (lastRun) GV.app.ShowInFolder(lastRun.edges).catch((e) => toast(e.message || e)); else GV.app.ShowInFolder('').catch((e) => toast(e.message || e)); };
+$('cShow').onclick = async (ev) => {
+  ev.preventDefault();
+  GV.app.ShowInFolder(lastRun ? lastRun.edges : '').catch((e) => toast(e.message || e));
+};
 $('crawl2').onclick = () => openCrawler(null, null);
 try { lastRun = JSON.parse(store.get('lastRun', 'null')); } catch {}
 
@@ -1599,19 +1971,48 @@ async function showCaseLog() {
   $('expList').prepend(box);
   let info; try { info = await GV.app.CaseLog(); } catch (e) { box.textContent = 'Case log unavailable: ' + (e.message || e); return; }
   const ts = stampSettings();
-  const row = (title, sub, path, hash, id) => `<div class="exp"><div style="min-width:0;flex:1"><b>${title}</b><p class="small">${sub}</p><p class="small hash" title="Final hash: write it in your case notes; it pins the log as it is now">${esc(hash)}</p><p class="small path">${esc(path)}</p><p class="small" id="${id}V"></p></div><div class="row nw wrap"><button class="btn sm" id="${id}F" type="button">Show</button><button class="btn sm" id="${id}C" type="button" title="Re-check the log, its kept responses, files and timestamps; completes pending OpenTimestamps proofs">Verify</button><button class="btn sm" id="${id}T" type="button" title="Timestamp the log's latest entry (and so everything before it)">Timestamp</button><button class="btn sm" id="${id}R" type="button" title="Chain-of-custody report in Portuguese (CPP art. 158-B), to print or save as PDF">Report</button></div></div>`;
+  const row = (title, sub, path, hash, id) => `<div class="exp"><div style="min-width:0;flex:1"><b>${title}</b><p class="small">${sub}</p>
+      <p class="small hash" title="Final hash: write it in your case notes; it pins the log as it is now">${esc(hash)}</p>
+      <p class="small path">${esc(path)}</p><p class="small" id="${id}V"></p></div>
+    <div class="row nw wrap"><button class="btn sm" id="${id}F" type="button">Show</button
+      ><button class="btn sm" id="${id}C" type="button"
+        title="Re-check the log, its kept responses, files and timestamps; completes pending OpenTimestamps proofs">Verify</button
+      ><button class="btn sm" id="${id}T" type="button" title="Timestamp the log's latest entry (and so everything before it)">Timestamp</button
+      ><button class="btn sm" id="${id}R" type="button"
+        title="Chain-of-custody report in Portuguese (CPP art. 158-B), to print or save as PDF">Report</button></div></div>`;
   box.innerHTML = `<details class="stampcfg"><summary>Timestamps and report settings</summary>
       <label class="chk"><input type="checkbox" id="sOts" ${ts.ots ? 'checked' : ''}> OpenTimestamps (free, anchored in Bitcoin after a few hours)</label>
       <label>RFC 3161 timestamp authority <input id="sTsa" placeholder="your ICP-Brasil ACT's URL, or freetsa to test" value="${esc(ts.tsa)}"></label>
-      <p class="small">In Brazil, timestamps from an ACT accredited by ICP-Brasil have full legal standing. FreeTSA is free but not accredited. If your ACT needs a login, start the app with GV_TSA_USER and GV_TSA_PASSWORD set. New crawls are timestamped automatically with these settings.</p>
+      <p class="small">In Brazil, timestamps from an ACT accredited by ICP-Brasil have full legal standing.
+        FreeTSA is free but not accredited. If your ACT needs a login, start the app with GV_TSA_USER and
+        GV_TSA_PASSWORD set. New crawls are timestamped automatically with these settings.</p>
       <label>Case number <input id="sCase" value="${esc(ts.caseNo)}"></label>
       <label>Examiner <input id="sExam" value="${esc(ts.examiner)}"></label>
       <label>Organisation <input id="sOrg" value="${esc(ts.org)}"></label>
     </details>`
-    + row('Case log of this session', `${fmt(info.entries)} entries so far: files opened and exported with their SHA-256, crawls, edits and traced paths. Each step is hash-chained to the one before it.`, info.path, info.head, 'cl')
-    + (lastRun && lastRun.dir ? row('Audit log of the last crawl', 'Every API call with the hash of its raw response (kept in evidence/), every line the crawler printed, the hash of each output file, and its timestamps.', lastRun.dir + '/audit.jsonl', lastRun.audit || '', 'al') : '')
-    + `<div class="exp"><div style="min-width:0;flex:1"><b>Case package (.zip)</b><p class="small">One file to hand to a colleague or attach to the case: this graph, a picture of the view, this session's case log and every crawl, OSINT and watch run it refers to, with their kept API responses and timestamps. A package log lists the SHA-256 of every file and is timestamped too. Opening it with <code>graph-viewer --view-only FILE.zip</code> checks everything and shows the graph locked; <code>graph-viewer verify FILE.zip</code> checks it in a terminal.</p><p class="small" id="pkV"></p></div><div class="row nw"><button class="btn sm pri" id="pkMake">Make package</button><button class="btn sm" id="pkShow" hidden>Show in folder</button></div></div>`;
-  const save = () => { store.set('stampOts', $('sOts').checked ? '1' : ''); store.set('tsaUrl', $('sTsa').value.trim()); store.set('caseNo', $('sCase').value.trim()); store.set('examiner', $('sExam').value.trim()); store.set('org', $('sOrg').value.trim()); };
+    + row('Case log of this session',
+      `${fmt(info.entries)} entries so far: files opened and exported with their SHA-256, crawls, edits and traced paths.`
+        + ' Each step is hash-chained to the one before it.',
+      info.path, info.head, 'cl')
+    + (lastRun && lastRun.dir ? row('Audit log of the last crawl',
+      'Every API call with the hash of its raw response (kept in evidence/), every line the crawler printed,'
+        + ' the hash of each output file, and its timestamps.',
+      lastRun.dir + '/audit.jsonl', lastRun.audit || '', 'al') : '')
+    + `<div class="exp"><div style="min-width:0;flex:1"><b>Case package (.zip)</b>
+      <p class="small">One file to hand to a colleague or attach to the case: this graph, a picture of the view,
+        this session's case log and every crawl, OSINT and watch run it refers to, with their kept API responses
+        and timestamps. A package log lists the SHA-256 of every file and is timestamped too. Opening it with
+        <code>graph-viewer --view-only FILE.zip</code> checks everything and shows the graph locked;
+        <code>graph-viewer verify FILE.zip</code> checks it in a terminal.</p><p class="small" id="pkV"></p></div>
+      <div class="row nw"><button class="btn sm pri" id="pkMake">Make package</button
+        ><button class="btn sm" id="pkShow" hidden>Show in folder</button></div></div>`;
+  const save = () => {
+    store.set('stampOts', $('sOts').checked ? '1' : '');
+    store.set('tsaUrl', $('sTsa').value.trim());
+    store.set('caseNo', $('sCase').value.trim());
+    store.set('examiner', $('sExam').value.trim());
+    store.set('org', $('sOrg').value.trim());
+  };
   ['sOts', 'sTsa', 'sCase', 'sExam', 'sOrg'].forEach((k) => ($(k).onchange = save));
   const say = (id, cls, text) => { const o = $(id + 'V'); o.className = 'small ' + cls; o.textContent = text; };
   const verify = async (path, id) => {
@@ -1620,8 +2021,11 @@ async function showCaseLog() {
       const r = await GV.app.VerifyLog(path, !offline);
       const bad = r.problems && r.problems.length;
       const tss = (r.timestamps || []).map((t) => `${t.kind}: ${t.problem || t.status}`).join(' · ');
-      say(id, bad ? 'bad' : 'good', (bad ? `FAILED: ${r.problems.length} problem(s). ${r.problems.slice(0, 3).map((p) => 'Line ' + p.line + ': ' + p.what).join(' · ')}`
-        : `Intact: ${fmt(r.entries)} entries, ${fmt(r.evidence_checked)} kept responses and ${fmt(r.files_checked)} files re-hashed. Final hash ${r.head.slice(0, 16)}…`) + (tss ? ' Timestamps: ' + tss : ' No timestamps yet.'));
+      const result = bad
+        ? `FAILED: ${r.problems.length} problem(s). ${r.problems.slice(0, 3).map((p) => 'Line ' + p.line + ': ' + p.what).join(' · ')}`
+        : `Intact: ${fmt(r.entries)} entries, ${fmt(r.evidence_checked)} kept responses and ${fmt(r.files_checked)} files re-hashed.`
+          + ` Final hash ${r.head.slice(0, 16)}…`;
+      say(id, bad ? 'bad' : 'good', result + (tss ? ' Timestamps: ' + tss : ' No timestamps yet.'));
       step('audit log verified', { path, ok: !bad, entries: r.entries, final_hash: r.head, timestamps: (r.timestamps || []).length });
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
@@ -1656,13 +2060,25 @@ async function showCaseLog() {
     try {
       let image = '';
       try { image = await GV.toB64(await snapshotPng()); } catch {}
-      const r = await GV.app.MakePackage({ name: s.caseNo || (meta.label || 'case'), graph: JSON.stringify(compactJson()), image, examiner: s.examiner, ots: s.ots && !offline, tsa: offline ? '' : s.tsa, runs: lastRun && lastRun.dir ? [lastRun.dir] : [] });
-      say('pk', r.stamp_error ? 'bad' : 'good', `Written: ${r.path} · ${fmt(r.files)} files, ${r.folders.length} run folder(s) · SHA-256 ${r.sha256.slice(0, 16)}…` + (r.stamped ? ' · timestamped' : '') + (r.stamp_error ? ' · timestamp failed: ' + r.stamp_error : '') + (r.skipped && r.skipped.length ? ` · ${r.skipped.length} folder(s) no longer exist and were left out` : ''));
+      const r = await GV.app.MakePackage({
+        name: s.caseNo || (meta.label || 'case'), graph: JSON.stringify(compactJson()), image, examiner: s.examiner,
+        ots: s.ots && !offline, tsa: offline ? '' : s.tsa, runs: lastRun && lastRun.dir ? [lastRun.dir] : [],
+      });
+      let msg = `Written: ${r.path} · ${fmt(r.files)} files, ${r.folders.length} run folder(s) · SHA-256 ${r.sha256.slice(0, 16)}…`;
+      if (r.stamped) msg += ' · timestamped';
+      if (r.stamp_error) msg += ' · timestamp failed: ' + r.stamp_error;
+      if (r.skipped && r.skipped.length) msg += ` · ${r.skipped.length} folder(s) no longer exist and were left out`;
+      say('pk', r.stamp_error ? 'bad' : 'good', msg);
       $('pkShow').hidden = false; $('pkShow').onclick = () => GV.app.ShowInFolder(r.path);
     } catch (e) { say('pk', 'bad', String(e.message || e)); }
     $('pkMake').disabled = false;
   };
-  const wire = (id, file, dir) => { $(id + 'F').onclick = () => GV.app.ShowInFolder(file); $(id + 'C').onclick = () => verify(dir, id); $(id + 'T').onclick = () => stamp(dir, id); $(id + 'R').onclick = () => report(dir, id); };
+  const wire = (id, file, dir) => {
+    $(id + 'F').onclick = () => GV.app.ShowInFolder(file);
+    $(id + 'C').onclick = () => verify(dir, id);
+    $(id + 'T').onclick = () => stamp(dir, id);
+    $(id + 'R').onclick = () => report(dir, id);
+  };
   wire('cl', info.path, info.path);
   if ($('alF')) wire('al', lastRun.dir + '/audit.jsonl', lastRun.dir);
 }
@@ -1684,7 +2100,11 @@ async function applyStartup() {
   startupImport = true;
   try {
     const items = await readPicked([new File([buf], o.file.name)], true);
-    if (items.length === 1 && items[0].kind === 'graph') { const g = await parseFiles([{ name: items[0].name, buf: items[0].buf }], items[0].name); merge(g, items[0].name, 'replace'); startupImport = false; }
+    if (items.length === 1 && items[0].kind === 'graph') {
+      const g = await parseFiles([{ name: items[0].name, buf: items[0].buf }], items[0].name);
+      merge(g, items[0].name, 'replace');
+      startupImport = false;
+    }
     else { pending = items; showImport(); }
   } catch (e) { startupImport = false; fail(e); }
   return true;
@@ -1720,7 +2140,9 @@ function openOsint(keys) {
   if (!GV.native) { toast('OSINT runs in the desktop app'); return; }
   osintKeys = keys || null;
   const n = osintTargets().length;
-  $('oScope').textContent = keys ? (n === 1 ? 'Looking up ' + graph.getNodeAttribute(keys[0], 'd').label + '.' : 'Looking up ' + fmt(n) + ' selected addresses.') : 'Looking up the ' + fmt(n) + ' Bitcoin, Ethereum and Tron addresses in this graph.';
+  if (!keys) $('oScope').textContent = 'Looking up the ' + fmt(n) + ' Bitcoin, Ethereum and Tron addresses in this graph.';
+  else if (n === 1) $('oScope').textContent = 'Looking up ' + graph.getNodeAttribute(keys[0], 'd').label + '.';
+  else $('oScope').textContent = 'Looking up ' + fmt(n) + ' selected addresses.';
   for (const [id, k] of [['oEth', 'ethKey'], ['oTron', 'tronKey'], ['oGh', 'ghToken'], ['oCa', 'caKey']]) if (!$(id).value) $(id).value = store.get(k, '');
   $('oRemember').checked = !!(store.get('ghToken', '') || store.get('caKey', ''));
   $('osintBtn').disabled = false;
@@ -1770,7 +2192,10 @@ $('oRun').onclick = async (ev) => {
       if (!d.have) return;
       let text = ''; try { text = await GV.app.ReadTextFile(d.edges); } catch (e) { log(String(e)); return; }
       const n = applyOsint(R.parseCsv(text));
-      step('osint loaded', { run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', results_file: d.edges, entities_updated: n.updated, flagged: n.flagged, stopped: !!d.stopped });
+      step('osint loaded', {
+        run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', results_file: d.edges,
+        entities_updated: n.updated, flagged: n.flagged, stopped: !!d.stopped,
+      });
       toast(`OSINT: ${fmt(n.flagged)} flagged of ${fmt(n.updated)} looked up` + (n.sanctioned ? ` · ${fmt(n.sanctioned)} SANCTIONED` : ''));
       if (selected) renderDetails(selected);
     };
@@ -1782,7 +2207,12 @@ function applyOsint(rows) {
   const H = rows[0], col = (h) => H.indexOf(h);
   const byValue = new Map();
   graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
-  const keep = ['osint_flags', 'ofac_entity', 'ofac_programs', 'balance', 'balance_unit', 'usdt_balance', 'tx_count', 'is_contract', 'etherscan_tag', 'owner_name', 'owner_category', 'owner_label', 'github_mentions', 'github_urls', 'chainabuse_reports', 'chainabuse_categories', 'mentions', 'mention_sources', 'mention_links', 'tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod', 'osint_errors'];
+  const keep = [
+    'osint_flags', 'ofac_entity', 'ofac_programs', 'balance', 'balance_unit', 'usdt_balance', 'tx_count', 'is_contract',
+    'etherscan_tag', 'owner_name', 'owner_category', 'owner_label', 'github_mentions', 'github_urls',
+    'chainabuse_reports', 'chainabuse_categories', 'mentions', 'mention_sources', 'mention_links',
+    'tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod', 'osint_errors',
+  ];
   let updated = 0, flagged = 0, sanctioned = 0;
   const before = [];
   for (let r = 1; r < rows.length; r++) {
@@ -1792,7 +2222,11 @@ function applyOsint(rows) {
     before.push([k, JSON.parse(JSON.stringify(d))]);
     updated++;
     const props = d.props.filter((p) => !keep.includes(p[2] || p[0]));
-    for (const h of keep) { const v = row[col(h)]; if (v !== undefined && v !== '' && v !== 'False' && !(h === 'balance_unit')) props.push([h === 'balance' ? 'balance (' + (row[col('balance_unit')] || '') + ')' : h, v, h]); }
+    for (const h of keep) {
+      const v = row[col(h)];
+      if (v === undefined || v === '' || v === 'False' || h === 'balance_unit') continue;
+      props.push([h === 'balance' ? 'balance (' + (row[col('balance_unit')] || '') + ')' : h, v, h]);
+    }
     d.props = props;
     const flags = row[col('osint_flags')] || '', label = row[col('label')] || '';
     if (/SANCTIONED|SCAM_REPORTS|ABUSE|MIXER|DEFI|MENTIONED|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
@@ -1839,7 +2273,10 @@ const tagCurrency = (v) => ({ eth: 'ETH', tron: 'TRX', btc: 'BTC' })[chainOf(v)]
 function tagLine(t) {
   const what = [t.category, t.abuse].filter(Boolean).join(', ');
   const meta = [t.pack, t.confidence, t.lastmod ? 'as of ' + t.lastmod : '', t.creator ? 'by ' + t.creator : ''].filter(Boolean).join(' · ');
-  return `<div class="tag${t.abuse || t.category === 'sanction' ? ' abuse' : ''}"><b>${esc(t.label || t.category)}</b>${what ? ' <span class="small">(' + esc(what) + ')</span>' : ''}<div class="small">${esc(meta)}</div>${t.source ? `<div class="small">${linkify(t.source)}</div>` : ''}</div>`;
+  const kind = what ? ' <span class="small">(' + esc(what) + ')</span>' : '';
+  const source = t.source ? `<div class="small">${linkify(t.source)}</div>` : '';
+  return `<div class="tag${t.abuse || t.category === 'sanction' ? ' abuse' : ''}"><b>${esc(t.label || t.category)}</b>${kind}`
+    + `<div class="small">${esc(meta)}</div>${source}</div>`;
 }
 async function tagBox(k) {
   const box = $('tagBox'); if (!box || !GV.native) return;
@@ -1853,9 +2290,11 @@ async function tagBox(k) {
 function tagStatus(info) {
   const gs = info.graphsense; info.packs = info.packs || [];
   $('tStatus').textContent = info.addresses
-    ? `${fmt(info.addresses)} tagged addresses in ${fmt(info.packs.length)} packs` + (gs ? `. GraphSense's tags are from commit ${gs.commit.slice(0, 12)}, downloaded ${gs.fetched.slice(0, 10)}.` : '.')
+    ? `${fmt(info.addresses)} tagged addresses in ${fmt(info.packs.length)} packs`
+      + (gs ? `. GraphSense's tags are from commit ${gs.commit.slice(0, 12)}, downloaded ${gs.fetched.slice(0, 10)}.` : '.')
     : 'The library is empty. Download GraphSense\'s public tags (about 500,000 addresses, free and MIT licensed) or import a tag file.';
-  $('tPacks').innerHTML = info.packs.map((p) => `<div>${esc(p.origin)} · ${esc(p.title)} · ${fmt(p.tags)} tags · <code>${esc(p.sha256.slice(0, 16))}</code></div>`).join('') + (info.errors || []).map((e) => `<div>⚠ ${esc(e)}</div>`).join('');
+  const packRow = (p) => `<div>${esc(p.origin)} · ${esc(p.title)} · ${fmt(p.tags)} tags · <code>${esc(p.sha256.slice(0, 16))}</code></div>`;
+  $('tPacks').innerHTML = info.packs.map(packRow).join('') + (info.errors || []).map((e) => `<div>⚠ ${esc(e)}</div>`).join('');
 }
 async function tagCheckGraph() {
   const vals = [];
@@ -1865,16 +2304,25 @@ async function tagCheckGraph() {
   tagMatches = new Map(Object.entries(m));
   const n = tagMatches.size;
   depositGuesses = findDeposits();
-  $('tMatch').textContent = (!vals.length ? 'This graph has no addresses.' : n ? `${fmt(n)} of ${fmt(vals.length)} addresses are in the library.` : `None of the ${fmt(vals.length)} addresses are in the library.`)
-    + (depositGuesses.size ? ` ${depositGuesses.size === 1 ? 'One more looks like an exchange deposit address: everything it sends' : fmt(depositGuesses.size) + ' more look like exchange deposit addresses: everything each sends'} goes to one exchange. That is a guess, and is marked as one.` : '');
+  let match = !vals.length ? 'This graph has no addresses.'
+    : n ? `${fmt(n)} of ${fmt(vals.length)} addresses are in the library.`
+    : `None of the ${fmt(vals.length)} addresses are in the library.`;
+  if (depositGuesses.size === 1) match += ' One more looks like an exchange deposit address: everything it sends';
+  else if (depositGuesses.size) match += ` ${fmt(depositGuesses.size)} more look like exchange deposit addresses: everything each sends`;
+  if (depositGuesses.size) match += ' goes to one exchange. That is a guess, and is marked as one.';
+  $('tMatch').textContent = match;
   $('tApply').disabled = !n && !depositGuesses.size;
 }
 function tagMineList() {
   const rows = [];
   graph.forEachNode((k, a) => { if (chainOf(a.d.label) && a.d.notes) rows.push([k, a.d]); });
-  $('tMineScope').textContent = rows.length ? `Entities with a label (${fmt(rows.length)}). Untick any that are not your own finding.` : 'Give entities a label first (open an entity, type a label), then save them here.';
+  $('tMineScope').textContent = rows.length
+    ? `Entities with a label (${fmt(rows.length)}). Untick any that are not your own finding.`
+    : 'Give entities a label first (open an entity, type a label), then save them here.';
   $('tMine').style.display = rows.length ? '' : 'none';
-  $('tMine').innerHTML = rows.slice(0, 2000).map(([k, d]) => `<label><input type="checkbox" data-k="${esc(k)}" ${!selected || selected === k ? 'checked' : ''}><code>${esc(d.label)}</code><span>${esc(d.notes)}</span></label>`).join('');
+  const mineRow = ([k, d]) => `<label><input type="checkbox" data-k="${esc(k)}" ${!selected || selected === k ? 'checked' : ''}>`
+    + `<code>${esc(d.label)}</code><span>${esc(d.notes)}</span></label>`;
+  $('tMine').innerHTML = rows.slice(0, 2000).map(mineRow).join('');
 }
 async function openTags() {
   if (!graph) return;
@@ -1903,7 +2351,10 @@ $('tFile').onchange = async () => {
   const files = [...$('tFile').files]; $('tFile').value = '';
   $('tLog').style.display = ''; $('tLog').textContent = '';
   for (const f of files) {
-    try { const p = await GV.app.TagsImport(f.name, await f.text()); $('tLog').textContent += `Imported ${f.name}: ${fmt(p.tags)} tags from "${p.title}" by ${p.creator || 'unknown'} (SHA-256 ${p.sha256})\n`; }
+    try {
+      const p = await GV.app.TagsImport(f.name, await f.text());
+      $('tLog').textContent += `Imported ${f.name}: ${fmt(p.tags)} tags from "${p.title}" by ${p.creator || 'unknown'} (SHA-256 ${p.sha256})\n`;
+    }
     catch (e) { $('tLog').textContent += `${f.name}: ${e.message || e}\n`; }
   }
   try { tagStatus(await GV.app.TagsStatus()); } catch (e) {}
@@ -1920,10 +2371,13 @@ $('tApply').onclick = (ev) => {
     const k = byValue.get(v); if (!k) continue;
     const d = graph.getNodeAttribute(k, 'd');
     before.push([k, JSON.parse(JSON.stringify(d))]);
-    const keep = ['tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod'];
-    const props = d.props.filter((p) => !keep.includes(p[2] || p[0]));
-    const col = (f) => ts.map((t) => t[f] || '').join('\n').trim();
-    for (const [h, f] of [['tag_label', 'label'], ['tag_category', 'category'], ['tag_abuse', 'abuse'], ['tag_source', 'source'], ['tag_pack', 'pack'], ['tag_confidence', 'confidence'], ['tag_lastmod', 'lastmod']]) { const v2 = col(f); if (v2) props.push([h, v2, h]); }
+    const fields = ['label', 'category', 'abuse', 'source', 'pack', 'confidence', 'lastmod'];
+    const keys = fields.map((f) => 'tag_' + f);
+    const props = d.props.filter((p) => !keys.includes(p[2] || p[0]));
+    for (const f of fields) {
+      const v = ts.map((t) => t[f] || '').join('\n').trim();
+      if (v) props.push(['tag_' + f, v, 'tag_' + f]);
+    }
     d.props = props;
     if (!d.notes) d.notes = (ts[0].label || ts[0].category) + (ts[0].category && ts[0].label ? ' (' + ts[0].category + ')' : '');
     n++;
@@ -1933,14 +2387,17 @@ $('tApply').onclick = (ev) => {
     const d = graph.getNodeAttribute(k, 'd');
     before.push([k, JSON.parse(JSON.stringify(d))]);
     d.props = d.props.filter((p) => !['likely_deposit_of', 'inference'].includes(p[2] || p[0]));
-    d.props.push(['likely_deposit_of', exn, 'likely_deposit_of'], ['inference', 'Guess: every outgoing link goes to ' + exn + ', which is tagged as an exchange. Confirm with the exchange before relying on it.', 'inference']);
+    const why = 'Guess: every outgoing link goes to ' + exn + ', which is tagged as an exchange.'
+      + ' Confirm with the exchange before relying on it.';
+    d.props.push(['likely_deposit_of', exn, 'likely_deposit_of'], ['inference', why, 'inference']);
     if (!d.notes) d.notes = 'Likely ' + exn + ' deposit (guess)';
     n++;
   }
   searchIndex = null;
   pushUndo('Tags from the library', () => { for (const [k, d] of before) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
   applyFilters(); refresh(); scheduleSave();
-  step('tags applied', { entities: n, values: [...tagMatches.keys()].slice(0, 500), likely_deposits: [...depositGuesses].map(([k, e]) => [graph.hasNode(k) ? graph.getNodeAttribute(k, 'd').label : k, e]) });
+  const deposits = [...depositGuesses].map(([k, e]) => [graph.hasNode(k) ? graph.getNodeAttribute(k, 'd').label : k, e]);
+  step('tags applied', { entities: n, values: [...tagMatches.keys()].slice(0, 500), likely_deposits: deposits });
   toast(`Tags added to ${fmt(n)} entities`);
   if (selected) renderDetails(selected);
 };
@@ -1956,7 +2413,11 @@ $('tSave').onclick = async (ev) => {
     const w = await GV.app.TagsWrite({ title: v('tTitle'), creator: v('tCreator'), source: v('tSource'), confidence: v('tConf'), category: v('tCat'), abuse: v('tAbuse'), description: '' },
       rows.map((d) => ({ address: d.label, currency: tagCurrency(d.label), label: d.notes, category: v('tCat'), source: v('tSource'), context: '' })));
     $('tSaved').innerHTML = `Saved ${fmt(w.tags)} tags to <code>${esc(w.path)}</code> (SHA-256 <code>${esc(w.sha256)}</code>). <button class="btn sm" id="tCopy">Save a copy to share…</button>`;
-    $('tCopy').onclick = async (e2) => { e2.preventDefault(); try { await downloads.save({ filename: w.path.split('/').pop(), data: w.content }); e2.target.textContent = 'Saved'; } catch (e3) { e2.target.textContent = 'Not saved'; } };
+    $('tCopy').onclick = async (e2) => {
+      e2.preventDefault();
+      try { await downloads.save({ filename: w.path.split('/').pop(), data: w.content }); e2.target.textContent = 'Saved'; }
+      catch (e3) { e2.target.textContent = 'Not saved'; }
+    };
     GV.app.TagsStatus().then(tagStatus).catch(() => {});
   } catch (e) { $('tSaved').textContent = 'Not saved: ' + (e.message || e); }
 };
@@ -1970,10 +2431,23 @@ function watchRows() {
   const es = [...watched.values()];
   $('wList').innerHTML = es.length ? es.map((e) => {
     const l = e.last;
-    const st = l ? `${l.amount} ${esc(l.unit)}${l.usdt ? ' · ' + l.usdt + ' USDT' : ''}${l.tx_count ? ' · ' + fmt(l.tx_count) + ' tx' : ''} · checked ${esc(l.checked.slice(0, 16).replace('T', ' '))} UTC` : 'not checked yet';
-    return `<label><code title="${esc(e.address)}">${esc(e.address)}</code><span>${esc(e.note || '')}<br><span class="small">${st}</span></span><button class="btn sm" data-unw="${esc(e.address)}">Stop</button></label>`;
+    let st = 'not checked yet';
+    if (l) {
+      st = `${l.amount} ${esc(l.unit)}` + (l.usdt ? ' · ' + l.usdt + ' USDT' : '') + (l.tx_count ? ' · ' + fmt(l.tx_count) + ' tx' : '')
+        + ` · checked ${esc(l.checked.slice(0, 16).replace('T', ' '))} UTC`;
+    }
+    return `<label><code title="${esc(e.address)}">${esc(e.address)}</code>`
+      + `<span>${esc(e.note || '')}<br><span class="small">${st}</span></span>`
+      + `<button class="btn sm" data-unw="${esc(e.address)}">Stop</button></label>`;
   }).join('') : '<p class="small">No addresses are watched.</p>';
-  $('wList').querySelectorAll('[data-unw]').forEach((b) => { b.onclick = async (ev) => { ev.preventDefault(); watchLoaded(await GV.app.WatchRemove(b.dataset.unw)); watchRows(); if (selected) renderDetails(selected); }; });
+  $('wList').querySelectorAll('[data-unw]').forEach((b) => {
+    b.onclick = async (ev) => {
+      ev.preventDefault();
+      watchLoaded(await GV.app.WatchRemove(b.dataset.unw));
+      watchRows();
+      if (selected) renderDetails(selected);
+    };
+  });
 }
 function watchNotifyFromForm() { return { desktop: $('wDesk').checked, ntfy: $('wNtfy').value.trim(), telegram_token: $('wTgTok').value.trim(), telegram_chat: $('wTgChat').value.trim() }; }
 async function openWatch() {
@@ -2012,7 +2486,13 @@ $('watchBtn').onclick = openWatch;
 $('wClose').onclick = async (ev) => { ev.preventDefault(); try { await GV.app.WatchNotify(watchNotifyFromForm()); } catch (e) {} $('dWatch').close(); };
 $('wEvery').onchange = () => { store.set('watchEvery', $('wEvery').value); watchSchedule(); };
 $('wCheck').onclick = async (ev) => { ev.preventDefault(); try { await GV.app.WatchNotify(watchNotifyFromForm()); } catch (e) {} watchCheck(false); };
-$('wTest').onclick = async (ev) => { ev.preventDefault(); try { await GV.app.WatchNotify(watchNotifyFromForm()); (await GV.app.WatchTestAlert()).forEach((l) => wLog('test alert ' + l)); } catch (e) { wLog(String(e.message || e)); } };
+$('wTest').onclick = async (ev) => {
+  ev.preventDefault();
+  try {
+    await GV.app.WatchNotify(watchNotifyFromForm());
+    (await GV.app.WatchTestAlert()).forEach((l) => wLog('test alert ' + l));
+  } catch (e) { wLog(String(e.message || e)); }
+};
 async function toggleWatch(k) {
   const d = graph.getNodeAttribute(k, 'd');
   try {
@@ -2034,7 +2514,12 @@ function traceRecord(name, nodes, edges, how) {
       const h = { value: d.label, label: d.notes || '', type: d.type };
       if (i < edges.length && edges[i][0]) {
         const ea = graph.getEdgeAttributes(edges[i][0]);
-        h.link = { forward: !!edges[i][1], label: ea.pn ? ea.plabel : ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '', date: !isNaN(ea.t0) && ea.t0 !== undefined ? new Date(ea.t0).toISOString().slice(0, 19) + 'Z' : '', tx_hashes: prop(ea, 'hashes', 'Transaction hashes') };
+        h.link = {
+          forward: !!edges[i][1],
+          label: ea.pn ? ea.plabel : ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '',
+          date: !isNaN(ea.t0) && ea.t0 !== undefined ? new Date(ea.t0).toISOString().slice(0, 19) + 'Z' : '',
+          tx_hashes: prop(ea, 'hashes', 'Transaction hashes'),
+        };
       }
       return h;
     }),
@@ -2048,7 +2533,9 @@ async function saveTrace(name, nodes, edges, how) {
   all.push(t); store.set('traces', JSON.stringify(all.slice(-50)));
   let hash = '';
   if (GV.native) { try { hash = await GV.app.LogStep('trace saved', t); } catch (e) {} }
-  $('pSaved').textContent = `Saved "${name}" (${t.hops.length - 1} hops)` + (hash ? ` in the case log, entry ${hash.slice(0, 16)}…` : '') + '. Find it again under Saved traces in the Export dialog.';
+  $('pSaved').textContent = `Saved "${name}" (${t.hops.length - 1} hops)`
+    + (hash ? ` in the case log, entry ${hash.slice(0, 16)}…` : '')
+    + '. Find it again under Saved traces in the Export dialog.';
 }
 function showTrace(t) {
   const byValue = new Map(); graph.forEachNode((k, a) => byValue.set(a.d.label, k));
@@ -2062,7 +2549,16 @@ function showTrace(t) {
 function showPackageCheck(p) {
   const n = Object.keys(p.logs || {}).length;
   const box = document.createElement('div'); box.className = 'pkgbar ' + (p.ok ? 'good' : 'bad'); box.setAttribute('role', 'status');
-  box.innerHTML = (p.ok ? `<b>Case package verified.</b> All ${fmt(p.package.files_checked)} files match the package log, and ${n} audit log${n === 1 ? '' : 's'} inside ${n === 1 ? 'is' : 'are'} intact.` : `<b>Case package FAILED verification</b> (${p.problems.length} problem${p.problems.length === 1 ? '' : 's'}): ${esc(p.problems.slice(0, 3).join(' · '))}`) + ` Package SHA-256 <code>${esc(p.sha256.slice(0, 16))}…</code>, unpacked to <code>${esc(p.dir)}</code>.${(p.reviews || []).length ? ' Reviews: ' + p.reviews.map((r) => `${esc(r.reviewer)} (${esc(verdictText(r.verdict))}${r.intact ? '' : ', PROBLEMS'})`).join(', ') + '.' : ' Not reviewed yet.'} <button class="btn sm" id="pkgOpen">Show files</button><button class="btn sm pri" id="pkgSign">Sign off…</button><button class="x" id="pkgX" aria-label="Close">×</button>`;
+  const s = (k) => (k === 1 ? '' : 's');
+  const verdict = p.ok
+    ? `<b>Case package verified.</b> All ${fmt(p.package.files_checked)} files match the package log,`
+      + ` and ${n} audit log${s(n)} inside ${n === 1 ? 'is' : 'are'} intact.`
+    : `<b>Case package FAILED verification</b> (${p.problems.length} problem${s(p.problems.length)}): ${esc(p.problems.slice(0, 3).join(' · '))}`;
+  const review = (r) => `${esc(r.reviewer)} (${esc(verdictText(r.verdict))}${r.intact ? '' : ', PROBLEMS'})`;
+  const reviews = (p.reviews || []).length ? ' Reviews: ' + p.reviews.map(review).join(', ') + '.' : ' Not reviewed yet.';
+  box.innerHTML = verdict + ` Package SHA-256 <code>${esc(p.sha256.slice(0, 16))}…</code>, unpacked to <code>${esc(p.dir)}</code>.${reviews} `
+    + '<button class="btn sm" id="pkgOpen">Show files</button><button class="btn sm pri" id="pkgSign">Sign off…</button>'
+    + '<button class="x" id="pkgX" aria-label="Close">×</button>';
   document.body.appendChild(box);
   $('pkgOpen').onclick = () => GV.app.ShowInFolder(p.graph);
   $('pkgSign').onclick = () => openReview(p);
@@ -2098,21 +2594,32 @@ function showOffline(on) {
   const b = $('offBtn'); b.hidden = false;
   b.setAttribute('aria-pressed', on ? 'true' : 'false');
   b.textContent = on ? 'Offline' : 'Online';
-  b.title = on ? 'Offline: only this computer and the local network are contacted (your own node, the tag library, the saved OFAC list). Click to go online.' : 'Online: crawls and lookups contact outside services. Click to go offline.';
+  b.title = on
+    ? 'Offline: only this computer and the local network are contacted (your own node, the tag library, the saved OFAC list). Click to go online.'
+    : 'Online: crawls and lookups contact outside services. Click to go offline.';
 }
 async function initOffline() {
   if (!GV.native) return;
   let on = false; try { on = await GV.app.Offline(); } catch { return; }
   if (!on && store.get('offline', '') === '1') on = await GV.app.SetOffline(true);
   showOffline(on);
-  $('offBtn').onclick = async () => { const v = await GV.app.SetOffline(!offline); store.set('offline', v ? '1' : ''); showOffline(v); toast(v ? 'Offline: nothing leaves this computer except to your local network' : 'Online'); };
+  $('offBtn').onclick = async () => {
+    const v = await GV.app.SetOffline(!offline);
+    store.set('offline', v ? '1' : '');
+    showOffline(v);
+    toast(v ? 'Offline: nothing leaves this computer except to your local network' : 'Online');
+  };
 }
 initOffline();
 
 // ---------- reviewer sign-off ----------
 function verdictText(v) { return { approved: 'Approved', remarks: 'Approved with remarks', objections: 'Objections' }[v] || v; }
 function openReview(p) {
-  $('rPrev').innerHTML = (p.reviews || []).length ? '<b>Earlier reviews</b>' + p.reviews.map((r) => `<div class="tag${r.verdict === 'objections' ? ' abuse' : ''}">${esc(r.reviewer)}${r.role ? ', ' + esc(r.role) : ''} · ${esc(verdictText(r.verdict))} · ${esc((r.time || '').slice(0, 16).replace('T', ' '))} UTC${r.remarks ? ': ' + esc(r.remarks) : ''}${r.intact ? '' : ' · <b>log has problems</b>'}</div>`).join('') : '';
+  const earlier = (r) => `<div class="tag${r.verdict === 'objections' ? ' abuse' : ''}">`
+    + esc(r.reviewer) + (r.role ? ', ' + esc(r.role) : '')
+    + ` · ${esc(verdictText(r.verdict))} · ${esc((r.time || '').slice(0, 16).replace('T', ' '))} UTC`
+    + (r.remarks ? ': ' + esc(r.remarks) : '') + (r.intact ? '' : ' · <b>log has problems</b>') + '</div>';
+  $('rPrev').innerHTML = (p.reviews || []).length ? '<b>Earlier reviews</b>' + p.reviews.map(earlier).join('') : '';
   $('rName').value = store.get('reviewer', store.get('examiner', ''));
   $('rRole').value = store.get('reviewerRole', '');
   $('rOut').textContent = p.ok ? 'The package verified: every file matches.' : `The package did NOT verify (${p.problems.length} problem(s)). Your review will record that.`;
@@ -2132,7 +2639,9 @@ $('rSign').onclick = async (ev) => {
   try {
     const r = await GV.app.SignOffPackage({ reviewer: name, role: $('rRole').value.trim(), verdict, remarks }, ts.ots && !offline, offline ? '' : ts.tsa);
     $('rOut').className = 'small ' + (r.stamp_error ? 'bad' : 'good');
-    $('rOut').textContent = `Signed. Reviewed package: ${r.path} (SHA-256 ${r.sha256.slice(0, 16)}…)` + (r.stamped ? ', timestamped' : '') + (r.stamp_error ? '. Timestamp failed: ' + r.stamp_error : '') + '. Send this file on; the original is unchanged.';
+    $('rOut').textContent = `Signed. Reviewed package: ${r.path} (SHA-256 ${r.sha256.slice(0, 16)}…)`
+      + (r.stamped ? ', timestamped' : '') + (r.stamp_error ? '. Timestamp failed: ' + r.stamp_error : '')
+      + '. Send this file on; the original is unchanged.';
     $('rShow').hidden = false; $('rShow').onclick = (e) => { e.preventDefault(); GV.app.ShowInFolder(r.path); };
   } catch (e) { $('rOut').className = 'small bad'; $('rOut').textContent = String(e.message || e); $('rSign').disabled = false; }
 };
@@ -2164,7 +2673,14 @@ async function followBridge(k) {
   try { r = await GV.app.BridgeLookup(txs, ts.ots, ts.tsa); } catch (e) { toast(String(e.message || e)); if (b) { b.disabled = false; b.textContent = 'Follow bridge'; } return; }
   const from = graph.getNodeAttribute(k, 'd').label;
   const nodes = [], edges = [], ids = new Map();
-  const node = (label, type, props) => { const key = label.toLowerCase(); if (!ids.has(key)) { ids.set(key, 'b' + ids.size); nodes.push({ id: ids.get(key), label, type, props: props || [] }); } return ids.get(key); };
+  const node = (label, type, props) => {
+    const key = label.toLowerCase();
+    if (!ids.has(key)) {
+      ids.set(key, 'b' + ids.size);
+      nodes.push({ id: ids.get(key), label, type, props: props || [] });
+    }
+    return ids.get(key);
+  };
   let n = 0;
   for (const res of r.results) for (const h of res.hops) {
     n++;
@@ -2176,9 +2692,15 @@ async function followBridge(k) {
     if (!other) continue;
     const otherChain = h.direction === 'in' ? h.src_chain : h.dst_chain;
     const isTx = other === h.dst_tx || other === h.src_tx;
-    const o = node(other, isTx ? 'Transaction' : 'Address', [['Chain', otherChain], ['Reached through', h.bridge + (h.app ? ' (' + h.app + ')' : '')]].concat(isTx && h.to ? [['Recipient', h.to]] : []));
+    const otherProps = [['Chain', otherChain], ['Reached through', h.bridge + (h.app ? ' (' + h.app + ')' : '')]];
+    if (isTx && h.to) otherProps.push(['Recipient', h.to]);
+    const o = node(other, isTx ? 'Transaction' : 'Address', otherProps);
     const s = node(src, 'Address');
-    const props = [['Bridge', h.bridge + (h.app ? ' · ' + h.app : '')], ['From chain', h.src_chain], ['To chain', h.dst_chain], ['Source transaction', h.src_tx], ['Destination transaction', h.dst_tx || 'not yet'], ['Status', h.status || ''], ['Time', h.time || ''], ['Explorer', h.link || ''], ['Evidence', r.run_dir + '/audit.jsonl']];
+    const props = [
+      ['Bridge', h.bridge + (h.app ? ' · ' + h.app : '')], ['From chain', h.src_chain], ['To chain', h.dst_chain],
+      ['Source transaction', h.src_tx], ['Destination transaction', h.dst_tx || 'not given'], ['Status', h.status || ''],
+      ['Time', h.time || ''], ['Explorer', h.link || ''], ['Evidence', r.run_dir + '/audit.jsonl'],
+    ];
     if (h.amount) props.push(['Amount', (h.amount + ' ' + (h.token || '')).trim()]);
     const lab = `${h.bridge} ${h.src_chain} → ${h.dst_chain}` + (h.amount ? ' · ' + h.amount + (h.token && h.token.length < 10 ? ' ' + h.token : '') : '');
     if (h.direction === 'in') edges.push({ s: o, t: s, label: lab, props }); else edges.push({ s, t: o, label: lab, props });

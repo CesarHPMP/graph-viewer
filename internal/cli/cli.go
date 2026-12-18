@@ -786,7 +786,14 @@ func Bridge(prog string, args []string, stdout, stderr io.Writer) int {
 	for _, r := range rs {
 		for _, h := range r.Hops {
 			found++
-			fmt.Fprintf(stdout, "%s\n  %s%s, %s: %s -> %s\n", r.Tx, h.Bridge, map[bool]string{true: " (" + h.App + ")", false: ""}[h.App != ""], map[string]string{"out": "sent", "in": "received"}[h.Direction], h.SrcChain, h.DstChain)
+			name, verb := h.Bridge, "sent"
+			if h.App != "" {
+				name += " (" + h.App + ")"
+			}
+			if h.Direction == "in" {
+				verb = "received"
+			}
+			fmt.Fprintf(stdout, "%s\n  %s, %s: %s -> %s\n", r.Tx, name, verb, h.SrcChain, h.DstChain)
 			if h.From != "" {
 				fmt.Fprintf(stdout, "  from %s\n", h.From)
 			}

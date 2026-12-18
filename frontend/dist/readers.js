@@ -345,7 +345,12 @@
     const gml = names.find(n => /\.graphml$/i.test(n));
     if (gml) {
       const r = readGraphml(td.decode(files[gml]));
-      for (const n of names) { const m = /^Entities\/(.+)\.entity$/.exec(n); if (m) { const x = td.decode(files[n]); const dn = /displayName="([^"]*)"/.exec(x); r.types[m[1]] = { name: dn ? decodeXml(dn[1]) : m[1] }; } }
+      for (const n of names) {
+        const m = /^Entities\/(.+)\.entity$/.exec(n);
+        if (!m) continue;
+        const dn = /displayName="([^"]*)"/.exec(td.decode(files[n]));
+        r.types[m[1]] = { name: dn ? decodeXml(dn[1]) : m[1] };
+      }
       r.format = 'Maltego export (.mtgx)';
       return r;
     }
@@ -401,9 +406,22 @@
   }
 
   const short = s => s.length > 22 ? s.slice(0, 8) + '…' + s.slice(-6) : s;
-  function fmtNum(v) { if (!isFinite(v)) return ''; const a = Math.abs(v); return a === 0 ? '0' : a >= 1000 ? v.toLocaleString('en-US', { maximumFractionDigits: 0 }) : a >= 1 ? (+v.toFixed(4)).toString() : (+v.toPrecision(4)).toString(); }
+  function fmtNum(v) {
+    if (!isFinite(v)) return '';
+    const a = Math.abs(v);
+    if (a === 0) return '0';
+    if (a >= 1000) return v.toLocaleString('en-US', { maximumFractionDigits: 0 });
+    return (a >= 1 ? +v.toFixed(4) : +v.toPrecision(4)).toString();
+  }
 
-  // files: [{name, text, rows?, map?}] -> { nodes, edges, labels:[[value,label,cat]], txLabels:[[hash,label]] }
+  // "1,234.5" or, with decimalComma, "1.234,56": drop the thousands separator.
+  function parseNumber(v, decimalComma) {
+    const s = String(v ?? '').trim();
+    const n = decimalComma ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    return parseFloat(n) || 0;
+  }
+
+  // files: [{name, text, rows?, map?, decimalComma?}] -> { nodes, edges, labels:[[value,label,cat]], txLabels:[[hash,label]] }
   function readCsvs(files) {
     const nodes = new Map(), edges = new Map(), labels = [], txLabels = [], extra = [];
     const node = (id, type) => { let n = nodes.get(id); if (!n) { n = { id, label: id, type: type || 'Address', props: [], notes: '', bookmark: -1 }; nodes.set(id, n); } return n; };
@@ -411,7 +429,13 @@
       const rows = file.rows || parseCsv(file.text); if (rows.length < 1) continue;
       const header = rows[0], H = header.map(lc), m = file.map || guessMapping(header, file.name);
       if (m.kind === 'skip') continue;
-      if (m.kind === 'labels') { for (let r = 1; r < rows.length; r++) { const v = (rows[r][m.id] || '').trim(); if (v && rows[r][m.label]) labels.push([v, rows[r][m.label], m.cat >= 0 ? rows[r][m.cat] || '' : '']); } continue; }
+      if (m.kind === 'labels') {
+        for (let r = 1; r < rows.length; r++) {
+          const v = (rows[r][m.id] || '').trim();
+          if (v && rows[r][m.label]) labels.push([v, rows[r][m.label], m.cat >= 0 ? rows[r][m.cat] || '' : '']);
+        }
+        continue;
+      }
       if (m.kind === 'txlabels') { for (let r = 1; r < rows.length; r++) { const v = (rows[r][m.hash] || '').trim(); if (v && rows[r][m.label]) txLabels.push([v, rows[r][m.label]]); } continue; }
       if (m.kind === 'entities') { extra.push({ rows, m, header }); continue; }
       const vcol = m.value >= 0 ? m.value : undefined, hcol = m.hash >= 0 ? m.hash : undefined, tcol = m.time >= 0 ? m.time : undefined;
@@ -433,7 +457,7 @@
         if (uid) { if (e.seen.has(uid)) continue; e.seen.add(uid); }
         if (hcol !== undefined && row[hcol]) e.hashes.add(row[hcol]);
         e.n++;
-        if (vcol !== undefined) e.v += parseFloat(String(row[vcol]).replace(',', '.')) || 0;
+        if (vcol !== undefined) e.v += parseNumber(row[vcol], file.decimalComma);
         if (tcol !== undefined) { const d = row[tcol]; if (!e.first || d < e.first) e.first = d; if (!e.last || d > e.last) e.last = d; }
         e.unit = asset ? ' ' + asset : unit; e.hasV = vcol !== undefined;
         if (cjcol >= 0 && /^true$/i.test(row[cjcol] || '')) e.coinjoin = (e.coinjoin || 0) + 1;
@@ -483,7 +507,10 @@
       const edges = obj.e.map(a => ({ s: String(a[0]), t: String(a[1]), label: a[2] || '', props: a[3] || [] }));
       return { nodes, edges, types: obj.types || {}, format: obj.format || 'JSON' };
     }
-    const nodes = (obj.nodes || []).map(n => ({ id: String(n.id ?? n.key), label: String(n.label ?? n.id ?? n.key), type: n.type || 'node', x: n.x, y: n.y, props: Object.entries(n.attributes || n.props || {}).map(([k, v]) => [k, String(v), k]), notes: '', bookmark: -1 }));
+    const nodes = (obj.nodes || []).map(n => ({
+      id: String(n.id ?? n.key), label: String(n.label ?? n.id ?? n.key), type: n.type || 'node', x: n.x, y: n.y,
+      props: Object.entries(n.attributes || n.props || {}).map(([k, v]) => [k, String(v), k]), notes: '', bookmark: -1,
+    }));
     const edges = (obj.edges || obj.links || []).map(e => ({ s: String(e.source), t: String(e.target), label: e.label || '', props: [] }));
     return { nodes, edges, types: {}, format: 'JSON' };
   }

@@ -31,7 +31,7 @@ func TestLookup(t *testing.T) {
 		case r.URL.Path == "/across/deposit" && q.Get("depositTxnRef") == txA:
 			w.Write([]byte(`{"deposit":{"originChainId":"1","destinationChainId":"42161","depositor":"0xccc","recipient":"0xddd","inputToken":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","outputAmount":"523053883","depositTxHash":"` + txA + `","status":"filled","fillTx":"0xfill"}}`))
 		case r.URL.Path == "/circle/messages/0" && q.Get("transactionHash") == txA:
-			w.Write([]byte(`{"messages":[{"status":"complete","decodedMessage":{"destinationDomain":"5","decodedMessageBody":{"mintRecipient":"SolMint","amount":"2500000","messageSender":"0xeee"}}}]}`))
+			w.Write([]byte(`{"messages":[{"status":"complete","destinationMintTxHash":"SolMintTx","decodedMessage":{"destinationDomain":"5","decodedMessageBody":{"mintRecipient":"SolMint","amount":"2500000","messageSender":"0xeee"}}}]}`))
 		case r.URL.Path == "/deb/Transaction/"+txW+"/orderIds":
 			w.Write([]byte(`{"orderIds":[{"stringValue":"0xord"}]}`))
 		case r.URL.Path == "/deb/Orders/0xord":
@@ -52,7 +52,7 @@ func TestLookup(t *testing.T) {
 		t.Fatalf("results %d head %q", len(rs), head)
 	}
 	a, w, l := rs[0].Hops, rs[1].Hops, rs[2].Hops
-	if len(a) != 2 || a[1].Bridge != "Circle CCTP" || a[1].DstChain != "solana" || a[1].To != "SolMint" || a[1].Amount != "2.5" {
+	if len(a) != 2 || a[1].Bridge != "Circle CCTP" || a[1].DstChain != "solana" || a[1].To != "SolMint" || a[1].Amount != "2.5" || a[1].DstTx != "SolMintTx" {
 		t.Errorf("cctp %+v", a)
 	}
 	if len(w) != 2 || w[1].Bridge != "deBridge" || w[1].SrcChain != "arbitrum" || w[1].DstChain != "tron" || w[1].To != "TRecv" || w[1].Amount != "7" || w[1].DstTx != "trontx" {

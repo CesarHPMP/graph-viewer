@@ -974,14 +974,26 @@ func (r *runner) write(items []*Finding) error {
 	for _, s := range []struct {
 		name string
 		on   bool
-	}{{"ofac", r.ofac != nil}, {"balance", !r.cfg.Skip["balance"]}, {"etherscan_tags", !r.cfg.Skip["tags"]}, {"cryptolabel", !r.cfg.Skip["cryptolabel"]}, {"github", r.cfg.GitHubToken != "" && !r.cfg.Skip["github"]}, {"chainabuse", r.cfg.ChainabuseKey != "" && !r.cfg.Skip["chainabuse"]}, {"mentions", !r.cfg.Skip["mentions"]}, {"tag_library", r.lib != nil}} {
+	}{
+		{"ofac", r.ofac != nil},
+		{"balance", !r.cfg.Skip["balance"]},
+		{"etherscan_tags", !r.cfg.Skip["tags"]},
+		{"cryptolabel", !r.cfg.Skip["cryptolabel"]},
+		{"github", r.cfg.GitHubToken != "" && !r.cfg.Skip["github"]},
+		{"chainabuse", r.cfg.ChainabuseKey != "" && !r.cfg.Skip["chainabuse"]},
+		{"mentions", !r.cfg.Skip["mentions"]},
+		{"tag_library", r.lib != nil},
+	} {
 		if s.on {
 			sources = append(sources, s.name)
 		}
 	}
 	data, err := json.MarshalIndent(map[string]any{
-		"metadata": map[string]any{"run_at": time.Now().UTC().Format(time.RFC3339), "address_count": len(items), "sources": sources, "nodes_input": r.cfg.Nodes, "tag_packs": r.libPacks(), "ofac_as_of": r.ofacAsOf},
-		"results":  items,
+		"metadata": map[string]any{
+			"run_at": time.Now().UTC().Format(time.RFC3339), "address_count": len(items), "sources": sources,
+			"nodes_input": r.cfg.Nodes, "tag_packs": r.libPacks(), "ofac_as_of": r.ofacAsOf,
+		},
+		"results": items,
 	}, "", "  ")
 	if err != nil {
 		return err
