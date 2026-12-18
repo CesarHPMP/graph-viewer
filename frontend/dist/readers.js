@@ -421,7 +421,9 @@
     // thousands separator ("0,5", "12,34"); "1,234" stays one thousand two hundred.
     const thousands = /^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s);
     const decimal = decimalComma ? s.includes(',') : /^-?(\d+|\d{1,3}(\.\d{3})+),\d+$/.test(s) && !thousands;
-    const n = decimal ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    // Two or more dots can only group thousands: "1.234.567".
+    const dotGroups = /^-?\d{1,3}(\.\d{3}){2,}$/.test(s);
+    const n = decimal || dotGroups ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
     return parseFloat(n) || 0;
   }
 
