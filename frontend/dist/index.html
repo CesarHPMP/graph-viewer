@@ -135,6 +135,7 @@ dialog form{display:flex;flex-direction:column;max-height:90dvh}
 .help h3{font-size:14px;margin:12px 0 2px}.help p{margin:0;font-size:14px;color:var(--mute)}
 .keys{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:4px 14px;margin:6px 0 0;font-size:14px}.keys dt{font-weight:700;font-family:ui-monospace,monospace}.keys dd{margin:0;color:var(--mute)}
 #unpinAll{margin-top:6px}
+.play{margin-top:6px}#dSlide{width:100%}
 .dates{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .dates input{min-height:34px;border:1px solid var(--line);background:var(--field);border-radius:8px;padding:0 6px;font-size:13px}
 #amtFilter select{margin-top:6px}
@@ -226,7 +227,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <input type="range" id="minDeg" min="0" max="20" value="0">
       <label class="check"><input type="checkbox" id="bundleAuto" checked> Bundle big fan-outs</label>
       <div id="amtFilter" hidden><label class="fl">Hide links below this amount<input type="number" id="minAmt" min="0" step="any" placeholder="e.g. 0.001" inputmode="decimal"></label><select id="amtUnit" aria-label="Unit of the minimum" hidden></select></div>
-      <div id="dateFilter" hidden><div class="dates"><label class="fl">Links from<input type="date" id="dFrom"></label><label class="fl">to<input type="date" id="dTo"></label></div><button class="btn sm" id="dReset" type="button">All dates</button></div>
+      <div id="dateFilter" hidden><div class="dates"><label class="fl">Links from<input type="date" id="dFrom"></label><label class="fl">to<input type="date" id="dTo"></label></div><div class="row play"><button class="btn sm" id="dReset" type="button">All dates</button><button class="btn sm" id="dPlay" type="button" title="Show the links appearing in date order">▶ Play</button></div><input type="range" id="dSlide" min="0" max="100" value="100" aria-label="Show links up to this date"></div>
       <h2>Layout</h2>
       <div class="lay" id="layouts">
         <button class="btn" data-l="force" title="Live force-directed layout">Force</button>

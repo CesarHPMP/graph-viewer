@@ -22,6 +22,7 @@ let selected = null, selectedEdge = null, hovered = null, focusSet = null, activ
 let linkShown = () => true;
 // The crawlers mark tokens that copy an official name from another contract.
 const isFake = (unit) => /NOT THE OFFICIAL/i.test(unit);
+const day = (t) => new Date(t).toISOString().slice(0, 10);
 const minByUnit = new Map(); // unit -> the amount filter's minimum for links in it
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
@@ -436,7 +437,6 @@ function measureFlow() {
   if (units.has(keep)) sel.value = keep;
   for (const u of minByUnit.keys()) if (!units.has(u)) minByUnit.delete(u);
   $('minAmt').value = minByUnit.get(sel.value) || '';
-  const day = (t) => new Date(t).toISOString().slice(0, 10);
   $('dateFilter').hidden = isNaN(flow.t0);
   if (isNaN(flow.t0)) { $('dFrom').value = $('dTo').value = ''; }
   else {
@@ -720,7 +720,7 @@ function applyFilters() {
   hiddenNodes = new Set(); hiddenEdges = new Set(); linkShown = () => true;
   const minOf = (a) => minByUnit.get(a.unit) || 0, anyMin = [...minByUnit.values()].some((v) => v > 0);
   const day0 = $('dateFilter').hidden ? NaN : Date.parse($('dFrom').value), day1 = $('dateFilter').hidden ? NaN : Date.parse($('dTo').value) + 864e5;
-  const dayStart = (t) => Date.parse(new Date(t).toISOString().slice(0, 10));
+  const dayStart = (t) => Date.parse(day(t));
   const dates = !isNaN(flow.t0) && ((!isNaN(day0) && day0 > dayStart(flow.t0)) || (!isNaN(day1) && day1 < dayStart(flow.t1) + 864e5));
   const noFake = $('noFake').checked;
   if (anyMin || dates || noFake) {
@@ -760,7 +760,24 @@ $('minAmt').addEventListener('input', () => {
   clearTimeout(amtT); amtT = setTimeout(applyFilters, 250);
 });
 $('amtUnit').addEventListener('change', () => { $('minAmt').value = minByUnit.get($('amtUnit').value) || ''; });
-$('dReset').onclick = () => { if (isNaN(flow.t0)) return; const day = (t) => new Date(t).toISOString().slice(0, 10); $('dFrom').value = day(flow.t0); $('dTo').value = day(flow.t1); applyFilters(); };
+$('dReset').onclick = () => { if (isNaN(flow.t0)) return; stopPlay(); $('dFrom').value = day(flow.t0); slideTo(100); };
+
+// Timeline: the slider moves the end date across the graph's range; Play walks
+// it from the first date to the last, so links appear in the order money moved.
+let playing = null;
+function slideTo(v) {
+  $('dSlide').value = v;
+  $('dTo').value = day(flow.t0 + ((flow.t1 - flow.t0) * v) / 100);
+  applyFilters();
+}
+function stopPlay() { clearInterval(playing); playing = null; $('dPlay').textContent = '▶ Play'; }
+$('dSlide').oninput = () => { stopPlay(); slideTo(+$('dSlide').value); };
+$('dPlay').onclick = () => {
+  if (playing) { stopPlay(); return; }
+  let v = +$('dSlide').value < 100 ? +$('dSlide').value : 0;
+  $('dFrom').value = day(flow.t0); $('dPlay').textContent = '❚❚ Pause';
+  playing = setInterval(() => { slideTo(v); if (++v > 100) stopPlay(); }, 150);
+};
 $('widthAmt').addEventListener('change', refresh);
 let degT = 0;
 $('minDeg').addEventListener('input', () => {
@@ -1157,7 +1174,7 @@ function renderPath(nodes, edges, how) {
       // The date the money moved on this hop: its own transaction's, else the link's first.
       const t = ea.times ? moved : ea.t0;
       const undatedTx = ea.times && isFinite(moved) && !ea.times.includes(moved);
-      const when = undatedTx ? 'an undated transaction' : !isNaN(t) && t !== undefined ? new Date(t).toISOString().slice(0, 10) : '';
+      const when = undatedTx ? 'an undated transaction' : !isNaN(t) && t !== undefined ? day(t) : '';
       hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}</div>`;
     }
     const tag = n.notes ? `<span class="e tag">${esc(n.notes)}</span>` : '';
