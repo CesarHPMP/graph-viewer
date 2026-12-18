@@ -56,6 +56,8 @@ function colorFor(t) {
 function uid() { let k; do { k = 'u' + Date.now().toString(36) + (nextId++).toString(36); } while (graph && graph.hasNode(k)); return k; }
 const typeOptions = () => { $('entTypes').innerHTML = [...new Set([...typeInfo.keys(), ...TYPE_PRESETS])].map((t) => `<option value="${esc(t)}">`).join(''); };
 
+// Property values with web addresses (OSINT mention links) become links.
+const linkify = (v) => esc(v).replace(/https:\/\/[^\s<"]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
 function explorerLink(d) {
   const v = d.label;
   if (/^0x[0-9a-f]{40}$/i.test(v)) return ['Etherscan', 'https://etherscan.io/address/' + v];
@@ -1083,7 +1085,7 @@ function renderDetails(k, editing) {
       ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}
       <button class="btn sm danger edit" id="delV">Delete</button>
     </div>
-    ${props.length ? `<h2>Properties</h2><dl>${props.map((p) => `<dt>${esc(p[0])}</dt><dd>${esc(p[1])}</dd>`).join('')}</dl>` : ''}
+    ${props.length ? `<h2>Properties</h2><dl>${props.map((p) => `<dt>${esc(p[0])}</dt><dd>${linkify(p[1])}</dd>`).join('')}</dl>` : ''}
     ${n.bookmark >= 0 ? `<p class="small">Bookmarked in Maltego (colour ${n.bookmark})</p>` : ''}
     <h2>Incoming links · ${fmt(inc.length)}</h2>${inc.length ? neighborRows(inc) : '<p class="small">None</p>'}
     <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}`;
