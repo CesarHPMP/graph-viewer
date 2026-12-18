@@ -22,6 +22,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"github.com/CesarHPMP/graph-viewer/internal/tags"
 	"io"
 	"math/big"
 	"net/http"
@@ -69,7 +70,8 @@ var Options = []crawl.Opt{
 	{Name: "--chainabuse-limit", Kind: "int", Default: 5, Help: "Most addresses to check on Chainabuse (sanctioned and flagged addresses go first)"},
 	{Name: "--api-base", Kind: "str", Default: "blockstream", Help: "Bitcoin data source: blockstream, mempool, or a full Esplora URL"},
 	{Name: "--ofac-file", Kind: "str", Help: "Use this copy of OFAC's sdn.xml instead of downloading it"},
-	{Name: "--skip", Kind: "list", Help: "Sources to skip: ofac, balance, tags, cryptolabel, github, chainabuse, mentions (all of them), bitcointalk, hackernews, reddit, web"},
+	{Name: "--tags-dir", Kind: "str", Help: "Tag library folder (default ~/.graph-viewer/tags; fill it with \"graph-viewer tags update\")"},
+	{Name: "--skip", Kind: "list", Help: "Sources to skip: library (local tag library), ofac, balance, tags (Etherscan name tags), cryptolabel, github, chainabuse, mentions (all of them), bitcointalk, hackernews, reddit, web"},
 	{Name: "--flag-balance-btc", Kind: "float", Default: 0.5, Help: "Flag HIGH_BALANCE above this many BTC"},
 	{Name: "--flag-balance-eth", Kind: "float", Default: 10.0, Help: "Flag HIGH_BALANCE above this many ETH"},
 	{Name: "--flag-balance-usdt", Kind: "float", Default: 10000.0, Help: "Flag HIGH_BALANCE above this many USDT (Tron)"},
@@ -96,6 +98,7 @@ type Config struct {
 	ChainabuseLimit            int
 	APIBase                    string
 	OFACFile                   string
+	TagsDir                    string
 	Skip                       map[string]bool
 	FlagBTC, FlagETH, FlagUSDT float64
 	RateSleep                  float64
@@ -109,12 +112,16 @@ func ConfigFrom(a crawl.Args) Config {
 		WebKey: a.Str("--web-search-key"), WebProvider: a.Str("--web-search"), Out: a.Str("--out"), JSONOut: a.Str("--json-out"), Limit: a.Int("--limit"), Only: a.List("--only"),
 		EtherscanKey: a.Str("--etherscan-key"), TronGridKey: a.Str("--trongrid-key"), GitHubToken: a.Str("--github-token"),
 		ChainabuseKey: a.Str("--chainabuse-key"), ChainabuseLimit: a.Int("--chainabuse-limit"), APIBase: a.Str("--api-base"),
-		OFACFile: a.Str("--ofac-file"), Skip: map[string]bool{},
+		OFACFile: a.Str("--ofac-file"), TagsDir: a.Str("--tags-dir"), Skip: map[string]bool{},
 		FlagBTC: a.Float("--flag-balance-btc"), FlagETH: a.Float("--flag-balance-eth"), FlagUSDT: a.Float("--flag-balance-usdt"),
 		RateSleep: a.Float("--rate-sleep"),
 	}
 	for _, s := range a.List("--skip") {
-		c.Skip[strings.ToLower(s)] = true
+		for _, x := range strings.Split(s, ",") { // "--skip a b" and "--skip a,b" both work
+			if x = strings.TrimSpace(x); x != "" {
+				c.Skip[strings.ToLower(x)] = true
+			}
+		}
 	}
 	if c.JSONOut == "" {
 		c.JSONOut = strings.TrimSuffix(c.Out, ".csv") + ".json"
@@ -140,6 +147,7 @@ type Finding struct {
 	GitHub     *GitHubHits    `json:"github,omitempty"`
 	Chainabuse *AbuseReports  `json:"chainabuse,omitempty"`
 	Mentions   *Mentions      `json:"mentions,omitempty"`
+	LocalTags  []tags.Tag     `json:"tags,omitempty"`
 	Errors     []string       `json:"errors,omitempty"`
 }
 
@@ -199,6 +207,7 @@ type runner struct {
 	ofac      map[string][]Sanction
 	// Etherscan blocks scraping at times; stop asking after the first refusal.
 	tagsRefused bool
+	lib         *tags.Library
 }
 
 // Run looks up every address and writes the CSV and JSON.
@@ -216,6 +225,9 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 			}
 			log.Errorf("  [!] OFAC list not loaded: %v (sanctions NOT checked)", err)
 		}
+	}
+	if !cfg.Skip["library"] {
+		r.library(items)
 	}
 	var stopErr error
 	done := 0
@@ -760,6 +772,17 @@ func (r *runner) flag(f *Finding) {
 		add("SCAM_REPORTS")
 	}
 	owner := f.Tag
+	for _, t := range f.LocalTags {
+		owner += " " + t.Label + " " + t.Category
+		switch {
+		case t.Abuse != "" || t.Category == "sanction" || t.Category == "black_list":
+			addOnce(f, "ABUSE")
+		case t.Category == "mixing_service" || t.Category == "coinjoin":
+			addOnce(f, "MIXER")
+		case strings.HasPrefix(t.Category, "defi"):
+			addOnce(f, "DEFI")
+		}
+	}
 	if f.Owner != nil {
 		owner += " " + f.Owner.Name + " " + f.Owner.Category + " " + f.Owner.Label
 	}
@@ -797,7 +820,7 @@ func (r *runner) flag(f *Finding) {
 func (f *Finding) Notable() bool {
 	for _, fl := range f.Flags {
 		switch fl {
-		case "SANCTIONED", "SCAM_REPORTS", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "MENTIONED", "HIGH_BALANCE":
+		case "SANCTIONED", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "MENTIONED", "HIGH_BALANCE":
 			return true
 		}
 	}
@@ -813,7 +836,9 @@ func (f *Finding) Summary() string {
 	if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
 		p = append(p, fmt.Sprintf("%d scam report(s)", f.Chainabuse.Count))
 	}
-	if f.Tag != "" {
+	if len(f.LocalTags) > 0 {
+		p = append(p, tags.Summary(f.LocalTags))
+	} else if f.Tag != "" {
 		p = append(p, f.Tag)
 	} else if f.Owner != nil && f.Owner.Name != "" {
 		p = append(p, f.Owner.Name)
@@ -826,7 +851,7 @@ func (f *Finding) Summary() string {
 	return strings.Join(p, " · ")
 }
 
-var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "osint_errors"}
+var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_errors"}
 
 func (r *runner) write(items []*Finding) error {
 	var rows []*pycsv.Row
@@ -905,6 +930,19 @@ func (r *runner) write(items []*Finding) error {
 			set("mention_sources", "")
 			set("mention_links", "")
 		}
+		var tl, tc, ta, ts, tp, tf, tm []string
+		for _, t := range f.LocalTags {
+			tl = append(tl, t.Label)
+			tc = append(tc, t.Category)
+			ta = append(ta, t.Abuse)
+			ts = append(ts, t.Source)
+			tp = append(tp, t.Pack+" ("+t.PackFile+")")
+			tf = append(tf, t.Confidence)
+			tm = append(tm, t.LastMod)
+		}
+		for k, v := range map[string][]string{"tag_label": tl, "tag_category": tc, "tag_abuse": ta, "tag_source": ts, "tag_pack": tp, "tag_confidence": tf, "tag_lastmod": tm} {
+			set(k, strings.Join(v, "\n"))
+		}
 		set("osint_errors", strings.Join(f.Errors, "; "))
 		rows = append(rows, row)
 	}
@@ -915,13 +953,13 @@ func (r *runner) write(items []*Finding) error {
 	for _, s := range []struct {
 		name string
 		on   bool
-	}{{"ofac", r.ofac != nil}, {"balance", !r.cfg.Skip["balance"]}, {"etherscan_tags", !r.cfg.Skip["tags"]}, {"cryptolabel", !r.cfg.Skip["cryptolabel"]}, {"github", r.cfg.GitHubToken != "" && !r.cfg.Skip["github"]}, {"chainabuse", r.cfg.ChainabuseKey != "" && !r.cfg.Skip["chainabuse"]}, {"mentions", !r.cfg.Skip["mentions"]}} {
+	}{{"ofac", r.ofac != nil}, {"balance", !r.cfg.Skip["balance"]}, {"etherscan_tags", !r.cfg.Skip["tags"]}, {"cryptolabel", !r.cfg.Skip["cryptolabel"]}, {"github", r.cfg.GitHubToken != "" && !r.cfg.Skip["github"]}, {"chainabuse", r.cfg.ChainabuseKey != "" && !r.cfg.Skip["chainabuse"]}, {"mentions", !r.cfg.Skip["mentions"]}, {"tag_library", r.lib != nil}} {
 		if s.on {
 			sources = append(sources, s.name)
 		}
 	}
 	data, err := json.MarshalIndent(map[string]any{
-		"metadata": map[string]any{"run_at": time.Now().UTC().Format(time.RFC3339), "address_count": len(items), "sources": sources, "nodes_input": r.cfg.Nodes},
+		"metadata": map[string]any{"run_at": time.Now().UTC().Format(time.RFC3339), "address_count": len(items), "sources": sources, "nodes_input": r.cfg.Nodes, "tag_packs": r.libPacks()},
 		"results":  items,
 	}, "", "  ")
 	if err != nil {
@@ -937,7 +975,7 @@ func (r *runner) write(items []*Finding) error {
 		}
 	}
 	var parts []string
-	for _, k := range []string{"SANCTIONED", "SCAM_REPORTS", "MENTIONED", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE", "EMPTIED", "CONTRACT", "HUB"} {
+	for _, k := range []string{"SANCTIONED", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "MENTIONED", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE", "EMPTIED", "CONTRACT", "HUB"} {
 		if counts[k] > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d", k, counts[k]))
 		}
@@ -945,4 +983,57 @@ func (r *runner) write(items []*Finding) error {
 	r.log.Printf("\n[osint] %d address(es) looked up, %d worth a look; flags: %s", len(items), flagged, strings.Join(parts, ", "))
 	r.log.Printf("[osint] wrote %s and %s", r.cfg.Out, r.cfg.JSONOut)
 	return nil
+}
+
+func addOnce(f *Finding, flag string) {
+	for _, x := range f.Flags {
+		if x == flag {
+			return
+		}
+	}
+	f.Flags = append(f.Flags, flag)
+}
+
+// library matches addresses against the local tag library. Nothing is sent
+// anywhere.
+func (r *runner) library(items []*Finding) {
+	dir := r.cfg.TagsDir
+	if dir == "" {
+		dir = tags.DefaultDir()
+	}
+	lib, err := tags.Load(dir)
+	if err != nil {
+		r.log.Errorf("  [!] tag library not loaded: %v", err)
+		return
+	}
+	if len(lib.Packs) == 0 {
+		r.log.Printf("[tags] the tag library is empty (run \"graph-viewer tags update\" to add GraphSense's public tags)")
+		return
+	}
+	r.lib = lib
+	msg := fmt.Sprintf("[tags] library %s: %d pack(s), %d tagged addresses", dir, len(lib.Packs), lib.Addresses())
+	if m := tags.ReadManifest(dir); m != nil {
+		msg += fmt.Sprintf("; GraphSense commit %s", m.Commit)
+	}
+	r.log.Printf("%s", msg)
+	n := 0
+	for _, f := range items {
+		if f.Chain == "tx" {
+			continue
+		}
+		if ts := lib.Lookup(f.Address); len(ts) > 0 {
+			f.LocalTags = ts
+			n++
+			r.log.Printf("[tags] %s: %s", f.Address, tags.Summary(ts))
+		}
+	}
+	r.log.Printf("[tags] %d of %d address(es) tagged", n, len(items))
+}
+
+// libPacks lists the packs used, with their hashes, for the JSON record.
+func (r *runner) libPacks() []tags.Pack {
+	if r.lib == nil {
+		return nil
+	}
+	return r.lib.Packs
 }

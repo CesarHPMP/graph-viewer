@@ -183,6 +183,12 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
   .stats{order:5;flex-basis:100%}
 }
 @media(prefers-reduced-motion:reduce){aside{transition:none}}
+.tlist{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px 8px;margin:6px 0}
+.tlist label{display:flex;gap:8px;align-items:center;font-size:13px;padding:2px 0}
+.tlist code{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46%}
+.tag{border-left:3px solid #5b8def;padding:4px 8px;margin:6px 0;font-size:13px}
+.tag.abuse{border-color:#e5484d}
+#dTags h3{font-size:14px;margin:14px 0 4px}
 </style>
 </head>
 <body>
@@ -199,6 +205,7 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
     <button class="btn view" id="viewBtn" aria-pressed="false" title="Click to switch to view only">Editing</button>
     <button class="btn" id="helpBtn" aria-label="Help and shortcuts" title="Help and shortcuts">?</button>
     <button class="btn edit" id="crawlBtn">Crawl</button>
+    <button class="btn" id="tagsBtn" title="Who addresses belong to: your own tags, colleagues' and GraphSense's public tags, checked on this computer">Tags</button>
     <button class="btn edit" id="osintBtn" title="Sanctions, owners, balances and public mentions of the graph's addresses">OSINT</button>
     <button class="btn" id="exportBtn">Export</button>
     <button class="btn pri imp" id="open">Import</button>
@@ -381,6 +388,7 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
   <h2 class="dh">OSINT on addresses</h2>
   <div class="db">
     <p class="small" id="oScope"></p>
+    <label class="cb"><input type="checkbox" id="oLib" checked> Tag library on this computer (your tags, colleagues' and GraphSense's; nothing is sent)</label>
     <label class="cb"><input type="checkbox" id="oOfac" checked> OFAC sanctions list (downloaded from the US Treasury; reveals nothing about the case)</label>
     <label class="cb"><input type="checkbox" id="oBal" checked> Balances and activity (Blockstream or mempool.space, Etherscan with a key, TronGrid)</label>
     <label class="cb"><input type="checkbox" id="oNames" checked> Owner names: CryptoLabel's free database, and Etherscan name tags for Ethereum</label>
@@ -397,6 +405,35 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
     <pre class="log" id="oLog" style="display:none"></pre>
   </div>
   <div class="df"><button class="btn" id="oClose">Close</button><button class="btn pri" id="oRun">Run OSINT</button></div>
+</form></dialog>
+<dialog id="dTags"><form>
+  <h2 class="dh">Tag library</h2>
+  <div class="db">
+    <p id="tStatus" class="small">Loading…</p>
+    <div class="row"><button class="btn sm" id="tUpdate">Download GraphSense's public tags</button><button class="btn sm" id="tImport">Import a tag file…</button><input type="file" id="tFile" accept=".yaml,.yml" multiple hidden></div>
+    <p class="small">Tags say who an address belongs to, according to whom and on what evidence. They are stored as GraphSense TagPacks in your home folder, so you can share them with colleagues. Addresses are matched on this computer: nothing is sent anywhere. Downloads and imports are recorded in the case log with their SHA-256.</p>
+    <h3>This graph</h3>
+    <p id="tMatch" class="small"></p>
+    <div class="row"><button class="btn sm edit" id="tApply" disabled>Add the tags to these entities</button></div>
+    <h3 class="edit">Save your labels as a tag file</h3>
+    <div class="edit">
+      <p class="small" id="tMineScope"></p>
+      <div id="tMine" class="tlist"></div>
+      <div class="grid2">
+        <label class="fl">Title<input id="tTitle" placeholder="e.g. Case 123/2026 wallets"></label>
+        <label class="fl">Your name<input id="tCreator" placeholder="who made these tags"></label>
+        <label class="fl">Evidence or source<input id="tSource" placeholder="e.g. seizure report, URL, exchange reply"></label>
+        <label class="fl">Category<select id="tCat"><option value="user">Person (user)</option><option value="exchange">Exchange</option><option value="service">Service</option><option value="wallet_service">Wallet service</option><option value="mixing_service">Mixer</option><option value="defi_dex">DEX or swap</option><option value="gambling">Gambling</option><option value="market">Market</option><option value="miner">Miner</option><option value="organization">Organization</option></select></label>
+        <label class="fl">Confidence<select id="tConf"><option value="forensic">Forensic analysis</option><option value="ownership">Proven ownership (seized, confessed)</option><option value="authority_data">Official source (court, police, sanctions)</option><option value="service_data">Stated by the service itself</option><option value="web_crawl">Found on the web</option></select></label>
+        <label class="fl">Abuse, if any<select id="tAbuse"><option value="">None</option><option value="scam">Scam</option><option value="phishing">Phishing</option><option value="ransomware">Ransomware</option><option value="ponzi_scheme">Ponzi or pyramid</option><option value="sextortion">Sextortion</option><option value="service_hack">Hack</option><option value="investment_fraud">Investment fraud</option></select></label>
+      </div>
+      <div class="row"><button class="btn sm pri" id="tSave">Save tag file</button></div>
+      <p id="tSaved" class="small"></p>
+    </div>
+    <details><summary class="small">Packs in the library</summary><div id="tPacks" class="small"></div></details>
+    <pre class="log" id="tLog" style="display:none"></pre>
+  </div>
+  <div class="df"><button class="btn" id="tClose">Close</button></div>
 </form></dialog>
 <script src="vendor/graphology.umd.min.js"></script>
 <script src="vendor/sigma.min.js"></script>

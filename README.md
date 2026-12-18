@@ -179,6 +179,38 @@ If you tick **Remember the key**, your Etherscan or TronGrid key is stored
 only in the app's local storage on your computer. It's never written to logs or result
 files.
 
+## Tag library
+
+Who an address belongs to, according to whom, when and on what evidence. Tags
+are kept as [GraphSense TagPacks](https://github.com/graphsense/graphsense-tagpacks)
+(YAML) in `~/.graph-viewer/tags`, and matched **on your computer**: no address
+is sent anywhere.
+
+```bash
+graph-viewer tags update             # GraphSense's public packs (MIT): ~500,000 tagged addresses
+graph-viewer tags lookup 34xp4vRoCGJym3xR7yCVPFHoCNxv4Twseo
+graph-viewer tags import colleague.yaml
+graph-viewer tags list               # every pack with its SHA-256
+```
+
+- **In the app:** the **Tags** button downloads GraphSense's packs, imports tag
+  files from colleagues, checks the graph and adds matching tags to entities.
+  An entity's panel lists every tag for it with its pack, source, confidence
+  and date.
+- **Your own tags:** label entities, then **Save your labels as a tag file**
+  with the title, your name, the evidence, a category, a confidence and any
+  abuse type. The file is a normal TagPack, so a colleague can import it or
+  you can contribute it to GraphSense.
+- **Provenance:** downloads are pinned to a GraphSense commit, and
+  `graph-viewer tags list` shows each file's SHA-256. Downloads, imports, saved
+  tag files and tags added to a graph are written to the case log.
+- **OSINT:** the library is an OSINT source (on by default, `--skip library`
+  to turn it off). Matches add the flags ABUSE (scams, hacks, sanctions),
+  MIXER, DEFI, EXCHANGE or NAMED, and `tag_*` columns.
+
+Public tags are only as good as their source: each tag says where it came
+from and when, so check it before relying on it.
+
 ## OSINT
 
 `graph-viewer osint --nodes NODES.csv ...`, or the **OSINT** button (whole

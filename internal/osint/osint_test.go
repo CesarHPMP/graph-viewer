@@ -59,8 +59,11 @@ func TestRun(t *testing.T) {
 	os.WriteFile(nodes, []byte("address,role\n1BadBtc,SEED\n0xABCDEF0000000000000000000000000000000001,PATH\nTJRabPrwbZy45sbavfcjinPJC18kjpRTv8,HUB_TERMINAL\n"), 0o644)
 	edges := filepath.Join(dir, "e.csv")
 	os.WriteFile(edges, []byte("tx_hash,from,to\n"+strings.Repeat("ab", 32)+",1BadBtc,x\n"), 0o644)
+	tagDir := filepath.Join(dir, "tags")
+	os.MkdirAll(filepath.Join(tagDir, "mine"), 0o755)
+	os.WriteFile(filepath.Join(tagDir, "mine", "case.yaml"), []byte("title: Case 12\ncreator: Examiner\ncategory: user\nabuse: scam\nsource: forum post\ntags:\n- address: '0xabcdef0000000000000000000000000000000001'\n  label: Fake exchange\n"), 0o644)
 	cfg := Config{Nodes: []string{nodes}, Txs: []string{edges}, Out: filepath.Join(dir, "o.csv"), JSONOut: filepath.Join(dir, "o.json"), Limit: 10,
-		APIBase: srv.URL + "/esplora", Skip: map[string]bool{"tags": true}, FlagBTC: 0.5, FlagETH: 10, FlagUSDT: 10000}
+		APIBase: srv.URL + "/esplora", Skip: map[string]bool{"tags": true}, TagsDir: tagDir, FlagBTC: 0.5, FlagETH: 10, FlagUSDT: 10000}
 	var out, errb bytes.Buffer
 	if err := Run(context.Background(), cfg, crawl.Log{Out: &out, Err: &errb}); err != nil {
 		t.Fatal(err, errb.String())
@@ -76,7 +79,8 @@ func TestRun(t *testing.T) {
 		f.Mentions.Total != 3 || f.Mentions.Items[0].URL != "https://bitcointalk.org/index.php?topic=7.msg9#msg9" || f.Mentions.Items[0].Title != "Scam campaign" {
 		t.Fatalf("btc: %+v", f)
 	}
-	if f := got["0xabcdef0000000000000000000000000000000001"]; len(f.Sanctions) != 1 {
+	if f := got["0xabcdef0000000000000000000000000000000001"]; len(f.Sanctions) != 1 || len(f.LocalTags) != 1 || f.LocalTags[0].Abuse != "scam" ||
+		!strings.Contains(strings.Join(f.Flags, " "), "ABUSE") || !strings.Contains(f.Summary(), "Fake exchange (user)") {
 		t.Fatalf("eth (case-insensitive match): %+v", f)
 	}
 	if f := got["TJRabPrwbZy45sbavfcjinPJC18kjpRTv8"]; f.Balance == nil || f.Balance.USDT != 25000 || strings.Join(f.Flags, " ") != "EXCHANGE HIGH_BALANCE HUB" || f.Summary() != "Binance" {

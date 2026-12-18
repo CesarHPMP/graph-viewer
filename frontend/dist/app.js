@@ -1086,10 +1086,12 @@ function renderDetails(k, editing) {
       <button class="btn sm danger edit" id="delV">Delete</button>
     </div>
     ${props.length ? `<h2>Properties</h2><dl>${props.map((p) => `<dt>${esc(p[0])}</dt><dd>${linkify(p[1])}</dd>`).join('')}</dl>` : ''}
+    <div id="tagBox"></div>
     ${n.bookmark >= 0 ? `<p class="small">Bookmarked in Maltego (colour ${n.bookmark})</p>` : ''}
     <h2>Incoming links · ${fmt(inc.length)}</h2>${inc.length ? neighborRows(inc) : '<p class="small">None</p>'}
     <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}`;
   D.classList.add('on'); D.scrollTop = 0;
+  tagBox(k);
   $('closeD').onclick = close;
   $('qNote').onsubmit = (ev) => { ev.preventDefault(); const v = $('qNoteIn').value.trim(); editNode(k, { ...n, notes: v }); toast(v ? 'Label saved' : 'Label removed'); };
   $('editV').onclick = () => renderDetails(k, true);
@@ -1728,6 +1730,7 @@ $('oRun').onclick = async (ev) => {
     if (!$('oOfac').checked) skip.push('ofac');
     if (!$('oBal').checked) skip.push('balance');
     if (!$('oNames').checked) skip.push('cryptolabel', 'tags');
+    if (!$('oLib').checked) skip.push('library');
     if (skip.length) A.push('--skip', ...skip);
     if (store.get('btcSrc', 'blockstream') !== 'blockstream') A.push('--api-base', store.get('btcSrc', 'blockstream'));
     A.push('--audit', dir);
@@ -1755,7 +1758,7 @@ function applyOsint(rows) {
   const H = rows[0], col = (h) => H.indexOf(h);
   const byValue = new Map();
   graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
-  const keep = ['osint_flags', 'ofac_entity', 'ofac_programs', 'balance', 'balance_unit', 'usdt_balance', 'tx_count', 'is_contract', 'etherscan_tag', 'owner_name', 'owner_category', 'owner_label', 'github_mentions', 'github_urls', 'chainabuse_reports', 'chainabuse_categories', 'mentions', 'mention_sources', 'mention_links', 'osint_errors'];
+  const keep = ['osint_flags', 'ofac_entity', 'ofac_programs', 'balance', 'balance_unit', 'usdt_balance', 'tx_count', 'is_contract', 'etherscan_tag', 'owner_name', 'owner_category', 'owner_label', 'github_mentions', 'github_urls', 'chainabuse_reports', 'chainabuse_categories', 'mentions', 'mention_sources', 'mention_links', 'tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod', 'osint_errors'];
   let updated = 0, flagged = 0, sanctioned = 0;
   const before = [];
   for (let r = 1; r < rows.length; r++) {
@@ -1768,7 +1771,7 @@ function applyOsint(rows) {
     for (const h of keep) { const v = row[col(h)]; if (v !== undefined && v !== '' && v !== 'False' && !(h === 'balance_unit')) props.push([h === 'balance' ? 'balance (' + (row[col('balance_unit')] || '') + ')' : h, v, h]); }
     d.props = props;
     const flags = row[col('osint_flags')] || '', label = row[col('label')] || '';
-    if (/SANCTIONED|SCAM_REPORTS|MENTIONED|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
+    if (/SANCTIONED|SCAM_REPORTS|ABUSE|MIXER|DEFI|MENTIONED|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
     if (/SANCTIONED/.test(flags)) { sanctioned++; if (!/OFAC/.test(d.notes || '')) d.notes = label + (d.notes ? ' · ' + d.notes : ''); }
     else if (label && !d.notes) d.notes = label;
   }
@@ -1777,4 +1780,121 @@ function applyOsint(rows) {
   applyFilters(); refresh(); scheduleSave();
   return { updated, flagged, sanctioned };
 }
+// ---------- tag library ----------
+// Who an address belongs to, from the local library of TagPacks. Matching
+// happens in the desktop app; nothing is sent anywhere.
+let tagMatches = new Map();
+const tagCurrency = (v) => ({ eth: 'ETH', tron: 'TRX', btc: 'BTC' })[chainOf(v)] || '';
+function tagLine(t) {
+  const what = [t.category, t.abuse].filter(Boolean).join(', ');
+  const meta = [t.pack, t.confidence, t.lastmod ? 'as of ' + t.lastmod : '', t.creator ? 'by ' + t.creator : ''].filter(Boolean).join(' · ');
+  return `<div class="tag${t.abuse || t.category === 'sanction' ? ' abuse' : ''}"><b>${esc(t.label || t.category)}</b>${what ? ' <span class="small">(' + esc(what) + ')</span>' : ''}<div class="small">${esc(meta)}</div>${t.source ? `<div class="small">${linkify(t.source)}</div>` : ''}</div>`;
+}
+async function tagBox(k) {
+  const box = $('tagBox'); if (!box || !GV.native) return;
+  const v = graph.getNodeAttribute(k, 'd').label;
+  let m = {};
+  try { m = await GV.app.TagsMatch([v]); } catch (e) { return; }
+  const ts = m[v] || [];
+  if (selected !== k || !ts.length) return;
+  box.innerHTML = `<h2>Tag library · ${fmt(ts.length)}</h2>` + ts.slice(0, 8).map(tagLine).join('') + (ts.length > 8 ? `<p class="small">and ${fmt(ts.length - 8)} more</p>` : '');
+}
+function tagStatus(info) {
+  const gs = info.graphsense; info.packs = info.packs || [];
+  $('tStatus').textContent = info.addresses
+    ? `${fmt(info.addresses)} tagged addresses in ${fmt(info.packs.length)} packs` + (gs ? `. GraphSense's tags are from commit ${gs.commit.slice(0, 12)}, downloaded ${gs.fetched.slice(0, 10)}.` : '.')
+    : 'The library is empty. Download GraphSense\'s public tags (about 500,000 addresses, free and MIT licensed) or import a tag file.';
+  $('tPacks').innerHTML = info.packs.map((p) => `<div>${esc(p.origin)} · ${esc(p.title)} · ${fmt(p.tags)} tags · <code>${esc(p.sha256.slice(0, 16))}</code></div>`).join('') + (info.errors || []).map((e) => `<div>⚠ ${esc(e)}</div>`).join('');
+}
+async function tagCheckGraph() {
+  const vals = [];
+  graph.forEachNode((k, a) => { if (chainOf(a.d.label)) vals.push(a.d.label); });
+  let m = {};
+  try { m = await GV.app.TagsMatch(vals); } catch (e) { $('tMatch').textContent = String(e.message || e); return; }
+  tagMatches = new Map(Object.entries(m));
+  const n = tagMatches.size;
+  $('tMatch').textContent = !vals.length ? 'This graph has no addresses.' : n ? `${fmt(n)} of ${fmt(vals.length)} addresses are in the library.` : `None of the ${fmt(vals.length)} addresses are in the library.`;
+  $('tApply').disabled = !n;
+}
+function tagMineList() {
+  const rows = [];
+  graph.forEachNode((k, a) => { if (chainOf(a.d.label) && a.d.notes) rows.push([k, a.d]); });
+  $('tMineScope').textContent = rows.length ? `Entities with a label (${fmt(rows.length)}). Untick any that are not your own finding.` : 'Give entities a label first (open an entity, type a label), then save them here.';
+  $('tMine').style.display = rows.length ? '' : 'none';
+  $('tMine').innerHTML = rows.slice(0, 2000).map(([k, d]) => `<label><input type="checkbox" data-k="${esc(k)}" ${!selected || selected === k ? 'checked' : ''}><code>${esc(d.label)}</code><span>${esc(d.notes)}</span></label>`).join('');
+}
+async function openTags() {
+  if (!graph) return;
+  if (!GV.native) { toast('The tag library is in the desktop app'); return; }
+  $('tSaved').textContent = ''; $('tLog').style.display = 'none';
+  if (!$('tCreator').value) $('tCreator').value = store.get('examiner', '');
+  tagMineList();
+  $('dTags').showModal();
+  try { tagStatus(await GV.app.TagsStatus()); } catch (e) { $('tStatus').textContent = String(e.message || e); }
+  if (graph.order) tagCheckGraph(); else $('tMatch').textContent = 'Open a graph to check it.';
+}
+$('tagsBtn').onclick = openTags;
+$('tClose').onclick = (ev) => { ev.preventDefault(); $('dTags').close(); };
+GV.on('tags-progress', (line) => { const l = $('tLog'); l.style.display = ''; l.textContent += line + '\n'; l.scrollTop = l.scrollHeight; });
+$('tUpdate').onclick = async (ev) => {
+  ev.preventDefault();
+  const b = ev.currentTarget; b.disabled = true; b.textContent = 'Downloading…';
+  $('tLog').style.display = ''; $('tLog').textContent = 'Downloading GraphSense\'s public TagPacks from GitHub…\n';
+  try { tagStatus(await GV.app.TagsUpdate()); if (graph.order) await tagCheckGraph(); b.textContent = 'Downloaded'; }
+  catch (e) { $('tLog').textContent += 'Failed: ' + (e.message || e) + '\n'; b.textContent = 'Download GraphSense\'s public tags'; }
+  b.disabled = false;
+};
+$('tImport').onclick = (ev) => { ev.preventDefault(); $('tFile').click(); };
+$('tFile').onchange = async () => {
+  const files = [...$('tFile').files]; $('tFile').value = '';
+  $('tLog').style.display = ''; $('tLog').textContent = '';
+  for (const f of files) {
+    try { const p = await GV.app.TagsImport(f.name, await f.text()); $('tLog').textContent += `Imported ${f.name}: ${fmt(p.tags)} tags from "${p.title}" by ${p.creator || 'unknown'} (SHA-256 ${p.sha256})\n`; }
+    catch (e) { $('tLog').textContent += `${f.name}: ${e.message || e}\n`; }
+  }
+  try { tagStatus(await GV.app.TagsStatus()); } catch (e) {}
+  if (graph.order) tagCheckGraph();
+};
+$('tApply').onclick = (ev) => {
+  ev.preventDefault();
+  if (blocked('add tags')) return;
+  const before = [];
+  let n = 0;
+  const byValue = new Map();
+  graph.forEachNode((k, a) => byValue.set(a.d.label, k));
+  for (const [v, ts] of tagMatches) {
+    const k = byValue.get(v); if (!k) continue;
+    const d = graph.getNodeAttribute(k, 'd');
+    before.push([k, JSON.parse(JSON.stringify(d))]);
+    const keep = ['tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod'];
+    const props = d.props.filter((p) => !keep.includes(p[2] || p[0]));
+    const col = (f) => ts.map((t) => t[f] || '').join('\n').trim();
+    for (const [h, f] of [['tag_label', 'label'], ['tag_category', 'category'], ['tag_abuse', 'abuse'], ['tag_source', 'source'], ['tag_pack', 'pack'], ['tag_confidence', 'confidence'], ['tag_lastmod', 'lastmod']]) { const v2 = col(f); if (v2) props.push([h, v2, h]); }
+    d.props = props;
+    if (!d.notes) d.notes = (ts[0].label || ts[0].category) + (ts[0].category && ts[0].label ? ' (' + ts[0].category + ')' : '');
+    n++;
+  }
+  searchIndex = null;
+  pushUndo('Tags from the library', () => { for (const [k, d] of before) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
+  applyFilters(); refresh(); scheduleSave();
+  step('tags applied', { entities: n, values: [...tagMatches.keys()].slice(0, 500) });
+  toast(`Tags added to ${fmt(n)} entities`);
+  if (selected) renderDetails(selected);
+};
+$('tSave').onclick = async (ev) => {
+  ev.preventDefault();
+  if (blocked('save tags')) return;
+  const v = (id) => $(id).value.trim();
+  if (!v('tTitle') || !v('tCreator') || !v('tSource')) { toast('Fill in the title, your name and the evidence'); return; }
+  const rows = [...$('tMine').querySelectorAll('input:checked')].map((i) => graph.hasNode(i.dataset.k) && graph.getNodeAttribute(i.dataset.k, 'd')).filter(Boolean);
+  if (!rows.length) { toast('Tick at least one entity'); return; }
+  store.set('examiner', v('tCreator'));
+  try {
+    const w = await GV.app.TagsWrite({ title: v('tTitle'), creator: v('tCreator'), source: v('tSource'), confidence: v('tConf'), category: v('tCat'), abuse: v('tAbuse'), description: '' },
+      rows.map((d) => ({ address: d.label, currency: tagCurrency(d.label), label: d.notes, category: v('tCat'), source: v('tSource'), context: '' })));
+    $('tSaved').innerHTML = `Saved ${fmt(w.tags)} tags to <code>${esc(w.path)}</code> (SHA-256 <code>${esc(w.sha256)}</code>). <button class="btn sm" id="tCopy">Save a copy to share…</button>`;
+    $('tCopy').onclick = async (e2) => { e2.preventDefault(); try { await downloads.save({ filename: w.path.split('/').pop(), data: w.content }); e2.target.textContent = 'Saved'; } catch (e3) { e2.target.textContent = 'Not saved'; } };
+    GV.app.TagsStatus().then(tagStatus).catch(() => {});
+  } catch (e) { $('tSaved').textContent = 'Not saved: ' + (e.message || e); }
+};
 }

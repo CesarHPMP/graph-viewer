@@ -1,0 +1,133 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"github.com/CesarHPMP/graph-viewer/internal/tags"
+)
+
+// The tag library is loaded once (a few seconds for GraphSense's 500,000
+// tags) and reloaded after it changes.
+var (
+	libMu  sync.Mutex
+	libVal *tags.Library
+)
+
+func library() (*tags.Library, error) {
+	libMu.Lock()
+	defer libMu.Unlock()
+	if libVal != nil {
+		return libVal, nil
+	}
+	l, err := tags.Load(tags.DefaultDir())
+	if err != nil {
+		return nil, err
+	}
+	libVal = l
+	return l, nil
+}
+
+func libraryChanged() {
+	libMu.Lock()
+	libVal = nil
+	libMu.Unlock()
+}
+
+// TagsInfo describes the tag library.
+type TagsInfo struct {
+	Dir        string         `json:"dir"`
+	Packs      []tags.Pack    `json:"packs"`
+	Addresses  int            `json:"addresses"`
+	GraphSense *tags.Manifest `json:"graphsense"`
+	Errors     []string       `json:"errors"`
+}
+
+// TagsStatus loads the library and describes it.
+func (a *App) TagsStatus() (TagsInfo, error) {
+	l, err := library()
+	if err != nil {
+		return TagsInfo{}, err
+	}
+	return TagsInfo{Dir: l.Dir, Packs: l.Packs, Addresses: l.Addresses(), GraphSense: tags.ReadManifest(l.Dir), Errors: l.Errors}, nil
+}
+
+// TagsMatch returns the library's tags for each value that has any. Nothing
+// leaves the computer.
+func (a *App) TagsMatch(values []string) (map[string][]tags.Tag, error) {
+	l, err := library()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]tags.Tag{}
+	for _, v := range values {
+		if ts := l.Lookup(v); len(ts) > 0 {
+			out[v] = ts
+		}
+	}
+	return out, nil
+}
+
+// TagsUpdate downloads GraphSense's public packs, pinned to its latest
+// commit, and records the download in the case log.
+func (a *App) TagsUpdate() (TagsInfo, error) {
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	m, err := tags.Update(ctx, tags.DefaultDir(), nil, func(f string, args ...any) {
+		if a.ctx != nil {
+			runtime.EventsEmit(a.ctx, "tags-progress", fmt.Sprintf(f, args...))
+		}
+	})
+	if err != nil {
+		return TagsInfo{}, err
+	}
+	libraryChanged()
+	a.LogStep("tag library updated", map[string]any{"source": "https://github.com/" + m.Repo, "commit": m.Commit, "files": len(m.Files), "tags": m.TotalTags, "file_sha256": m.Files})
+	return a.TagsStatus()
+}
+
+// TagsImport adds a TagPack someone gave you to the library.
+func (a *App) TagsImport(name, content string) (tags.Pack, error) {
+	path, p, err := tags.Import(tags.DefaultDir(), name, []byte(content))
+	if err != nil {
+		return tags.Pack{}, err
+	}
+	libraryChanged()
+	a.LogStep("tag file imported", map[string]any{"file": name, "saved_as": path, "sha256": p.SHA256, "title": p.Title, "creator": p.Creator, "tags": p.Tags})
+	p.File = path
+	return p, nil
+}
+
+// TagsWritten says where a new tag file went.
+type TagsWritten struct {
+	Path    string `json:"path"`
+	SHA256  string `json:"sha256"`
+	Content string `json:"content"`
+	Tags    int    `json:"tags"`
+}
+
+// TagsWrite saves the examiner's own tags as a TagPack in the library.
+func (a *App) TagsWrite(h tags.Header, ts []tags.NewTag) (TagsWritten, error) {
+	if a.viewOnly {
+		return TagsWritten{}, errors.New("view-only session")
+	}
+	path, sum, err := tags.Write(tags.DefaultDir(), h, ts, time.Now())
+	if err != nil {
+		return TagsWritten{}, err
+	}
+	libraryChanged()
+	b, _ := os.ReadFile(path)
+	_, parsed, _ := tags.ParsePack(b, path)
+	a.LogStep("tag file written", map[string]any{"path": path, "sha256": sum, "title": h.Title, "creator": h.Creator, "source": h.Source, "confidence": h.Confidence, "tags": len(parsed)})
+	return TagsWritten{Path: path, SHA256: sum, Content: string(b), Tags: len(parsed)}, nil
+}

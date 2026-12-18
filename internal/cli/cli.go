@@ -20,6 +20,7 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/job"
 	"github.com/CesarHPMP/graph-viewer/internal/osint"
 	"github.com/CesarHPMP/graph-viewer/internal/report"
+	"github.com/CesarHPMP/graph-viewer/internal/tags"
 )
 
 const ethDesc = "Crawl an ETH fund-flow tree via the Etherscan API, with per-node time windows anchored to receipt time and hub/contract terminal detection"
@@ -33,7 +34,7 @@ func IsCrawlCommand(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "eth", "btc", "tron", "osint", "verify", "stamp", "report":
+	case "eth", "btc", "tron", "osint", "verify", "stamp", "report", "tags":
 		return true
 	}
 	return false
@@ -42,7 +43,7 @@ func IsCrawlCommand(args []string) bool {
 // Main runs "eth ...", "btc ..." or "verify ..." and returns the exit code.
 func Main(prog string, args []string, stdout, stderr io.Writer) int {
 	if !IsCrawlCommand(args) {
-		fmt.Fprintf(stderr, "usage: %s eth|btc|tron|osint [options]   (add --help for the options)\n       %s verify FOLDER   (check an audit log)\n       %s stamp FOLDER    (timestamp an audit log)\n", prog, prog, prog)
+		fmt.Fprintf(stderr, "usage: %s eth|btc|tron|osint [options]   (add --help for the options)\n       %s verify FOLDER   (check an audit log)\n       %s stamp FOLDER    (timestamp an audit log)\n       %s tags update|list|lookup|import   (attribution tag library)\n", prog, prog, prog, prog)
 		return 2
 	}
 	switch args[0] {
@@ -52,6 +53,8 @@ func Main(prog string, args []string, stdout, stderr io.Writer) int {
 		return Stamp(prog, args[1:], stdout, stderr)
 	case "report":
 		return Report(prog, args[1:], stdout, stderr)
+	case "tags":
+		return Tags(prog, args[1:], stdout, stderr)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -279,4 +282,115 @@ func Report(prog string, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// Tags manages the local attribution tag library.
+func Tags(prog string, args []string, stdout, stderr io.Writer) int {
+	dir := tags.DefaultDir()
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--dir" && i+1 < len(args) {
+			dir = args[i+1]
+			i++
+			continue
+		}
+		rest = append(rest, args[i])
+	}
+	usage := func() int {
+		fmt.Fprintf(stderr, `usage: %[1]s tags update            download GraphSense's public TagPacks (MIT) into the library
+       %[1]s tags list              list the packs in the library
+       %[1]s tags lookup ADDRESS... show who each address belongs to, by which pack and source
+       %[1]s tags import FILE...    add TagPack YAML files (yours or a colleague's)
+Options: --dir FOLDER (default %[2]s)
+
+Lookups are local: no address is sent anywhere. Packs use GraphSense's
+TagPack format, so files written by the app can be shared or contributed.
+`, prog, dir)
+		return 2
+	}
+	if len(rest) == 0 {
+		return usage()
+	}
+	switch rest[0] {
+	case "update":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		if _, err := tags.Update(ctx, dir, nil, func(f string, a ...any) { fmt.Fprintf(stdout, f+"\n", a...) }); err != nil {
+			fmt.Fprintf(stderr, "tags update: %v\n", err)
+			return 1
+		}
+		return 0
+	case "list":
+		l, err := tags.Load(dir)
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		for _, p := range l.Packs {
+			fmt.Fprintf(stdout, "%-10s %6d  %s  (%s)  sha256 %s\n", p.Origin, p.Tags, p.File, p.Title, p.SHA256[:16])
+		}
+		if m := tags.ReadManifest(dir); m != nil {
+			fmt.Fprintf(stdout, "GraphSense packs: commit %s, fetched %s\n", m.Commit, m.Fetched)
+		}
+		fmt.Fprintf(stdout, "%d pack(s), %d tagged address(es)\n", len(l.Packs), l.Addresses())
+		for _, e := range l.Errors {
+			fmt.Fprintf(stderr, "  [!] %s\n", e)
+		}
+		return 0
+	case "lookup":
+		if len(rest) < 2 {
+			return usage()
+		}
+		l, err := tags.Load(dir)
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		for _, a := range rest[1:] {
+			ts := l.Lookup(a)
+			if len(ts) == 0 {
+				fmt.Fprintf(stdout, "%s: no tag\n", a)
+				continue
+			}
+			for _, t := range ts {
+				fmt.Fprintf(stdout, "%s: %s", a, t.Label)
+				if t.Category != "" {
+					fmt.Fprintf(stdout, " [%s]", t.Category)
+				}
+				fmt.Fprintf(stdout, "  pack %q (%s)", t.Pack, t.PackFile)
+				if t.Source != "" {
+					fmt.Fprintf(stdout, "  source %s", t.Source)
+				}
+				if t.Confidence != "" {
+					fmt.Fprintf(stdout, "  confidence %s", t.Confidence)
+				}
+				if t.LastMod != "" {
+					fmt.Fprintf(stdout, "  as of %s", t.LastMod)
+				}
+				fmt.Fprintln(stdout)
+			}
+		}
+		return 0
+	case "import":
+		if len(rest) < 2 {
+			return usage()
+		}
+		code := 0
+		for _, f := range rest[1:] {
+			data, err := os.ReadFile(f)
+			if err == nil {
+				var path string
+				var p tags.Pack
+				path, p, err = tags.Import(dir, filepath.Base(f), data)
+				if err == nil {
+					fmt.Fprintf(stdout, "imported %s: %d tags, sha256 %s -> %s\n", f, p.Tags, p.SHA256, path)
+					continue
+				}
+			}
+			fmt.Fprintf(stderr, "%s: %v\n", f, err)
+			code = 1
+		}
+		return code
+	}
+	return usage()
 }
