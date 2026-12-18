@@ -433,8 +433,18 @@ func Verify(dir string) (Report, error) {
 			if want == "" {
 				continue
 			}
+			recorded := path
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(base, path)
+			}
+			// A run folder copied elsewhere (for example into a case
+			// package) carries its files next to the log: check that copy,
+			// not the original, which may still exist on this computer.
+			if filepath.IsAbs(recorded) && filepath.Dir(path) != base {
+				if moved := filepath.Join(base, filepath.Base(path)); fileExists(moved) {
+					r.Notes = append(r.Notes, fmt.Sprintf("line %d: checked the copy of %s next to the log", line, path))
+					path = moved
+				}
 			}
 			r.Files++
 			got, _, err := HashFile(path)
@@ -487,4 +497,9 @@ func short(s string) string {
 		return s[:12]
 	}
 	return s
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular()
 }

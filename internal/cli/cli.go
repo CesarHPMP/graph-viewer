@@ -11,11 +11,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
 	"github.com/CesarHPMP/graph-viewer/internal/btc"
+	"github.com/CesarHPMP/graph-viewer/internal/casepkg"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/job"
 	"github.com/CesarHPMP/graph-viewer/internal/osint"
@@ -114,11 +116,17 @@ func Verify(prog string, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(dirs) == 0 {
-		fmt.Fprintf(stderr, "usage: %s verify [--json] [--online] FOLDER...\n\nRe-checks an audit log written with --audit: the hash chain of every entry,\nevery kept API response, every input and output file, and the timestamp\nproofs in its timestamps folder. With --online, pending OpenTimestamps\nproofs are completed and Bitcoin anchors are checked against the block.\n", prog)
+		fmt.Fprintf(stderr, "usage: %s verify [--json] [--online] FOLDER|CASE.zip...\n\nRe-checks an audit log written with --audit, or a case package (.zip) with\nevery log inside it: the hash chain of every entry,\nevery kept API response, every input and output file, and the timestamp\nproofs in its timestamps folder. With --online, pending OpenTimestamps\nproofs are completed and Bitcoin anchors are checked against the block.\n", prog)
 		return 2
 	}
 	code := 0
 	for _, dir := range dirs {
+		if strings.HasSuffix(strings.ToLower(dir), ".zip") {
+			if !verifyPackage(dir, online, asJSON, stdout, stderr) {
+				code = 1
+			}
+			continue
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		r, err := audit.Check(ctx, dir, online)
 		cancel()
@@ -562,4 +570,62 @@ func save(st *watch.Store, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// verifyPackage unpacks a case package into a temporary folder and checks the
+// package log and every log in it.
+func verifyPackage(path string, online, asJSON bool, stdout, stderr io.Writer) bool {
+	tmp, err := os.MkdirTemp("", "gv-verify-")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return false
+	}
+	defer os.RemoveAll(tmp)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	o, err := casepkg.Open(ctx, path, tmp, online)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", path, err)
+		return false
+	}
+	if asJSON {
+		b, _ := json.MarshalIndent(o, "", "  ")
+		fmt.Fprintln(stdout, string(b))
+		return o.OK
+	}
+	fmt.Fprintf(stdout, "%s\n  package SHA-256: %s\n  files listed in the package log: %d, all re-hashed\n  package log final hash: %s\n", path, o.SHA256, o.Package.Files, o.Package.Head)
+	for _, pc := range o.Package.Timestamps {
+		fmt.Fprintf(stdout, "  timestamp %s: %s\n", pc.File, firstNonEmpty(pc.Problem, pc.Status))
+	}
+	names := make([]string, 0, len(o.Logs))
+	for n := range o.Logs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		r := o.Logs[n]
+		state := "intact"
+		if !r.OK() {
+			state = "PROBLEMS"
+		}
+		fmt.Fprintf(stdout, "  logs/%s: %d entries, %d responses, %d files: %s\n", n, r.Entries, r.Evidence, r.Files, state)
+	}
+	if o.OK {
+		fmt.Fprintln(stdout, "  result: OK, nothing was changed")
+	} else {
+		fmt.Fprintln(stdout, "  result: FAILED")
+		for _, p := range o.Problems {
+			fmt.Fprintf(stdout, "    %s\n", p)
+		}
+	}
+	return o.OK
+}
+
+func firstNonEmpty(a ...string) string {
+	for _, s := range a {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }

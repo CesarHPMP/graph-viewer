@@ -55,7 +55,7 @@ type Config struct {
 	Internal     bool
 	LookupLabels bool
 	LookupLimit  int
-	Identify     bool // --identify-contracts
+	Identify     bool        // --identify-contracts
 	Net          Network     // resolved from NetworkName by Run
 	Tokens       TokenFilter // resolved from TokensSpec by Run
 }

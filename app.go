@@ -16,6 +16,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
+	"github.com/CesarHPMP/graph-viewer/internal/casepkg"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/job"
 )
@@ -27,8 +28,9 @@ type App struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc // the running crawl, if any
 
-	viewOnly  bool   // started with --view-only
-	startFile string // file given on the command line
+	viewOnly  bool            // started with --view-only
+	startFile string          // file given on the command line
+	opened    *casepkg.Opened // case package given on the command line, once unpacked
 
 	cmu    sync.Mutex
 	clog   *audit.Log // this session's case log, started on first use

@@ -404,6 +404,34 @@ to the case log at that moment, so the chain-of-custody report lists it in a
 section of its own, *Trilhas de fundos salvas pelo examinador*. Saved traces
 are listed in the Export dialog, where **Show** highlights one again.
 
+## Case packages
+
+**Export → Make package** writes one `.zip` to hand to a colleague or attach to
+the case, in `~/.graph-viewer/case-packages/`:
+
+- `case/graph.json` (the graph) and `case/view.png` (the view at that moment);
+- this session's case log, and every crawl, OSINT and watch run it refers to
+  (plus the last crawl), each with its audit log, kept API responses and
+  timestamps;
+- a package `audit.jsonl` listing the SHA-256 of every file, timestamped with
+  the settings in the Export dialog.
+
+To check one:
+
+```bash
+graph-viewer verify CASE.zip
+```
+
+To review one, read-only:
+
+```bash
+graph-viewer --view-only CASE.zip
+```
+
+The app unpacks it into `~/.graph-viewer/opened-cases/`, checks the package
+log and every audit log inside, shows the result and opens the graph locked.
+Changing any file in the package makes the check fail.
+
 ## View only
 
 Press **Editing** in the top bar to switch to **View only**. The graph then

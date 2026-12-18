@@ -1615,7 +1615,8 @@ async function showCaseLog() {
       <label>Organisation <input id="sOrg" value="${esc(ts.org)}"></label>
     </details>`
     + row('Case log of this session', `${fmt(info.entries)} entries so far: files opened and exported with their SHA-256, crawls, edits and traced paths. Each step is hash-chained to the one before it.`, info.path, info.head, 'cl')
-    + (lastRun && lastRun.dir ? row('Audit log of the last crawl', 'Every API call with the hash of its raw response (kept in evidence/), every line the crawler printed, the hash of each output file, and its timestamps.', lastRun.dir + '/audit.jsonl', lastRun.audit || '', 'al') : '');
+    + (lastRun && lastRun.dir ? row('Audit log of the last crawl', 'Every API call with the hash of its raw response (kept in evidence/), every line the crawler printed, the hash of each output file, and its timestamps.', lastRun.dir + '/audit.jsonl', lastRun.audit || '', 'al') : '')
+    + `<div class="exp"><div style="min-width:0;flex:1"><b>Case package (.zip)</b><p class="small">One file to hand to a colleague or attach to the case: this graph, a picture of the view, this session's case log and every crawl, OSINT and watch run it refers to, with their kept API responses and timestamps. A package log lists the SHA-256 of every file and is timestamped too. Opening it with <code>graph-viewer --view-only FILE.zip</code> checks everything and shows the graph locked; <code>graph-viewer verify FILE.zip</code> checks it in a terminal.</p><p class="small" id="pkV"></p></div><div class="row nw"><button class="btn sm pri" id="pkMake">Make package</button><button class="btn sm" id="pkShow" hidden>Show in folder</button></div></div>`;
   const save = () => { store.set('stampOts', $('sOts').checked ? '1' : ''); store.set('tsaUrl', $('sTsa').value.trim()); store.set('caseNo', $('sCase').value.trim()); store.set('examiner', $('sExam').value.trim()); store.set('org', $('sOrg').value.trim()); };
   ['sOts', 'sTsa', 'sCase', 'sExam', 'sOrg'].forEach((k) => ($(k).onchange = save));
   const say = (id, cls, text) => { const o = $(id + 'V'); o.className = 'small ' + cls; o.textContent = text; };
@@ -1654,6 +1655,18 @@ async function showCaseLog() {
       step('report written', { path: r.path, sha256: r.sha256, log: path });
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
+  $('pkMake').onclick = async () => {
+    save(); const s = stampSettings();
+    say('pk', '', 'Packaging' + (s.ots || s.tsa ? ' and timestamping' : '') + '…'); $('pkMake').disabled = true;
+    try {
+      let image = '';
+      try { const b = await snapshotPng(); const u = new Uint8Array(await b.arrayBuffer()); let bin = ''; for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); image = btoa(bin); } catch {}
+      const r = await GV.app.MakePackage({ name: s.caseNo || (meta.label || 'case'), graph: JSON.stringify(compactJson()), image, examiner: s.examiner, ots: s.ots, tsa: s.tsa, runs: lastRun && lastRun.dir ? [lastRun.dir] : [] });
+      say('pk', r.stamp_error ? 'bad' : 'good', `Written: ${r.path} · ${fmt(r.files)} files, ${r.folders.length} run folder(s) · SHA-256 ${r.sha256.slice(0, 16)}…` + (r.stamped ? ' · timestamped' : '') + (r.stamp_error ? ' · timestamp failed: ' + r.stamp_error : '') + (r.skipped && r.skipped.length ? ` · ${r.skipped.length} folder(s) no longer exist and were left out` : ''));
+      $('pkShow').hidden = false; $('pkShow').onclick = () => GV.app.ShowInFolder(r.path);
+    } catch (e) { say('pk', 'bad', String(e.message || e)); }
+    $('pkMake').disabled = false;
+  };
   const wire = (id, file, dir) => { $(id + 'F').onclick = () => GV.app.ShowInFolder(file); $(id + 'C').onclick = () => verify(dir, id); $(id + 'T').onclick = () => stamp(dir, id); $(id + 'R').onclick = () => report(dir, id); };
   wire('cl', info.path, info.path);
   if ($('alF')) wire('al', lastRun.dir + '/audit.jsonl', lastRun.dir);
@@ -1669,6 +1682,7 @@ async function applyStartup() {
   let o; try { o = await GV.app.StartupOptions(); } catch { return false; }
   if (o.viewOnly) setViewOnly(true, true);
   if (o.error) { toast('Could not open the file: ' + o.error); return false; }
+  if (o.package) showPackageCheck(o.package);
   if (!o.file) return false;
   const bin = atob(o.file.data), buf = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
@@ -2045,5 +2059,15 @@ function showTrace(t) {
   if (ks.some((k) => !k)) { toast('This graph does not have every address of that trace'); return; }
   $('dExport').close();
   tracePath(ks[0], ks[ks.length - 1]);
+}
+
+// A case package opened at start: say whether everything in it checked out.
+function showPackageCheck(p) {
+  const n = Object.keys(p.logs || {}).length;
+  const box = document.createElement('div'); box.className = 'pkgbar ' + (p.ok ? 'good' : 'bad'); box.setAttribute('role', 'status');
+  box.innerHTML = (p.ok ? `<b>Case package verified.</b> All ${fmt(p.package.files_checked)} files match the package log, and ${n} audit log${n === 1 ? '' : 's'} inside ${n === 1 ? 'is' : 'are'} intact.` : `<b>Case package FAILED verification</b> (${p.problems.length} problem${p.problems.length === 1 ? '' : 's'}): ${esc(p.problems.slice(0, 3).join(' · '))}`) + ` Package SHA-256 <code>${esc(p.sha256.slice(0, 16))}…</code>, unpacked to <code>${esc(p.dir)}</code>. <button class="btn sm" id="pkgOpen">Show files</button><button class="x" id="pkgX" aria-label="Close">×</button>`;
+  document.body.appendChild(box);
+  $('pkgOpen').onclick = () => GV.app.ShowInFolder(p.graph);
+  $('pkgX').onclick = () => box.remove();
 }
 }

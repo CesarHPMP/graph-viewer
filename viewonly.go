@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
+	"github.com/CesarHPMP/graph-viewer/internal/casepkg"
 )
 
 // Launch options for review: "graph-viewer --view-only [FILE]" opens the app
@@ -28,7 +29,10 @@ type StartupFile struct {
 type StartupOptions struct {
 	ViewOnly bool         `json:"viewOnly"` // locked for the whole session
 	File     *StartupFile `json:"file"`
-	Error    string       `json:"error"`
+	// Package is set when the file was a case package: it was unpacked
+	// and verified, and File is its graph.
+	Package *casepkg.Opened `json:"package,omitempty"`
+	Error   string          `json:"error"`
 }
 
 // parseLaunchArgs reads --view-only and an optional file path.
@@ -51,7 +55,24 @@ func parseLaunchArgs(args []string) (viewOnly bool, file string, err error) {
 // StartupOptions tells the page how it was launched, reading the file given
 // on the command line, if any.
 func (a *App) StartupOptions() StartupOptions {
-	o := StartupOptions{ViewOnly: a.viewOnly}
+	pkg := a.opened
+	if pkg == nil && a.startFile != "" && strings.HasSuffix(strings.ToLower(a.startFile), ".zip") {
+		if p, _ := filepath.Abs(a.startFile); casepkg.IsPackage(p) {
+			// A case package is for review: always locked.
+			a.viewOnly = true
+			h, _ := os.UserHomeDir()
+			op, err := casepkg.Open(a.ctx, p, filepath.Join(h, ".graph-viewer", "opened-cases"), false)
+			if err != nil {
+				a.LogStep("file not opened", map[string]any{"path": p, "error": err.Error()})
+				return StartupOptions{ViewOnly: true, Error: err.Error()}
+			}
+			a.LogStep("case package opened", map[string]any{"path": p, "sha256": op.SHA256, "unpacked_to": op.Dir, "verified": op.OK, "problems": op.Problems, "package_log": op.Package.Head})
+			pkg = &op
+			a.opened = pkg
+			a.startFile = op.Graph
+		}
+	}
+	o := StartupOptions{ViewOnly: a.viewOnly, Package: pkg}
 	if a.viewOnly {
 		a.LogStep("view only", map[string]any{"on": true, "locked": true, "reason": "started with --view-only"})
 	}
