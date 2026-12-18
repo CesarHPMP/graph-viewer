@@ -211,6 +211,33 @@ graph-viewer tags list               # every pack with its SHA-256
 Public tags are only as good as their source: each tag says where it came
 from and when, so check it before relying on it.
 
+## Watching addresses
+
+Get an alert when a watched address sends or receives funds, for example so a
+freezing request reaches an exchange before the money moves on.
+
+```bash
+graph-viewer watch add 34xp4vRoCGJym3xR7yCVPFHoCNxv4Twseo --note "suspect deposit"
+graph-viewer watch notify --ntfy https://ntfy.sh/a-long-secret-topic
+graph-viewer watch check --every 15m   # keep running; Ctrl+C to stop
+```
+
+- **In the app:** the **Watch** button on an entity, and the **Watch** dialog
+  for the list, alerts and checking every 15 minutes, hourly or every 6 hours
+  while the app is open.
+- **Alerts:** desktop notifications, an [ntfy](https://ntfy.sh) topic (free
+  phone alerts) or a Telegram bot. Use a topic name nobody can guess: alerts
+  name the address. `graph-viewer watch test-alert` sends a test.
+- **Evidence:** each check is an audited balance lookup in
+  `~/.graph-viewer/runs/watch-*`, with the raw API answers, so a movement can be
+  shown later. The first check of an address only records its state.
+- **What counts as a movement:** a change in balance, USDT balance (Tron) or
+  number of transactions (Bitcoin; sent transactions on Ethereum). Ethereum
+  needs an Etherscan key (`--etherscan-key` or `GV_ETHERSCAN_KEY`); ERC-20
+  token balances are not checked yet.
+- **With the app closed:** run the `check --every` command in a terminal, or
+  from a systemd user timer or cron.
+
 ## OSINT
 
 `graph-viewer osint --nodes NODES.csv ...`, or the **OSINT** button (whole

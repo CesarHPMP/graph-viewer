@@ -1082,6 +1082,7 @@ function renderDetails(k, editing) {
       <button class="btn sm" id="pinV" aria-pressed="${a.fixed ? 'true' : 'false'}" title="Pinned entities stay put when you run a layout">${a.fixed ? 'Unpin' : 'Pin'}</button>
       ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k) ? 'Show ' + fmt(bundles.get(k)) + ' bundled' : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
       ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV" title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
+      ${chain && GV.native && !/^(0x)?[0-9a-f]{64}$/i.test(n.label) ? `<button class="btn sm" id="watchV" aria-pressed="${isWatched(n.label)}" title="Alert me when funds move at this address">${isWatched(n.label) ? 'Watching' : 'Watch'}</button>` : ''}
       ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}
       <button class="btn sm danger edit" id="delV">Delete</button>
     </div>
@@ -1092,6 +1093,7 @@ function renderDetails(k, editing) {
     <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}`;
   D.classList.add('on'); D.scrollTop = 0;
   tagBox(k);
+  if ($('watchV')) $('watchV').onclick = () => toggleWatch(k);
   $('closeD').onclick = close;
   $('qNote').onsubmit = (ev) => { ev.preventDefault(); const v = $('qNoteIn').value.trim(); editNode(k, { ...n, notes: v }); toast(v ? 'Label saved' : 'Label removed'); };
   $('editV').onclick = () => renderDetails(k, true);
@@ -1897,4 +1899,64 @@ $('tSave').onclick = async (ev) => {
     GV.app.TagsStatus().then(tagStatus).catch(() => {});
   } catch (e) { $('tSaved').textContent = 'Not saved: ' + (e.message || e); }
 };
+// ---------- watched addresses ----------
+let watched = new Map(), watchTimer = null;
+function watchLoaded(s) { watched = new Map((s.entries || []).map((e) => [e.address.toLowerCase(), e])); }
+if (GV.native) GV.app.WatchList().then(watchLoaded).catch(() => {});
+const isWatched = (v) => watched.has(String(v).toLowerCase());
+function wLog(t) { const l = $('wLog'); l.style.display = ''; l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
+function watchRows() {
+  const es = [...watched.values()];
+  $('wList').innerHTML = es.length ? es.map((e) => {
+    const l = e.last;
+    const st = l ? `${l.amount} ${esc(l.unit)}${l.usdt ? ' · ' + l.usdt + ' USDT' : ''}${l.tx_count ? ' · ' + fmt(l.tx_count) + ' tx' : ''} · checked ${esc(l.checked.slice(0, 16).replace('T', ' '))} UTC` : 'not checked yet';
+    return `<label><code title="${esc(e.address)}">${esc(e.address)}</code><span>${esc(e.note || '')}<br><span class="small">${st}</span></span><button class="btn sm" data-unw="${esc(e.address)}">Stop</button></label>`;
+  }).join('') : '<p class="small">No addresses are watched.</p>';
+  $('wList').querySelectorAll('[data-unw]').forEach((b) => { b.onclick = async (ev) => { ev.preventDefault(); watchLoaded(await GV.app.WatchRemove(b.dataset.unw)); watchRows(); if (selected) renderDetails(selected); }; });
+}
+function watchNotifyFromForm() { return { desktop: $('wDesk').checked, ntfy: $('wNtfy').value.trim(), telegram_token: $('wTgTok').value.trim(), telegram_chat: $('wTgChat').value.trim() }; }
+async function openWatch() {
+  if (!GV.native) { toast('Watching runs in the desktop app'); return; }
+  let s; try { s = await GV.app.WatchList(); } catch (e) { toast(String(e.message || e)); return; }
+  watchLoaded(s); watchRows();
+  const n = s.notify || {};
+  $('wDesk').checked = !!n.desktop; $('wNtfy').value = n.ntfy || ''; $('wTgTok').value = n.telegram_token || ''; $('wTgChat').value = n.telegram_chat || '';
+  $('wEvery').value = store.get('watchEvery', '0');
+  if (!$('wEth').value) $('wEth').value = store.get('ethKey', '');
+  $('dWatch').showModal();
+}
+async function watchCheck(auto) {
+  if (!watched.size) { if (!auto) toast('No addresses are watched'); return; }
+  if (!auto) { $('wCheck').disabled = true; $('wCheck').textContent = 'Checking…'; }
+  try {
+    const r = await GV.app.WatchCheck($('wEth').value.trim() || store.get('ethKey', ''), store.get('tronKey', ''), store.get('btcSrc', 'blockstream'));
+    const msg = `${new Date().toLocaleTimeString()}: checked ${r.checked}, ${r.changes ? r.changes.length : 0} moved` + (r.baselines ? `, ${r.baselines} seen for the first time` : '');
+    if (!auto || (r.changes || []).length) wLog(msg + '\n  evidence: ' + r.run_dir);
+    for (const e of r.errors || []) wLog('  ' + e);
+    for (const c of r.changes || []) wLog('  MOVED ' + c.address + (c.note ? ' (' + c.note + ')' : '') + ': ' + c.what);
+    for (const a of r.alerts || []) wLog('  alert ' + a);
+    if ((r.changes || []).length) toast(`Funds moved at ${r.changes.length} watched address(es)`);
+    watchLoaded(await GV.app.WatchList()); if ($('dWatch').open) watchRows();
+  } catch (e) { if (!auto) wLog('Check failed: ' + (e.message || e)); }
+  if (!auto) { $('wCheck').disabled = false; $('wCheck').textContent = 'Check now'; }
+}
+function watchSchedule() {
+  clearInterval(watchTimer); watchTimer = null;
+  const m = +store.get('watchEvery', '0');
+  if (m > 0 && GV.native) watchTimer = setInterval(() => watchCheck(true), m * 60000);
+}
+watchSchedule();
+$('watchBtn').onclick = openWatch;
+$('wClose').onclick = async (ev) => { ev.preventDefault(); try { await GV.app.WatchNotify(watchNotifyFromForm()); } catch (e) {} $('dWatch').close(); };
+$('wEvery').onchange = () => { store.set('watchEvery', $('wEvery').value); watchSchedule(); };
+$('wCheck').onclick = async (ev) => { ev.preventDefault(); try { await GV.app.WatchNotify(watchNotifyFromForm()); } catch (e) {} watchCheck(false); };
+$('wTest').onclick = async (ev) => { ev.preventDefault(); try { await GV.app.WatchNotify(watchNotifyFromForm()); (await GV.app.WatchTestAlert()).forEach((l) => wLog('test alert ' + l)); } catch (e) { wLog(String(e.message || e)); } };
+async function toggleWatch(k) {
+  const d = graph.getNodeAttribute(k, 'd');
+  try {
+    watchLoaded(isWatched(d.label) ? await GV.app.WatchRemove(d.label) : await GV.app.WatchAdd(d.label, d.notes || ''));
+    toast(isWatched(d.label) ? 'Watching ' + d.label + '. Open Watch to set alerts.' : 'Stopped watching');
+  } catch (e) { toast(String(e.message || e)); }
+  renderDetails(k);
+}
 }

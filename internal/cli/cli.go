@@ -21,6 +21,7 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/osint"
 	"github.com/CesarHPMP/graph-viewer/internal/report"
 	"github.com/CesarHPMP/graph-viewer/internal/tags"
+	"github.com/CesarHPMP/graph-viewer/internal/watch"
 )
 
 const ethDesc = "Crawl an ETH fund-flow tree via the Etherscan API, with per-node time windows anchored to receipt time and hub/contract terminal detection"
@@ -34,7 +35,7 @@ func IsCrawlCommand(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "eth", "btc", "tron", "osint", "verify", "stamp", "report", "tags":
+	case "eth", "btc", "tron", "osint", "verify", "stamp", "report", "tags", "watch":
 		return true
 	}
 	return false
@@ -43,7 +44,7 @@ func IsCrawlCommand(args []string) bool {
 // Main runs "eth ...", "btc ..." or "verify ..." and returns the exit code.
 func Main(prog string, args []string, stdout, stderr io.Writer) int {
 	if !IsCrawlCommand(args) {
-		fmt.Fprintf(stderr, "usage: %s eth|btc|tron|osint [options]   (add --help for the options)\n       %s verify FOLDER   (check an audit log)\n       %s stamp FOLDER    (timestamp an audit log)\n       %s tags update|list|lookup|import   (attribution tag library)\n", prog, prog, prog, prog)
+		fmt.Fprintf(stderr, "usage: %s eth|btc|tron|osint [options]   (add --help for the options)\n       %s verify FOLDER   (check an audit log)\n       %s stamp FOLDER    (timestamp an audit log)\n       %s tags update|list|lookup|import   (attribution tag library)\n       %s watch add|remove|list|check|notify   (alerts when funds move)\n", prog, prog, prog, prog, prog)
 		return 2
 	}
 	switch args[0] {
@@ -55,6 +56,8 @@ func Main(prog string, args []string, stdout, stderr io.Writer) int {
 		return Report(prog, args[1:], stdout, stderr)
 	case "tags":
 		return Tags(prog, args[1:], stdout, stderr)
+	case "watch":
+		return Watch(prog, args[1:], stdout, stderr)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -393,4 +396,170 @@ TagPack format, so files written by the app can be shared or contributed.
 		return code
 	}
 	return usage()
+}
+
+// Watch manages watched addresses and checks them for movements.
+func Watch(prog string, args []string, stdout, stderr io.Writer) int {
+	path := watch.DefaultPath()
+	opt := map[string]string{}
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "--") && a != "--help" {
+			if i+1 >= len(args) {
+				fmt.Fprintf(stderr, "%s needs a value\n", a)
+				return 2
+			}
+			opt[a] = args[i+1]
+			i++
+			continue
+		}
+		rest = append(rest, a)
+	}
+	if v := opt["--file"]; v != "" {
+		path = v
+	}
+	usage := func() int {
+		fmt.Fprintf(stderr, `usage: %[1]s watch add ADDRESS [--note TEXT]
+       %[1]s watch remove ADDRESS
+       %[1]s watch list
+       %[1]s watch check [--every 15m] [--etherscan-key K] [--trongrid-key K] [--api-base mempool]
+       %[1]s watch notify [--desktop on|off] [--ntfy URL] [--telegram-token T --telegram-chat ID]
+       %[1]s watch test-alert
+
+Each check is an audited balance lookup kept in ~/.graph-viewer/runs/watch-*,
+with the raw API answers as evidence. When an address's balance or number of
+transactions changed since the last check, an alert goes to the desktop and,
+if set, an ntfy topic or a Telegram chat. Keys can also come from the
+GV_ETHERSCAN_KEY and GV_TRONGRID_KEY environment variables. Ethereum needs an
+Etherscan key. The list is %[2]s (--file to use another).
+`, prog, path)
+		return 2
+	}
+	if len(rest) == 0 {
+		return usage()
+	}
+	st, err := watch.Load(path)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	switch rest[0] {
+	case "add":
+		if len(rest) < 2 {
+			return usage()
+		}
+		for _, a := range rest[1:] {
+			e, err := st.Add(a, opt["--note"])
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			fmt.Fprintf(stdout, "watching %s (%s)\n", e.Address, e.Chain)
+		}
+		return save(st, stderr)
+	case "remove":
+		if len(rest) < 2 {
+			return usage()
+		}
+		for _, a := range rest[1:] {
+			if !st.Remove(a) {
+				fmt.Fprintf(stderr, "%s was not watched\n", a)
+			}
+		}
+		return save(st, stderr)
+	case "list":
+		for _, e := range st.Entries {
+			last := "never checked"
+			if e.Last != nil {
+				last = fmt.Sprintf("%v %s, %d tx, checked %s", e.Last.Amount, e.Last.Unit, e.Last.TxCount, e.Last.Checked)
+			}
+			fmt.Fprintf(stdout, "%s  %-4s  %s  %s\n", e.Address, e.Chain, last, e.Note)
+		}
+		n := st.Notify
+		fmt.Fprintf(stdout, "%d address(es). Alerts: desktop %v, ntfy %v, telegram %v\n", len(st.Entries), n.Desktop, n.Ntfy != "", n.TelegramToken != "")
+		return 0
+	case "notify":
+		if v, ok := opt["--desktop"]; ok {
+			st.Notify.Desktop = v == "on" || v == "true" || v == "yes"
+		}
+		if v, ok := opt["--ntfy"]; ok {
+			st.Notify.Ntfy = v
+		}
+		if v, ok := opt["--telegram-token"]; ok {
+			st.Notify.TelegramToken = v
+		}
+		if v, ok := opt["--telegram-chat"]; ok {
+			st.Notify.TelegramChat = v
+		}
+		return save(st, stderr)
+	case "test-alert":
+		for _, l := range watch.Send(context.Background(), st.Notify, "Graph Viewer test alert", "Alerts for watched addresses will look like this.", nil) {
+			fmt.Fprintln(stdout, l)
+		}
+		return 0
+	case "check":
+		key := func(flag, env string) string {
+			if v := opt[flag]; v != "" {
+				return v
+			}
+			return os.Getenv(env)
+		}
+		home, _ := os.UserHomeDir()
+		o := watch.Options{RunsDir: filepath.Join(home, ".graph-viewer", "runs"), EtherscanKey: key("--etherscan-key", "GV_ETHERSCAN_KEY"),
+			TronGridKey: key("--trongrid-key", "GV_TRONGRID_KEY"), APIBase: opt["--api-base"], Prog: prog}
+		every := time.Duration(0)
+		if v := opt["--every"]; v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil || d < time.Minute {
+				fmt.Fprintln(stderr, "--every needs a duration of at least 1m, e.g. 15m or 1h")
+				return 2
+			}
+			every = d
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		log := crawl.Log{Out: io.Discard, Err: stderr}
+		for {
+			res, err := watch.Check(ctx, st, o, log)
+			if err != nil {
+				fmt.Fprintf(stderr, "check failed: %v\n", err)
+				if every == 0 {
+					return 1
+				}
+			} else {
+				fmt.Fprintf(stdout, "%s checked %d address(es): %d moved, %d first seen. Evidence: %s (audit %s)\n", time.Now().Format("2006-01-02 15:04"), res.Checked, len(res.Changes), res.Baselines, res.RunDir, res.AuditHash)
+				for _, e := range res.Errors {
+					fmt.Fprintf(stderr, "  [!] %s\n", e)
+				}
+				if len(res.Changes) > 0 {
+					title, body := watch.Message(res.Changes)
+					fmt.Fprintf(stdout, "%s\n%s\n", title, body)
+					for _, l := range watch.Send(ctx, st.Notify, title, body, nil) {
+						fmt.Fprintf(stdout, "  alert %s\n", l)
+					}
+				}
+			}
+			if every == 0 {
+				return 0
+			}
+			select {
+			case <-ctx.Done():
+				return 0
+			case <-time.After(every):
+			}
+			if fresh, err := watch.Load(path); err == nil {
+				st = fresh // pick up addresses added meanwhile
+			}
+		}
+	}
+	return usage()
+}
+
+func save(st *watch.Store, stderr io.Writer) int {
+	if err := st.Save(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
 }

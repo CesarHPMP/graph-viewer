@@ -205,6 +205,7 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
     <button class="btn view" id="viewBtn" aria-pressed="false" title="Click to switch to view only">Editing</button>
     <button class="btn" id="helpBtn" aria-label="Help and shortcuts" title="Help and shortcuts">?</button>
     <button class="btn edit" id="crawlBtn">Crawl</button>
+    <button class="btn" id="watchBtn" title="Watched addresses: alerts when funds move">Watch</button>
     <button class="btn" id="tagsBtn" title="Who addresses belong to: your own tags, colleagues' and GraphSense's public tags, checked on this computer">Tags</button>
     <button class="btn edit" id="osintBtn" title="Sanctions, owners, balances and public mentions of the graph's addresses">OSINT</button>
     <button class="btn" id="exportBtn">Export</button>
@@ -405,6 +406,27 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
     <pre class="log" id="oLog" style="display:none"></pre>
   </div>
   <div class="df"><button class="btn" id="oClose">Close</button><button class="btn pri" id="oRun">Run OSINT</button></div>
+</form></dialog>
+<dialog id="dWatch"><form>
+  <h2 class="dh">Watched addresses</h2>
+  <div class="db">
+    <p class="small">Get an alert when a watched address sends or receives funds, for example so a freezing request reaches an exchange in time. Add addresses with the Watch button on an entity. Each check is an audited balance lookup kept in your runs folder, with the raw answers as evidence.</p>
+    <div id="wList" class="tlist"></div>
+    <div class="grid2">
+      <label class="fl">Check while the app is open<select id="wEvery"><option value="0">Only when I press Check now</option><option value="15">Every 15 minutes</option><option value="60">Every hour</option><option value="360">Every 6 hours</option></select></label>
+      <label class="fl">Etherscan API key (needed for Ethereum)<input id="wEth" type="password" autocomplete="off" placeholder="uses the OSINT key if saved"></label>
+    </div>
+    <h3>Alerts</h3>
+    <label class="cb"><input type="checkbox" id="wDesk"> Desktop notification</label>
+    <div class="grid2">
+      <label class="fl">ntfy topic URL (phone alerts, free)<input id="wNtfy" placeholder="https://ntfy.sh/a-long-secret-topic"></label>
+      <label class="fl">Telegram bot token<input id="wTgTok" type="password" autocomplete="off" placeholder="from @BotFather"></label>
+      <label class="fl">Telegram chat ID<input id="wTgChat" placeholder="your chat or group ID"></label>
+    </div>
+    <p class="small">Alerts name the address and what changed, so use a topic name nobody can guess. To keep watching with the app closed, run <code>graph-viewer watch check --every 15m</code> in a terminal.</p>
+    <pre class="log" id="wLog" style="display:none"></pre>
+  </div>
+  <div class="df"><button class="btn" id="wClose">Close</button><button class="btn" id="wTest">Send a test alert</button><button class="btn pri" id="wCheck">Check now</button></div>
 </form></dialog>
 <dialog id="dTags"><form>
   <h2 class="dh">Tag library</h2>
