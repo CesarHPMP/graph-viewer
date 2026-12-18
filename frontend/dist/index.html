@@ -199,6 +199,7 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
     <button class="btn view" id="viewBtn" aria-pressed="false" title="Click to switch to view only">Editing</button>
     <button class="btn" id="helpBtn" aria-label="Help and shortcuts" title="Help and shortcuts">?</button>
     <button class="btn edit" id="crawlBtn">Crawl</button>
+    <button class="btn edit" id="osintBtn" title="Sanctions, owners, balances and public mentions of the graph's addresses">OSINT</button>
     <button class="btn" id="exportBtn">Export</button>
     <button class="btn pri imp" id="open">Import</button>
     <input id="file" type="file" multiple accept=".mtgl,.mtgx,.graphml,.xml,.csv,.tsv,.txt,.json" hidden>
@@ -375,6 +376,27 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
     <pre class="log" id="cLog" style="display:none"></pre>
   </div>
   <div class="df"><button class="btn sm" id="cShow">Show last results</button><button class="btn" id="cClose">Close</button><button class="btn pri" id="cRun">Run crawler</button></div>
+</form></dialog>
+<dialog id="dOsint"><form>
+  <h2 class="dh">OSINT on addresses</h2>
+  <div class="db">
+    <p class="small" id="oScope"></p>
+    <label class="cb"><input type="checkbox" id="oOfac" checked> OFAC sanctions list (downloaded from the US Treasury; reveals nothing about the case)</label>
+    <label class="cb"><input type="checkbox" id="oBal" checked> Balances and activity (Blockstream or mempool.space, Etherscan with a key, TronGrid)</label>
+    <label class="cb"><input type="checkbox" id="oNames" checked> Owner names: CryptoLabel's free database, and Etherscan name tags for Ethereum</label>
+    <div class="grid2">
+      <label class="fl">Etherscan API key (Ethereum balances)<input id="oEth" type="password" autocomplete="off" placeholder="optional"></label>
+      <label class="fl">TronGrid API key<input id="oTron" type="password" autocomplete="off" placeholder="optional, faster"></label>
+      <label class="fl">GitHub token (search public code)<input id="oGh" type="password" autocomplete="off" placeholder="optional"></label>
+      <label class="fl">Chainabuse API key (scam reports)<input id="oCa" type="password" autocomplete="off" placeholder="optional, 10 calls a month free"></label>
+      <label class="fl">Most addresses<input id="oLimit" type="number" min="1" value="300"></label>
+      <label class="fl">Chainabuse checks per run<input id="oCaLimit" type="number" min="0" value="5"></label>
+    </div>
+    <label class="cb"><input type="checkbox" id="oRemember"> Remember these keys on this computer</label>
+    <p class="small">Every source except OFAC learns which addresses you looked up. Every lookup is recorded in the run's audit log and timestamped like a crawl. Results are added to the entities as properties and labels; flagged entities match a search for their flag, such as SANCTIONED.</p>
+    <pre class="log" id="oLog" style="display:none"></pre>
+  </div>
+  <div class="df"><button class="btn" id="oClose">Close</button><button class="btn pri" id="oRun">Run OSINT</button></div>
 </form></dialog>
 <script src="vendor/graphology.umd.min.js"></script>
 <script src="vendor/sigma.min.js"></script>

@@ -1,0 +1,878 @@
+// Package osint looks up what is publicly known about the addresses a crawl
+// found: sanctions, balances, owner names, public mentions and scam reports.
+// It is the Go version of osint_addresses.py, run like a crawl so every
+// lookup lands in the audit log.
+//
+// Sources (each can be skipped):
+//
+//   - OFAC SDN list: the US Treasury's sanctions list, downloaded once per
+//     run (sdn.xml), every "Digital Currency Address" entry.
+//   - Balances: Esplora for Bitcoin, Etherscan for Ethereum (key), TronGrid
+//     for Tron (TRX and USDT).
+//   - Etherscan public name tags (Ethereum, scraped from the address page's
+//     title; best effort, the page can change or refuse automated requests).
+//   - CryptoLabel: free database of known owners (Bitcoin, Ethereum, Tron).
+//   - GitHub code search (token): the address appearing in public code.
+//   - Chainabuse scam reports (key; the free tier allows 10 calls a month).
+package osint
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+	"github.com/CesarHPMP/graph-viewer/internal/labels"
+	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
+)
+
+// Endpoints; tests point them at a mock.
+var (
+	OFACURL       = "https://www.treasury.gov/ofac/downloads/sdn.xml"
+	EtherscanAPI  = "https://api.etherscan.io/v2/api"
+	EtherscanPage = "https://etherscan.io/address/"
+	TronGridAPI   = "https://api.trongrid.io"
+	GitHubAPI     = "https://api.github.com"
+	ChainabuseAPI = "https://api.chainabuse.com/v0"
+)
+
+const usdtTron = "TR7NHqjeKQxGTCi8q8ZYpBPZvTswYBfq1x"
+
+// Options is the osint command's option list.
+var Options = []crawl.Opt{
+	{Name: "--nodes", Kind: "list", Required: true, Help: "Nodes CSV(s) from a crawl (eth, btc or tron); each address's chain is taken from its format"},
+	{Name: "--out", Kind: "str", Default: "osint.csv", Help: "One row per address: flags and findings (the viewer adds them to the entities)"},
+	{Name: "--json-out", Kind: "str", Default: "", Help: "Full findings as JSON (default: the --out name with .json)"},
+	{Name: "--limit", Kind: "int", Default: 300, Help: "Most addresses to look up"},
+	{Name: "--only", Kind: "list", Help: "Look up only these addresses (for example the ones selected in the viewer)"},
+	{Name: "--etherscan-key", Kind: "str", Help: "Etherscan API key, for Ethereum balances and contract checks"},
+	{Name: "--trongrid-key", Kind: "str", Help: "TronGrid API key (optional, faster)"},
+	{Name: "--github-token", Kind: "str", Help: "GitHub token, to search public code for each address (code search allows about 10 searches a minute)"},
+	{Name: "--chainabuse-key", Kind: "str", Help: "Chainabuse API key, to count scam reports (the free key allows 10 calls a month)"},
+	{Name: "--chainabuse-limit", Kind: "int", Default: 5, Help: "Most addresses to check on Chainabuse (sanctioned and flagged addresses go first)"},
+	{Name: "--api-base", Kind: "str", Default: "blockstream", Help: "Bitcoin data source: blockstream, mempool, or a full Esplora URL"},
+	{Name: "--ofac-file", Kind: "str", Help: "Use this copy of OFAC's sdn.xml instead of downloading it"},
+	{Name: "--skip", Kind: "list", Help: "Sources to skip: ofac, balance, tags, cryptolabel, github, chainabuse"},
+	{Name: "--flag-balance-btc", Kind: "float", Default: 0.5, Help: "Flag HIGH_BALANCE above this many BTC"},
+	{Name: "--flag-balance-eth", Kind: "float", Default: 10.0, Help: "Flag HIGH_BALANCE above this many ETH"},
+	{Name: "--flag-balance-usdt", Kind: "float", Default: 10000.0, Help: "Flag HIGH_BALANCE above this many USDT (Tron)"},
+	{Name: "--rate-sleep", Kind: "float", Default: 0.35, Help: "Seconds between calls to the same service"},
+	{Name: "--audit", Kind: "str", Help: "Folder for a forensic audit log of every lookup (see crawl --audit)"},
+	{Name: "--no-evidence", Kind: "flag", Help: "With --audit, keep only hashes of responses, not the responses"},
+	{Name: "--ots", Kind: "flag", Help: "With --audit, anchor the log in Bitcoin with OpenTimestamps"},
+	{Name: "--tsa", Kind: "str", Help: "With --audit, RFC 3161 timestamp from this authority (freetsa or a URL)"},
+}
+
+// Desc describes the command.
+const Desc = "Look up what is publicly known about a crawl's addresses: OFAC sanctions, balances, owner names (Etherscan tags, CryptoLabel), mentions in public GitHub code and Chainabuse scam reports"
+
+// Config holds the options.
+type Config struct {
+	Nodes                      []string
+	Out, JSONOut               string
+	Limit                      int
+	Only                       []string
+	EtherscanKey, TronGridKey  string
+	GitHubToken, ChainabuseKey string
+	ChainabuseLimit            int
+	APIBase                    string
+	OFACFile                   string
+	Skip                       map[string]bool
+	FlagBTC, FlagETH, FlagUSDT float64
+	RateSleep                  float64
+	Transport                  http.RoundTripper
+}
+
+// ConfigFrom converts parsed options.
+func ConfigFrom(a crawl.Args) Config {
+	c := Config{
+		Nodes: a.List("--nodes"), Out: a.Str("--out"), JSONOut: a.Str("--json-out"), Limit: a.Int("--limit"), Only: a.List("--only"),
+		EtherscanKey: a.Str("--etherscan-key"), TronGridKey: a.Str("--trongrid-key"), GitHubToken: a.Str("--github-token"),
+		ChainabuseKey: a.Str("--chainabuse-key"), ChainabuseLimit: a.Int("--chainabuse-limit"), APIBase: a.Str("--api-base"),
+		OFACFile: a.Str("--ofac-file"), Skip: map[string]bool{},
+		FlagBTC: a.Float("--flag-balance-btc"), FlagETH: a.Float("--flag-balance-eth"), FlagUSDT: a.Float("--flag-balance-usdt"),
+		RateSleep: a.Float("--rate-sleep"),
+	}
+	for _, s := range a.List("--skip") {
+		c.Skip[strings.ToLower(s)] = true
+	}
+	if c.JSONOut == "" {
+		c.JSONOut = strings.TrimSuffix(c.Out, ".csv") + ".json"
+	}
+	return c
+}
+
+// Secrets returns the keys to hide in logs.
+func (c Config) Secrets() []string {
+	return []string{c.EtherscanKey, c.TronGridKey, c.GitHubToken, c.ChainabuseKey}
+}
+
+// Finding is everything found about one address.
+type Finding struct {
+	Address    string         `json:"address"`
+	Chain      string         `json:"chain"`
+	Role       string         `json:"role,omitempty"`
+	Flags      []string       `json:"flags"`
+	Sanctions  []Sanction     `json:"ofac,omitempty"`
+	Balance    *Balance       `json:"balance,omitempty"`
+	Tag        string         `json:"etherscan_tag,omitempty"`
+	Owner      *labels.Entity `json:"cryptolabel,omitempty"`
+	GitHub     *GitHubHits    `json:"github,omitempty"`
+	Chainabuse *AbuseReports  `json:"chainabuse,omitempty"`
+	Errors     []string       `json:"errors,omitempty"`
+}
+
+// Sanction is one OFAC SDN entry listing the address.
+type Sanction struct {
+	Name     string   `json:"name"`
+	Programs []string `json:"programs"`
+	IDType   string   `json:"id_type"`
+	UID      string   `json:"sdn_uid"`
+}
+
+// Balance is the address's current holdings and activity.
+type Balance struct {
+	Amount     float64 `json:"amount"`
+	Unit       string  `json:"unit"`
+	USDT       float64 `json:"usdt,omitempty"`
+	TxCount    int64   `json:"tx_count,omitempty"`
+	Received   float64 `json:"total_received,omitempty"`
+	IsContract bool    `json:"is_contract,omitempty"`
+}
+
+// GitHubHits is a public code search for the address.
+type GitHubHits struct {
+	Total int      `json:"total"`
+	URLs  []string `json:"urls,omitempty"`
+}
+
+// AbuseReports is the Chainabuse report count and categories.
+type AbuseReports struct {
+	Count      int      `json:"count"`
+	Categories []string `json:"categories,omitempty"`
+}
+
+// ChainOf guesses an address's chain from its format.
+func ChainOf(a string) string {
+	switch {
+	case strings.HasPrefix(a, "0x") && len(a) == 42:
+		return "eth"
+	case strings.HasPrefix(a, "T") && len(a) == 34:
+		return "tron"
+	}
+	return "btc"
+}
+
+type runner struct {
+	cfg  Config
+	log  crawl.Log
+	hc   *http.Client
+	ctx  context.Context
+	ofac map[string][]Sanction
+	// Etherscan blocks scraping at times; stop asking after the first refusal.
+	tagsRefused bool
+}
+
+// Run looks up every address and writes the CSV and JSON.
+func Run(ctx context.Context, cfg Config, log crawl.Log) error {
+	r := &runner{cfg: cfg, log: log, ctx: ctx, hc: &http.Client{Timeout: 60 * time.Second, Transport: cfg.Transport}}
+	items, err := r.addresses()
+	if err != nil {
+		return err
+	}
+	log.Printf("[osint] %d address(es) to look up", len(items))
+	if !cfg.Skip["ofac"] {
+		if err := r.loadOFAC(); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			log.Errorf("  [!] OFAC list not loaded: %v (sanctions NOT checked)", err)
+		}
+	}
+	var stopErr error
+	done := 0
+	for i, f := range items {
+		if ctx.Err() != nil {
+			stopErr = ctx.Err()
+			break
+		}
+		r.basic(f)
+		done = i + 1
+		if done%25 == 0 {
+			log.Printf("[osint] %d/%d done", done, len(items))
+		}
+	}
+	items = items[:done]
+	lctx := ctx
+	if stopErr != nil {
+		lctx = context.Background()
+	}
+	if !cfg.Skip["cryptolabel"] && stopErr == nil {
+		r.owners(lctx, items)
+	}
+	if cfg.GitHubToken != "" && !cfg.Skip["github"] && stopErr == nil {
+		r.github(items)
+	}
+	if cfg.ChainabuseKey != "" && !cfg.Skip["chainabuse"] && stopErr == nil {
+		r.chainabuse(items)
+	}
+	for _, f := range items {
+		r.flag(f)
+	}
+	if len(items) == 0 {
+		return stopErr
+	}
+	if err := r.write(items); err != nil {
+		return err
+	}
+	return stopErr
+}
+
+func (r *runner) addresses() ([]*Finding, error) {
+	only := map[string]bool{}
+	for _, a := range r.cfg.Only {
+		only[a] = true
+		only[strings.ToLower(a)] = true
+	}
+	var out []*Finding
+	seen := map[string]bool{}
+	for _, p := range r.cfg.Nodes {
+		_, rows, err := pycsv.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			a := strings.TrimSpace(row.String("address"))
+			if a == "" {
+				a = strings.TrimSpace(row.String("id"))
+			}
+			if a == "" || seen[a] {
+				continue
+			}
+			ch := ChainOf(a)
+			if ch == "eth" {
+				a = strings.ToLower(a)
+			}
+			if len(only) > 0 && !only[a] {
+				continue
+			}
+			seen[a] = true
+			out = append(out, &Finding{Address: a, Chain: ch, Role: row.String("role")})
+		}
+	}
+	for _, a := range r.cfg.Only { // selected addresses not in any nodes file
+		a = strings.TrimSpace(a)
+		if ChainOf(a) == "eth" {
+			a = strings.ToLower(a)
+		}
+		if a != "" && !seen[a] {
+			seen[a] = true
+			out = append(out, &Finding{Address: a, Chain: ChainOf(a)})
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no addresses found in the nodes file(s)")
+	}
+	if r.cfg.Limit > 0 && len(out) > r.cfg.Limit {
+		r.log.Errorf("  [osint] looking up the first %d of %d addresses (--limit)", r.cfg.Limit, len(out))
+		out = out[:r.cfg.Limit]
+	}
+	return out, nil
+}
+
+// ---- HTTP --------------------------------------------------------------------
+
+func (r *runner) get(u string, hdr map[string]string) ([]byte, int, error) {
+	var lastErr error
+	for attempt := 0; attempt < 4; attempt++ {
+		req, err := http.NewRequestWithContext(r.ctx, "GET", u, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		req.Header.Set("User-Agent", "graph-viewer (github.com/CesarHPMP/graph-viewer)")
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		resp, err := r.hc.Do(req)
+		if err != nil {
+			if r.ctx.Err() != nil {
+				return nil, 0, r.ctx.Err()
+			}
+			lastErr = err
+			_ = crawl.Sleep(r.ctx, float64(int(2)<<attempt))
+			continue
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+		resp.Body.Close()
+		if err != nil {
+			return nil, resp.StatusCode, err
+		}
+		if resp.StatusCode == 429 || resp.StatusCode >= 500 {
+			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+			if err := crawl.Sleep(r.ctx, float64(int(3)<<attempt)); err != nil {
+				return nil, 0, err
+			}
+			continue
+		}
+		return body, resp.StatusCode, nil
+	}
+	return nil, 0, lastErr
+}
+
+func (r *runner) getJSON(u string, hdr map[string]string, v any) error {
+	body, code, err := r.get(u, hdr)
+	if err != nil {
+		return err
+	}
+	if code != 200 {
+		return fmt.Errorf("HTTP %d", code)
+	}
+	return json.Unmarshal(body, v)
+}
+
+func (r *runner) pause() { _ = crawl.Sleep(r.ctx, r.cfg.RateSleep) }
+
+// ---- OFAC --------------------------------------------------------------------
+
+type sdnList struct {
+	Entries []struct {
+		UID       string   `xml:"uid"`
+		FirstName string   `xml:"firstName"`
+		LastName  string   `xml:"lastName"`
+		Programs  []string `xml:"programList>program"`
+		IDs       []struct {
+			Type   string `xml:"idType"`
+			Number string `xml:"idNumber"`
+		} `xml:"idList>id"`
+	} `xml:"sdnEntry"`
+}
+
+func (r *runner) loadOFAC() error {
+	var data []byte
+	var err error
+	if r.cfg.OFACFile != "" {
+		data, err = os.ReadFile(r.cfg.OFACFile)
+		r.log.Printf("[ofac] reading %s", r.cfg.OFACFile)
+	} else {
+		r.log.Printf("[ofac] downloading the SDN list from the US Treasury (about 30 MB) ...")
+		var code int
+		data, code, err = r.get(OFACURL, nil)
+		if err == nil && code != 200 {
+			err = fmt.Errorf("HTTP %d", code)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	var l sdnList
+	if err := xml.Unmarshal(data, &l); err != nil {
+		return fmt.Errorf("could not read the SDN list: %w", err)
+	}
+	r.ofac = map[string][]Sanction{}
+	n := 0
+	for _, e := range l.Entries {
+		name := strings.TrimSpace(strings.TrimSpace(e.FirstName) + " " + strings.TrimSpace(e.LastName))
+		for _, id := range e.IDs {
+			if !strings.HasPrefix(id.Type, "Digital Currency Address") || id.Number == "" {
+				continue
+			}
+			k := strings.TrimSpace(id.Number)
+			if strings.HasPrefix(k, "0x") {
+				k = strings.ToLower(k)
+			}
+			r.ofac[k] = append(r.ofac[k], Sanction{Name: name, Programs: e.Programs, IDType: id.Type, UID: e.UID})
+			n++
+		}
+	}
+	if n == 0 {
+		return errors.New("the SDN list has no digital currency addresses (format changed?)")
+	}
+	r.log.Printf("[ofac] %d sanctioned digital currency address(es) loaded", n)
+	return nil
+}
+
+// ---- per-address lookups ----------------------------------------------------
+
+func (r *runner) basic(f *Finding) {
+	if r.ofac != nil {
+		f.Sanctions = r.ofac[f.Address]
+		if len(f.Sanctions) > 0 {
+			r.log.Errorf("  [!] SANCTIONED: %s is on the OFAC SDN list (%s)", f.Address, f.Sanctions[0].Name)
+		}
+	}
+	if !r.cfg.Skip["balance"] {
+		var err error
+		switch f.Chain {
+		case "btc":
+			err = r.btcBalance(f)
+		case "eth":
+			if r.cfg.EtherscanKey != "" {
+				err = r.ethBalance(f)
+			}
+		case "tron":
+			err = r.tronBalance(f)
+		}
+		if err != nil {
+			f.Errors = append(f.Errors, "balance: "+err.Error())
+		}
+	}
+	if f.Chain == "eth" && !r.cfg.Skip["tags"] && !r.tagsRefused {
+		if err := r.ethTag(f); err != nil {
+			f.Errors = append(f.Errors, "etherscan tag: "+err.Error())
+			if strings.Contains(err.Error(), "HTTP 403") {
+				r.tagsRefused = true
+				r.log.Errorf("  [!] Etherscan refused its address page (HTTP 403); name tags skipped for the rest of this run")
+			}
+		}
+	}
+}
+
+func esplora(v string) string {
+	switch v {
+	case "", "blockstream":
+		return "https://blockstream.info/api"
+	case "mempool":
+		return "https://mempool.space/api"
+	}
+	return strings.TrimRight(v, "/")
+}
+
+func (r *runner) btcBalance(f *Finding) error {
+	var d struct {
+		Chain struct {
+			Funded  int64 `json:"funded_txo_sum"`
+			Spent   int64 `json:"spent_txo_sum"`
+			TxCount int64 `json:"tx_count"`
+		} `json:"chain_stats"`
+	}
+	err := r.getJSON(esplora(r.cfg.APIBase)+"/address/"+url.PathEscape(f.Address), nil, &d)
+	r.pause()
+	if err != nil {
+		return err
+	}
+	c := d.Chain
+	f.Balance = &Balance{Amount: float64(c.Funded-c.Spent) / 1e8, Unit: "BTC", TxCount: c.TxCount, Received: float64(c.Funded) / 1e8}
+	return nil
+}
+
+func (r *runner) etherscan(params url.Values, v any) error {
+	params.Set("chainid", "1")
+	params.Set("apikey", r.cfg.EtherscanKey)
+	err := r.getJSON(EtherscanAPI+"?"+params.Encode(), nil, v)
+	r.pause()
+	return err
+}
+
+func (r *runner) ethBalance(f *Finding) error {
+	var b struct{ Status, Message, Result string }
+	if err := r.etherscan(url.Values{"module": {"account"}, "action": {"balance"}, "address": {f.Address}, "tag": {"latest"}}, &b); err != nil {
+		return err
+	}
+	if b.Status != "1" {
+		return fmt.Errorf("etherscan: %s %s", b.Message, b.Result)
+	}
+	wei, ok := new(big.Float).SetString(b.Result)
+	if !ok {
+		return fmt.Errorf("bad balance %q", b.Result)
+	}
+	eth, _ := new(big.Float).Quo(wei, big.NewFloat(1e18)).Float64()
+	f.Balance = &Balance{Amount: eth, Unit: "ETH"}
+	var c struct{ Result string }
+	if err := r.etherscan(url.Values{"module": {"proxy"}, "action": {"eth_getCode"}, "address": {f.Address}, "tag": {"latest"}}, &c); err == nil {
+		f.Balance.IsContract = c.Result != "" && c.Result != "0x" && c.Result != "0x0"
+	}
+	var n struct{ Result string }
+	if err := r.etherscan(url.Values{"module": {"proxy"}, "action": {"eth_getTransactionCount"}, "address": {f.Address}, "tag": {"latest"}}, &n); err == nil && strings.HasPrefix(n.Result, "0x") {
+		if v, err := strconv.ParseInt(n.Result[2:], 16, 64); err == nil {
+			f.Balance.TxCount = v // transactions sent
+		}
+	}
+	return nil
+}
+
+var titleRe = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
+var tagRe = regexp.MustCompile(`^(.*?)\s*\|\s*Address`)
+
+func (r *runner) ethTag(f *Finding) error {
+	body, code, err := r.get(EtherscanPage+f.Address, map[string]string{"Accept": "text/html", "User-Agent": "Mozilla/5.0 (compatible; graph-viewer)"})
+	_ = crawl.Sleep(r.ctx, 1)
+	if err != nil {
+		return err
+	}
+	if code != 200 {
+		return fmt.Errorf("HTTP %d (Etherscan may refuse automated page requests)", code)
+	}
+	m := titleRe.FindSubmatch(body)
+	if m == nil {
+		return errors.New("no <title> in the page")
+	}
+	title := strings.Join(strings.Fields(string(m[1])), " ")
+	if t := tagRe.FindStringSubmatch(title); t != nil {
+		tag := strings.TrimSpace(t[1])
+		if tag != "" && !strings.EqualFold(tag, "etherscan") && !strings.HasPrefix(strings.ToLower(tag), "address") {
+			f.Tag = tag
+		}
+	}
+	return nil
+}
+
+func (r *runner) tronBalance(f *Finding) error {
+	hdr := map[string]string{"Accept": "application/json"}
+	if r.cfg.TronGridKey != "" {
+		hdr["TRON-PRO-API-KEY"] = r.cfg.TronGridKey
+	}
+	var d struct {
+		Data []struct {
+			Balance int64               `json:"balance"`
+			TRC20   []map[string]string `json:"trc20"`
+		} `json:"data"`
+	}
+	err := r.getJSON(TronGridAPI+"/v1/accounts/"+url.PathEscape(f.Address), hdr, &d)
+	r.pause()
+	if err != nil {
+		return err
+	}
+	b := &Balance{Unit: "TRX"}
+	if len(d.Data) > 0 {
+		b.Amount = float64(d.Data[0].Balance) / 1e6
+		for _, t := range d.Data[0].TRC20 {
+			if v, ok := t[usdtTron]; ok {
+				if x, err := strconv.ParseFloat(v, 64); err == nil {
+					b.USDT = x / 1e6
+				}
+			}
+		}
+	}
+	f.Balance = b
+	return nil
+}
+
+func (r *runner) owners(ctx context.Context, items []*Finding) {
+	by := map[string][]string{}
+	for _, f := range items {
+		ch := map[string]string{"btc": "bitcoin", "eth": "ethereum", "tron": "tron"}[f.Chain]
+		by[ch] = append(by[ch], f.Address)
+	}
+	found := map[string]labels.Entity{}
+	for _, ch := range []string{"bitcoin", "ethereum", "tron"} {
+		if len(by[ch]) == 0 {
+			continue
+		}
+		for a, e := range labels.Lookup(ctx, ch, by[ch], len(by[ch]), r.cfg.Transport, r.log) {
+			found[a] = e
+		}
+	}
+	for _, f := range items {
+		if e, ok := found[f.Address]; ok {
+			e := e
+			f.Owner = &e
+		}
+	}
+}
+
+func (r *runner) github(items []*Finding) {
+	r.log.Printf("[github] searching public code (about 7 s per address) ...")
+	hits := 0
+	for _, f := range items {
+		var d struct {
+			Total int `json:"total_count"`
+			Items []struct {
+				HTMLURL string `json:"html_url"`
+			} `json:"items"`
+		}
+		q := url.Values{"q": {`"` + f.Address + `"`}, "per_page": {"5"}}
+		err := r.getJSON(GitHubAPI+"/search/code?"+q.Encode(), map[string]string{"Authorization": "Bearer " + r.cfg.GitHubToken, "Accept": "application/vnd.github+json"}, &d)
+		if err != nil {
+			if r.ctx.Err() != nil {
+				return
+			}
+			f.Errors = append(f.Errors, "github: "+err.Error())
+			if strings.Contains(err.Error(), "401") {
+				r.log.Errorf("  [!] GitHub refused the token; skipping the rest")
+				return
+			}
+		} else {
+			g := &GitHubHits{Total: d.Total}
+			for _, it := range d.Items {
+				g.URLs = append(g.URLs, it.HTMLURL)
+			}
+			f.GitHub = g
+			if d.Total > 0 {
+				hits++
+			}
+		}
+		if crawl.Sleep(r.ctx, 6.5) != nil {
+			return
+		}
+	}
+	r.log.Printf("[github] %d address(es) appear in public code", hits)
+}
+
+func (r *runner) chainabuse(items []*Finding) {
+	// The free key allows 10 calls a month: ask about the most interesting
+	// addresses first.
+	order := append([]*Finding(nil), items...)
+	score := func(f *Finding) int {
+		s := 0
+		if len(f.Sanctions) > 0 {
+			s += 4
+		}
+		if f.Role == "SEED" {
+			s += 2
+		}
+		if f.Role == "HUB_TERMINAL" {
+			s--
+		}
+		return s
+	}
+	sort.SliceStable(order, func(i, j int) bool { return score(order[i]) > score(order[j]) })
+	if len(order) > r.cfg.ChainabuseLimit {
+		order = order[:r.cfg.ChainabuseLimit]
+	}
+	r.log.Printf("[chainabuse] checking %d address(es)", len(order))
+	req := func(f *Finding) error {
+		u := ChainabuseAPI + "/reports?" + url.Values{"address": {f.Address}, "perPage": {"50"}}.Encode()
+		hreq, err := http.NewRequestWithContext(r.ctx, "GET", u, nil)
+		if err != nil {
+			return err
+		}
+		hreq.SetBasicAuth(r.cfg.ChainabuseKey, r.cfg.ChainabuseKey)
+		hreq.Header.Set("Accept", "application/json")
+		resp, err := r.hc.Do(hreq)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		if resp.StatusCode != 200 {
+			return fmt.Errorf("HTTP %d: %.120s", resp.StatusCode, body)
+		}
+		var list []struct {
+			ScamCategory string `json:"scamCategory"`
+		}
+		var wrap struct {
+			Reports []struct {
+				ScamCategory string `json:"scamCategory"`
+			} `json:"reports"`
+		}
+		if json.Unmarshal(body, &list) != nil {
+			if err := json.Unmarshal(body, &wrap); err != nil {
+				return err
+			}
+			list = append(list, wrap.Reports...)
+		}
+		a := &AbuseReports{Count: len(list)}
+		cats := map[string]bool{}
+		for _, x := range list {
+			if x.ScamCategory != "" && !cats[x.ScamCategory] {
+				cats[x.ScamCategory] = true
+				a.Categories = append(a.Categories, x.ScamCategory)
+			}
+		}
+		f.Chainabuse = a
+		return nil
+	}
+	for _, f := range order {
+		if err := req(f); err != nil {
+			f.Errors = append(f.Errors, "chainabuse: "+err.Error())
+			r.log.Errorf("  [chainabuse] %s: %v", f.Address, err)
+			if strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "403") {
+				return
+			}
+		}
+		r.pause()
+	}
+}
+
+// ---- flags and output --------------------------------------------------------
+
+var exchangeRe = regexp.MustCompile(`(?i)binance|coinbase|kraken|okx|okex|huobi|htx|bitfinex|bybit|kucoin|gate\.io|bitstamp|gemini|poloniex|bittrex|mercado bitcoin|foxbit|novadax|bitso|crypto\.com|upbit|bithumb|mexc|exchange`)
+
+func (r *runner) flag(f *Finding) {
+	add := func(s string) { f.Flags = append(f.Flags, s) }
+	if len(f.Sanctions) > 0 {
+		add("SANCTIONED")
+	}
+	if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
+		add("SCAM_REPORTS")
+	}
+	owner := f.Tag
+	if f.Owner != nil {
+		owner += " " + f.Owner.Name + " " + f.Owner.Category + " " + f.Owner.Label
+	}
+	if strings.TrimSpace(owner) != "" {
+		if exchangeRe.MatchString(owner) {
+			add("EXCHANGE")
+		} else {
+			add("NAMED")
+		}
+	}
+	if f.GitHub != nil && f.GitHub.Total > 0 {
+		add("GITHUB_MENTIONS")
+	}
+	if b := f.Balance; b != nil {
+		if b.IsContract {
+			add("CONTRACT")
+		}
+		high := (b.Unit == "BTC" && b.Amount > r.cfg.FlagBTC) || (b.Unit == "ETH" && b.Amount > r.cfg.FlagETH) || b.USDT > r.cfg.FlagUSDT
+		if high {
+			add("HIGH_BALANCE")
+		} else if b.Amount == 0 && b.USDT == 0 && (b.Received > 0 || b.TxCount > 0) {
+			add("EMPTIED")
+		}
+	}
+	if f.Role == "HUB_TERMINAL" {
+		add("HUB")
+	}
+}
+
+// Notable reports whether a finding deserves attention: EMPTIED, CONTRACT and
+// HUB describe most addresses in a crawl and are only context.
+func (f *Finding) Notable() bool {
+	for _, fl := range f.Flags {
+		switch fl {
+		case "SANCTIONED", "SCAM_REPORTS", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE":
+			return true
+		}
+	}
+	return false
+}
+
+// Summary is a one-line description for the viewer's label.
+func (f *Finding) Summary() string {
+	var p []string
+	if len(f.Sanctions) > 0 {
+		p = append(p, "OFAC SANCTIONED: "+f.Sanctions[0].Name)
+	}
+	if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
+		p = append(p, fmt.Sprintf("%d scam report(s)", f.Chainabuse.Count))
+	}
+	if f.Tag != "" {
+		p = append(p, f.Tag)
+	} else if f.Owner != nil && f.Owner.Name != "" {
+		p = append(p, f.Owner.Name)
+	} else if f.Owner != nil && f.Owner.Label != "" {
+		p = append(p, f.Owner.Label)
+	}
+	return strings.Join(p, " · ")
+}
+
+var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "osint_errors"}
+
+func (r *runner) write(items []*Finding) error {
+	var rows []*pycsv.Row
+	flagged := 0
+	for _, f := range items {
+		if f.Notable() {
+			flagged++
+		}
+		row := pycsv.NewRow()
+		set := func(k string, v pycsv.Value) { row.Set(k, v) }
+		set("address", f.Address)
+		set("chain", f.Chain)
+		set("label", f.Summary())
+		set("osint_flags", strings.Join(f.Flags, " "))
+		set("ofac_sanctioned", len(f.Sanctions) > 0)
+		var names, progs []string
+		for _, s := range f.Sanctions {
+			names = append(names, s.Name+" (SDN "+s.UID+")")
+			progs = append(progs, s.Programs...)
+		}
+		set("ofac_entity", strings.Join(names, "; "))
+		set("ofac_programs", strings.Join(progs, " "))
+		if b := f.Balance; b != nil {
+			set("balance", b.Amount)
+			set("balance_unit", b.Unit)
+			if b.Unit == "TRX" {
+				set("usdt_balance", b.USDT)
+			} else {
+				set("usdt_balance", "")
+			}
+			if b.Unit == "TRX" {
+				set("tx_count", "") // TronGrid's account record has no count
+			} else {
+				set("tx_count", b.TxCount)
+			}
+			set("is_contract", b.IsContract)
+		} else {
+			for _, k := range []string{"balance", "balance_unit", "usdt_balance", "tx_count", "is_contract"} {
+				set(k, "")
+			}
+		}
+		set("etherscan_tag", f.Tag)
+		if o := f.Owner; o != nil {
+			set("owner_name", o.Name)
+			set("owner_category", o.Category)
+			set("owner_label", o.Label)
+		} else {
+			set("owner_name", "")
+			set("owner_category", "")
+			set("owner_label", "")
+		}
+		if g := f.GitHub; g != nil {
+			set("github_mentions", int64(g.Total))
+			set("github_urls", strings.Join(g.URLs, " "))
+		} else {
+			set("github_mentions", "")
+			set("github_urls", "")
+		}
+		if c := f.Chainabuse; c != nil {
+			set("chainabuse_reports", int64(c.Count))
+			set("chainabuse_categories", strings.Join(c.Categories, " "))
+		} else {
+			set("chainabuse_reports", "")
+			set("chainabuse_categories", "")
+		}
+		set("osint_errors", strings.Join(f.Errors, "; "))
+		rows = append(rows, row)
+	}
+	if err := pycsv.WriteFile(r.cfg.Out, csvFields, rows); err != nil {
+		return err
+	}
+	sources := []string{}
+	for _, s := range []struct {
+		name string
+		on   bool
+	}{{"ofac", r.ofac != nil}, {"balance", !r.cfg.Skip["balance"]}, {"etherscan_tags", !r.cfg.Skip["tags"]}, {"cryptolabel", !r.cfg.Skip["cryptolabel"]}, {"github", r.cfg.GitHubToken != "" && !r.cfg.Skip["github"]}, {"chainabuse", r.cfg.ChainabuseKey != "" && !r.cfg.Skip["chainabuse"]}} {
+		if s.on {
+			sources = append(sources, s.name)
+		}
+	}
+	data, err := json.MarshalIndent(map[string]any{
+		"metadata": map[string]any{"run_at": time.Now().UTC().Format(time.RFC3339), "address_count": len(items), "sources": sources, "nodes_input": r.cfg.Nodes},
+		"results":  items,
+	}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(r.cfg.JSONOut, data, 0o644); err != nil {
+		return err
+	}
+	counts := map[string]int{}
+	for _, f := range items {
+		for _, fl := range f.Flags {
+			counts[fl]++
+		}
+	}
+	var parts []string
+	for _, k := range []string{"SANCTIONED", "SCAM_REPORTS", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE", "EMPTIED", "CONTRACT", "HUB"} {
+		if counts[k] > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", k, counts[k]))
+		}
+	}
+	r.log.Printf("\n[osint] %d address(es) looked up, %d worth a look; flags: %s", len(items), flagged, strings.Join(parts, ", "))
+	r.log.Printf("[osint] wrote %s and %s", r.cfg.Out, r.cfg.JSONOut)
+	return nil
+}

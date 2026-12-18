@@ -40,7 +40,7 @@ func main() {
 		return
 	}
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-		fmt.Println("usage: graph-viewer               open the app\n       graph-viewer eth [options]  crawl Ethereum (Etherscan)\n       graph-viewer btc [options]  crawl Bitcoin (Blockstream)\n       graph-viewer tron [options] crawl Tron: TRX and USDT (TronGrid)\n       graph-viewer verify FOLDER  check an audit log and its timestamps\n       graph-viewer stamp FOLDER   timestamp an audit log (OpenTimestamps / RFC 3161)\n       graph-viewer report FOLDER  chain-of-custody report in Portuguese\n       graph-viewer [--view-only] [FILE]  open FILE; --view-only locks the session against changes\n       graph-viewer --version")
+		fmt.Println("usage: graph-viewer               open the app\n       graph-viewer eth [options]  crawl Ethereum (Etherscan)\n       graph-viewer btc [options]  crawl Bitcoin (Blockstream)\n       graph-viewer tron [options] crawl Tron: TRX and USDT (TronGrid)\n       graph-viewer osint [options] OSINT on a crawl's addresses (sanctions, owners, balances…)\n       graph-viewer verify FOLDER  check an audit log and its timestamps\n       graph-viewer stamp FOLDER   timestamp an audit log (OpenTimestamps / RFC 3161)\n       graph-viewer report FOLDER  chain-of-custody report in Portuguese\n       graph-viewer [--view-only] [FILE]  open FILE; --view-only locks the session against changes\n       graph-viewer --version")
 		return
 	}
 	page, err := fs.Sub(assets, "frontend/dist")

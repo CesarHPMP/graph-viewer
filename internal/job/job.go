@@ -18,6 +18,7 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/btc"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/eth"
+	"github.com/CesarHPMP/graph-viewer/internal/osint"
 	"github.com/CesarHPMP/graph-viewer/internal/tron"
 	"github.com/CesarHPMP/graph-viewer/internal/tsa"
 )
@@ -34,10 +35,11 @@ type Job struct {
 	AuditDir  string
 	Evidence  bool
 	inputs    [][2]string // role, path
-	secret    string
+	secrets   []string
 	ethCfg    eth.Config
 	btcCfg    btc.Config
 	tronCfg   tron.Config
+	osintCfg  osint.Config
 	FinalHash string // after Run, the audit log's final hash
 	Stamp     audit.StampOptions
 	Stamped   *audit.StampResult // after Run, the timestamps obtained
@@ -51,13 +53,15 @@ func Options(chain string) []crawl.Opt {
 		return btc.Options
 	case "tron":
 		return tron.Options
+	case "osint":
+		return osint.Options
 	}
 	return eth.Options
 }
 
 // Prepare parses a crawl's options. prog names the command in messages.
 func Prepare(prog, chain string, args []string) (*Job, error) {
-	if chain != "eth" && chain != "btc" && chain != "tron" {
+	if chain != "eth" && chain != "btc" && chain != "tron" && chain != "osint" {
 		return nil, fmt.Errorf("unknown chain %q", chain)
 	}
 	a, err := crawl.Parse(prog+" "+chain, args, Options(chain))
@@ -73,11 +77,23 @@ func Prepare(prog, chain string, args []string) (*Job, error) {
 	if chain == "eth" {
 		j.ethCfg = eth.ConfigFrom(a)
 		c := j.ethCfg
-		j.Out, j.NodesOut, j.secret, label, rn, re = c.Out, c.NodesOut, c.APIKey, c.LabelCSV, c.ResumeFromNodes, c.ResumeFromEdges
+		j.Out, j.NodesOut, label, rn, re = c.Out, c.NodesOut, c.LabelCSV, c.ResumeFromNodes, c.ResumeFromEdges
+		j.secrets = []string{c.APIKey}
+	} else if chain == "osint" {
+		j.osintCfg = osint.ConfigFrom(a)
+		c := j.osintCfg
+		j.Out, j.NodesOut, j.secrets = c.Out, c.JSONOut, c.Secrets()
+		for _, n := range c.Nodes {
+			j.inputs = append(j.inputs, [2]string{"nodes", n})
+		}
+		if c.OFACFile != "" {
+			j.inputs = append(j.inputs, [2]string{"ofac list", c.OFACFile})
+		}
 	} else if chain == "tron" {
 		j.tronCfg = tron.ConfigFrom(a)
 		c := j.tronCfg
-		j.Out, j.NodesOut, j.secret, label = c.Out, c.NodesOut, c.APIKey, c.LabelCSV
+		j.Out, j.NodesOut, label = c.Out, c.NodesOut, c.LabelCSV
+		j.secrets = []string{c.APIKey}
 	} else {
 		j.btcCfg = btc.ConfigFrom(a)
 		c := j.btcCfg
@@ -97,7 +113,7 @@ func (j *Job) Run(ctx context.Context, log crawl.Log) error {
 	if j.AuditDir == "" {
 		return j.run(ctx, log)
 	}
-	al, err := audit.Create(j.AuditDir, []string{j.secret}, j.Evidence)
+	al, err := audit.Create(j.AuditDir, j.secrets, j.Evidence)
 	if err != nil {
 		return err
 	}
@@ -126,6 +142,8 @@ func (j *Job) Run(ctx context.Context, log crawl.Log) error {
 		j.ethCfg.Transport = al.Transport(j.ethCfg.Transport)
 	} else if j.Chain == "tron" {
 		j.tronCfg.Transport = al.Transport(j.tronCfg.Transport)
+	} else if j.Chain == "osint" {
+		j.osintCfg.Transport = al.Transport(j.osintCfg.Transport)
 	} else {
 		j.btcCfg.Transport = al.Transport(j.btcCfg.Transport)
 	}
@@ -133,7 +151,11 @@ func (j *Job) Run(ctx context.Context, log crawl.Log) error {
 	runErr := j.run(ctx, crawl.Log{Out: ow, Err: ew})
 	audit.FlushWriter(ow)
 	audit.FlushWriter(ew)
-	for _, o := range [][2]string{{"edges", j.Out}, {"nodes", j.NodesOut}, {"unfinished", j.NodesOut + ".unfinished"}} {
+	outs := [][2]string{{"edges", j.Out}, {"nodes", j.NodesOut}, {"unfinished", j.NodesOut + ".unfinished"}, {"clusters", btc.ClustersPath(j.NodesOut)}}
+	if j.Chain == "osint" {
+		outs = [][2]string{{"osint csv", j.Out}, {"osint json", j.NodesOut}}
+	}
+	for _, o := range outs {
 		if st, err := os.Stat(o[1]); err == nil && !st.ModTime().Before(began.Add(-time.Second)) {
 			if err := al.File("output", o[0], abs(o[1])); err != nil && runErr == nil {
 				runErr = err
@@ -171,6 +193,8 @@ func (j *Job) run(ctx context.Context, log crawl.Log) error {
 		return eth.Run(ctx, j.ethCfg, log)
 	case "tron":
 		return tron.Run(ctx, j.tronCfg, log)
+	case "osint":
+		return osint.Run(ctx, j.osintCfg, log)
 	}
 	return btc.Run(ctx, j.btcCfg, log)
 }

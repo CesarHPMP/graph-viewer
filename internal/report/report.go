@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
+	"github.com/CesarHPMP/graph-viewer/internal/osint"
 )
 
 // Case holds the details the examiner gives; all optional.
@@ -45,7 +46,50 @@ func Build(ctx context.Context, dir string, c Case, online bool, version string)
 	if err != nil {
 		return "", r, err
 	}
-	return render(r, entries, c, version, time.Now().UTC()), r, nil
+	return render(r, entries, c, version, time.Now().UTC(), loadOSINT(dir)), r, nil
+}
+
+// osintRow is one notable OSINT finding for the report.
+type osintRow struct{ Address, Chain, Flags, Detail string }
+
+// loadOSINT reads an OSINT run's findings (osint.json next to the log), if
+// this folder is one, keeping the addresses worth a look.
+func loadOSINT(dir string) []osintRow {
+	data, err := os.ReadFile(filepath.Join(dir, "osint.json"))
+	if err != nil {
+		return nil
+	}
+	var d struct{ Results []*osint.Finding }
+	if json.Unmarshal(data, &d) != nil {
+		return nil
+	}
+	var out []osintRow
+	for _, f := range d.Results {
+		if !f.Notable() {
+			continue
+		}
+		var det []string
+		for _, s := range f.Sanctions {
+			det = append(det, "Lista SDN/OFAC: "+s.Name+" (programas "+strings.Join(s.Programs, ", ")+")")
+		}
+		if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
+			det = append(det, fmt.Sprintf("Chainabuse: %d denúncia(s) %s", f.Chainabuse.Count, strings.Join(f.Chainabuse.Categories, ", ")))
+		}
+		if f.Tag != "" {
+			det = append(det, "Etiqueta pública no Etherscan: "+f.Tag)
+		}
+		if f.Owner != nil {
+			det = append(det, "CryptoLabel: "+strings.TrimSpace(f.Owner.Name+" "+f.Owner.Label))
+		}
+		if f.GitHub != nil && f.GitHub.Total > 0 {
+			det = append(det, fmt.Sprintf("GitHub: citado em %d arquivo(s) de código público", f.GitHub.Total))
+		}
+		if b := f.Balance; b != nil {
+			det = append(det, fmt.Sprintf("Saldo na consulta: %g %s", b.Amount, b.Unit))
+		}
+		out = append(out, osintRow{f.Address, f.Chain, strings.Join(f.Flags, " "), strings.Join(det, "; ")})
+	}
+	return out
 }
 
 func readEntries(path string) ([]audit.Entry, error) {
@@ -147,7 +191,7 @@ func str(v any) string {
 
 var h = html.EscapeString
 
-func render(r audit.Report, es []audit.Entry, c Case, version string, now time.Time) string {
+func render(r audit.Report, es []audit.Entry, c Case, version string, now time.Time, osintRows ...[]osintRow) string {
 	f := gather(es)
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
@@ -284,6 +328,16 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 				sum = "ausente: " + str(e.Data["missing"])
 			}
 			w(`<tr><td>%d</td><td>%s</td><td><code>%s</code></td><td>%s</td><td class="hash">%s</td></tr>`, e.Seq, h(kind), h(name), size(num(e.Data["bytes"])), h(sum))
+		}
+		w(`</table>`)
+	}
+
+	if len(osintRows) > 0 && len(osintRows[0]) > 0 {
+		w(`<h2>5-A. Achados de fontes abertas (OSINT)</h2>
+<p class="small">Endereços com achados relevantes. As fontes são públicas e as respostas brutas estão preservadas como evidência e registradas acima. Associações de titularidade (CryptoLabel, Etherscan) são indícios de terceiros e devem ser confirmadas por outros meios; a correspondência na lista SDN da OFAC é exata.</p>
+<table><tr><th>Endereço</th><th>Rede</th><th>Sinalizações</th><th>Achados</th></tr>`)
+		for _, o := range osintRows[0] {
+			w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(o.Address), h(o.Chain), h(o.Flags), h(o.Detail))
 		}
 		w(`</table>`)
 	}

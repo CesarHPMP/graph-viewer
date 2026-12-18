@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,7 +55,7 @@ func (a *App) RunsDir() (string, error) {
 
 // NewRunDir creates a fresh folder for one crawl and returns its path.
 func (a *App) NewRunDir(chain string) (string, error) {
-	if chain != "eth" && chain != "btc" && chain != "tron" {
+	if chain != "eth" && chain != "btc" && chain != "tron" && chain != "osint" {
 		return "", fmt.Errorf("unknown chain %q", chain)
 	}
 	base, err := a.RunsDir()
@@ -210,10 +211,20 @@ func (a *App) StartCrawl(chain string, args []string, apiKey string) error {
 	if a.cancel != nil {
 		return errors.New("a crawl is already running")
 	}
+	// apiKey may hold several keys, one per line, for __KEY__, __KEY2__, …
+	keys := strings.Split(apiKey, "\n")
 	argv := make([]string, len(args))
 	for i, s := range args {
-		if s == "__KEY__" {
-			s = apiKey
+		if strings.HasPrefix(s, "__KEY") && strings.HasSuffix(s, "__") {
+			n := 1
+			if v := strings.TrimSuffix(strings.TrimPrefix(s, "__KEY"), "__"); v != "" {
+				n, _ = strconv.Atoi(v)
+			}
+			if n >= 1 && n <= len(keys) {
+				s = keys[n-1]
+			} else {
+				s = ""
+			}
 		}
 		argv[i] = s
 	}
@@ -238,7 +249,10 @@ func (a *App) StartCrawl(chain string, args []string, apiKey string) error {
 		case errors.Is(err, context.Canceled):
 			d.Stopped = true
 		case err != nil:
-			d.Error = strings.ReplaceAll(err.Error(), apiKeyOr(apiKey), "***")
+			d.Error = err.Error()
+			for _, k := range keys {
+				d.Error = strings.ReplaceAll(d.Error, apiKeyOr(k), "***")
+			}
 		}
 		a.mu.Lock()
 		a.cancel = nil

@@ -179,6 +179,38 @@ If you tick **Remember the key**, your Etherscan or TronGrid key is stored
 only in the app's local storage on your computer. It's never written to logs or result
 files.
 
+## OSINT
+
+`graph-viewer osint --nodes NODES.csv ...`, or the **OSINT** button (whole
+graph) and the **OSINT** action on an entity, look up what is publicly known
+about Bitcoin, Ethereum and Tron addresses:
+
+| Source | What | Needs |
+| --- | --- | --- |
+| OFAC SDN list | Exact match against every "Digital Currency Address" on the US Treasury's sanctions list (downloaded once per run; `--ofac-file` to use a saved copy) | nothing |
+| Balances | Current balance and activity: Esplora (Bitcoin), Etherscan (Ethereum), TronGrid (Tron, TRX and USDT) | Etherscan key for Ethereum |
+| Etherscan name tags | The public name tag shown on the address page (best effort: Etherscan often refuses automated page requests, then the run stops asking) | nothing |
+| CryptoLabel | Known owners (exchanges, services) | nothing (1,000 a day) |
+| GitHub | The address in public code (`--github-token`; about 10 searches a minute) | token |
+| Chainabuse | Scam reports (`--chainabuse-key`; the free key allows 10 calls a month, so `--chainabuse-limit` picks sanctioned and seed addresses first) | key |
+
+Each address gets flags: `SANCTIONED`, `SCAM_REPORTS`, `EXCHANGE`, `NAMED`,
+`GITHUB_MENTIONS` and `HIGH_BALANCE` mark it as worth a look; `EMPTIED`,
+`CONTRACT` and `HUB` are context. Results go to `osint.csv` (one row per
+address, which the viewer adds to the entities as properties and a label such
+as "OFAC SANCTIONED: …") and `osint.json`. In the app, findings can be undone
+like any edit, and a search for a flag finds the entities that have it.
+
+Like a crawl, `--audit` records every lookup with its raw response, and the
+app timestamps the run. The chain-of-custody report of an OSINT run lists the
+notable findings. Every source except OFAC learns which addresses were looked
+up.
+
+This replaces `osint_addresses.py`. Two differences: that script's OFAC check
+read `sdn_advanced.xml` looking for elements that file doesn't have, so it
+never matched anything; and its Telegram source can't work, since a bot can't
+read another bot's replies, so it is gone.
+
 ## Audit trail
 
 Graph Viewer keeps a tamper-evident record of how a graph came to be, so a
@@ -325,6 +357,7 @@ in `frontend/dist/vendor`.
 | `internal/ots`, `internal/tsa` | OpenTimestamps proofs and RFC 3161 timestamps |
 | `internal/report` | Chain-of-custody report (Portuguese) |
 | `internal/labels` | Known-owner lookups (CryptoLabel) |
+| `internal/osint` | OSINT on addresses (OFAC, balances, tags, GitHub, Chainabuse) |
 | `internal/pycsv` | CSV and number formatting identical to Python's `csv` module |
 | `internal/mockchain` | Made-up Bitcoin and Ethereum histories served over HTTP for tests |
 | `internal/parity` | Checks the Go crawlers against the Python originals, byte for byte |

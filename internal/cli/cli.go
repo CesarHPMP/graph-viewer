@@ -18,6 +18,7 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/btc"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/job"
+	"github.com/CesarHPMP/graph-viewer/internal/osint"
 	"github.com/CesarHPMP/graph-viewer/internal/report"
 )
 
@@ -32,7 +33,7 @@ func IsCrawlCommand(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "eth", "btc", "tron", "verify", "stamp", "report":
+	case "eth", "btc", "tron", "osint", "verify", "stamp", "report":
 		return true
 	}
 	return false
@@ -41,7 +42,7 @@ func IsCrawlCommand(args []string) bool {
 // Main runs "eth ...", "btc ..." or "verify ..." and returns the exit code.
 func Main(prog string, args []string, stdout, stderr io.Writer) int {
 	if !IsCrawlCommand(args) {
-		fmt.Fprintf(stderr, "usage: %s eth|btc|tron [options]   (add --help for the options)\n       %s verify FOLDER   (check an audit log)\n       %s stamp FOLDER    (timestamp an audit log)\n", prog, prog, prog)
+		fmt.Fprintf(stderr, "usage: %s eth|btc|tron|osint [options]   (add --help for the options)\n       %s verify FOLDER   (check an audit log)\n       %s stamp FOLDER    (timestamp an audit log)\n", prog, prog, prog)
 		return 2
 	}
 	switch args[0] {
@@ -62,6 +63,8 @@ func Main(prog string, args []string, stdout, stderr io.Writer) int {
 		desc = btcDesc
 	case "tron":
 		desc = tronDesc
+	case "osint":
+		desc = osint.Desc
 	}
 	j, err := job.Prepare(prog, args[0], args[1:])
 	if errors.Is(err, crawl.ErrHelp) {

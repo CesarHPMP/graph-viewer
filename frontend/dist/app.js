@@ -62,9 +62,10 @@ function explorerLink(d) {
   if (/^0x[0-9a-f]{64}$/i.test(v)) return ['Etherscan', 'https://etherscan.io/tx/' + v];
   if (/^[0-9a-f]{64}$/i.test(v)) return ['mempool.space', 'https://mempool.space/tx/' + v];
   if (/^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(v)) return ['mempool.space', 'https://mempool.space/address/' + v];
+  if (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(v)) return ['Tronscan', 'https://tronscan.org/#/address/' + v];
   return null;
 }
-const chainOf = (v) => (/^0x[0-9a-f]{40}$/i.test(v) ? 'eth' : /^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(v) || /^[0-9a-f]{64}$/i.test(v) ? 'btc' : null);
+const chainOf = (v) => (/^0x[0-9a-f]{40}$/i.test(v) ? 'eth' : /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(v) ? 'tron' : /^(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62}$/.test(v) || /^[0-9a-f]{64}$/i.test(v) ? 'btc' : null);
 
 // ---------- worker parsing (Maltego / GraphML / JSON) ----------
 let worker = null;
@@ -1078,7 +1079,7 @@ function renderDetails(k, editing) {
       <button class="btn sm" id="zoomV">Zoom to</button>
       <button class="btn sm" id="pinV" aria-pressed="${a.fixed ? 'true' : 'false'}" title="Pinned entities stay put when you run a layout">${a.fixed ? 'Unpin' : 'Pin'}</button>
       ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k) ? 'Show ' + fmt(bundles.get(k)) + ' bundled' : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
-      ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button>` : ''}
+      ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV" title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
       ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}
       <button class="btn sm danger edit" id="delV">Delete</button>
     </div>
@@ -1095,7 +1096,7 @@ function renderDetails(k, editing) {
   $('zoomV').onclick = () => goTo(k);
   $('pinV').onclick = () => { setPinned(k, !graph.getNodeAttribute(k, 'fixed')); renderDetails(k); };
   if ($('bundleV')) $('bundleV').onclick = () => { if (bundles.has(k)) { expandedHubs.add(k); forcedHubs.delete(k); } else { forcedHubs.add(k); expandedHubs.delete(k); } applyFilters(); renderDetails(k); };
-  if (chain) $('crawlV').onclick = () => openCrawler(chain, n.label);
+  if (chain) { $('crawlV').onclick = () => openCrawler(chain, n.label); $('osintV').onclick = () => openOsint([k]); }
   $('copyV').onclick = async (ev) => { try { await navigator.clipboard.writeText(n.label); ev.target.textContent = 'Copied'; } catch { ev.target.textContent = 'Blocked'; } setTimeout(() => (ev.target.textContent = 'Copy'), 1400); };
   $('delV').onclick = (ev) => { if (ev.target.dataset.armed) deleteNode(k); else { ev.target.dataset.armed = '1'; ev.target.textContent = 'Click to confirm'; } };
   D.querySelectorAll('.nb').forEach((b) => { b.onclick = () => select(b.dataset.k, true); b.onmouseenter = () => { hovered = b.dataset.k; setFocus(); }; b.onmouseleave = () => { hovered = null; setFocus(); }; });
@@ -1498,7 +1499,8 @@ $('dCrawl').addEventListener('change', updateCmd);
 $('cCopy').onclick = async (ev) => { ev.preventDefault(); try { await navigator.clipboard.writeText($('cCmd').textContent); ev.target.textContent = 'Copied'; } catch { ev.target.textContent = 'Copy blocked'; } };
 $('cCopyLabels').onclick = async (ev) => { ev.preventDefault(); if (!graph) return; try { await navigator.clipboard.writeText(labelsCsv()); ev.target.textContent = 'Copied labels.csv'; } catch { ev.target.textContent = 'Copy blocked'; } };
 $('cClose').onclick = (ev) => { ev.preventDefault(); $('dCrawl').close(); };
-function log(t) { const l = $('cLog'); l.style.display = ''; l.textContent += t; if (l.textContent.length > 60000) l.textContent = l.textContent.slice(-50000); l.scrollTop = l.scrollHeight; }
+let logTarget = 'cLog';
+function log(t) { const l = $(logTarget); l.style.display = ''; l.textContent += t; if (l.textContent.length > 60000) l.textContent = l.textContent.slice(-50000); l.scrollTop = l.scrollHeight; }
 
 // The crawlers are built into the app (Go). StartCrawl runs one in the
 // background, streams its output as "crawl:log" events and ends with "crawl:done".
@@ -1675,4 +1677,102 @@ document.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { $('sid
 $('undo').disabled = true;
 setLayoutButton('');
 initCapabilities().then((opened) => { if (!opened) restore().then((ok) => { if (!ok && SAMPLES.length) openSample(SAMPLES[0]); }); });
+
+
+// ---- OSINT ------------------------------------------------------------------
+// Runs "graph-viewer osint" on the graph's addresses (or the chosen ones) and
+// adds what it finds to the entities: flags and findings as properties, and a
+// label such as "OFAC SANCTIONED: …" or the owner's name.
+let osintKeys = null;
+function osintTargets() {
+  const ks = osintKeys || graph.nodes();
+  // addresses only: a 64-character hex value is a transaction
+  return ks.filter((k) => { if (!graph.hasNode(k)) return false; const v = graph.getNodeAttribute(k, 'd').label; return chainOf(v) && !/^[0-9a-f]{64}$/i.test(v); });
+}
+function openOsint(keys) {
+  if (blocked('run OSINT')) return;
+  if (!graph || !graph.order) { toast('Open or crawl a graph first'); return; }
+  if (!GV.native) { toast('OSINT runs in the desktop app'); return; }
+  osintKeys = keys || null;
+  const n = osintTargets().length;
+  $('oScope').textContent = keys ? (n === 1 ? 'Looking up ' + graph.getNodeAttribute(keys[0], 'd').label + '.' : 'Looking up ' + fmt(n) + ' selected addresses.') : 'Looking up the ' + fmt(n) + ' Bitcoin, Ethereum and Tron addresses in this graph.';
+  for (const [id, k] of [['oEth', 'ethKey'], ['oTron', 'tronKey'], ['oGh', 'ghToken'], ['oCa', 'caKey']]) if (!$(id).value) $(id).value = store.get(k, '');
+  $('oRemember').checked = !!(store.get('ghToken', '') || store.get('caKey', ''));
+  $('osintBtn').disabled = false;
+  $('dOsint').showModal();
+}
+$('osintBtn').onclick = () => openOsint(null);
+$('oClose').onclick = (ev) => { ev.preventDefault(); $('dOsint').close(); };
+$('oRun').onclick = async (ev) => {
+  ev.preventDefault();
+  if (proc) { GV.app.StopCrawl(); return; }
+  const targets = osintTargets();
+  if (!targets.length) { toast('No Bitcoin, Ethereum or Tron addresses to look up'); return; }
+  const v = (id) => $(id).value.trim();
+  if ($('oRemember').checked) { store.set('ghToken', v('oGh')); store.set('caKey', v('oCa')); if (v('oEth')) store.set('ethKey', v('oEth')); if (v('oTron')) store.set('tronKey', v('oTron')); }
+  else { store.set('ghToken', ''); store.set('caKey', ''); }
+  logTarget = 'oLog'; $('oLog').textContent = '';
+  const setRun = (on) => { $('oRun').textContent = on ? 'Stop' : 'Run OSINT'; $('oRun').classList.toggle('danger', on); };
+  try {
+    const dir = await GV.app.NewRunDir('osint');
+    const rows = ['address,role'];
+    for (const k of targets) { const d = graph.getNodeAttribute(k, 'd'); rows.push(csvCell(d.label) + ',' + csvCell(d.type)); }
+    await GV.app.WriteTextFile(dir + '/addresses.csv', rows.join('\n') + '\n');
+    const A = ['--nodes', dir + '/addresses.csv', '--out', dir + '/osint.csv', '--limit', v('oLimit') || '300', '--chainabuse-limit', v('oCaLimit') || '5'];
+    const keys = [];
+    const key = (flag, val) => { if (val) { keys.push(val); A.push(flag, '__KEY' + (keys.length > 1 ? keys.length : '') + '__'); } };
+    key('--etherscan-key', v('oEth')); key('--trongrid-key', v('oTron')); key('--github-token', v('oGh')); key('--chainabuse-key', v('oCa'));
+    const skip = [];
+    if (!$('oOfac').checked) skip.push('ofac');
+    if (!$('oBal').checked) skip.push('balance');
+    if (!$('oNames').checked) skip.push('cryptolabel', 'tags');
+    if (skip.length) A.push('--skip', ...skip);
+    if (store.get('btcSrc', 'blockstream') !== 'blockstream') A.push('--api-base', store.get('btcSrc', 'blockstream'));
+    A.push('--audit', dir);
+    const ts = stampSettings(); if (ts.ots) A.push('--ots'); if (ts.tsa) A.push('--tsa', ts.tsa);
+    const shown = A.map((a) => (/^__KEY\d*__$/.test(a) ? '***' : shq(a)));
+    step('osint started', { run_folder: dir, addresses: targets.length, args: shown });
+    log('$ graph-viewer osint ' + shown.join(' ') + '\n\n');
+    setRun(true); proc = true;
+    crawlEnd = async (d) => {
+      crawlEnd = null; proc = null; setRun(false);
+      log('\n' + (d.stopped ? 'Stopped.' : d.error ? 'Failed: ' + d.error : 'Finished.') + (d.have ? ' Adding the findings to the graph…\n' : ' No output file was written.\n'));
+      logTarget = 'cLog';
+      if (!d.have) return;
+      let text = ''; try { text = await GV.app.ReadTextFile(d.edges); } catch (e) { log(String(e)); return; }
+      const n = applyOsint(R.parseCsv(text));
+      step('osint loaded', { run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', results_file: d.edges, entities_updated: n.updated, flagged: n.flagged, stopped: !!d.stopped });
+      toast(`OSINT: ${fmt(n.flagged)} flagged of ${fmt(n.updated)} looked up` + (n.sanctioned ? ` · ${fmt(n.sanctioned)} SANCTIONED` : ''));
+      if (selected) renderDetails(selected);
+    };
+    await GV.app.StartCrawl('osint', A, keys.join('\n'));
+  } catch (e) { log('\n' + (e.message || e) + '\n'); setRun(false); proc = null; crawlEnd = null; logTarget = 'cLog'; }
+};
+function applyOsint(rows) {
+  if (rows.length < 2) return { updated: 0, flagged: 0, sanctioned: 0 };
+  const H = rows[0], col = (h) => H.indexOf(h);
+  const byValue = new Map();
+  graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
+  const keep = ['osint_flags', 'ofac_entity', 'ofac_programs', 'balance', 'balance_unit', 'usdt_balance', 'tx_count', 'is_contract', 'etherscan_tag', 'owner_name', 'owner_category', 'owner_label', 'github_mentions', 'github_urls', 'chainabuse_reports', 'chainabuse_categories', 'osint_errors'];
+  let updated = 0, flagged = 0, sanctioned = 0;
+  const before = [];
+  for (let r = 1; r < rows.length; r++) {
+    const row = rows[r], k = byValue.get(String(row[col('address')] || '').toLowerCase());
+    if (!k) continue;
+    const d = graph.getNodeAttribute(k, 'd');
+    before.push([k, JSON.parse(JSON.stringify(d))]);
+    updated++;
+    const props = d.props.filter((p) => !keep.includes(p[2] || p[0]));
+    for (const h of keep) { const v = row[col(h)]; if (v !== undefined && v !== '' && v !== 'False' && !(h === 'balance_unit')) props.push([h === 'balance' ? 'balance (' + (row[col('balance_unit')] || '') + ')' : h, v, h]); }
+    d.props = props;
+    const flags = row[col('osint_flags')] || '', label = row[col('label')] || '';
+    if (/SANCTIONED|SCAM_REPORTS|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
+    if (/SANCTIONED/.test(flags)) { sanctioned++; if (!/OFAC/.test(d.notes || '')) d.notes = label + (d.notes ? ' · ' + d.notes : ''); }
+    else if (label && !d.notes) d.notes = label;
+  }
+  searchIndex = null;
+  pushUndo('OSINT findings', () => { for (const [k, d] of before) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
+  applyFilters(); refresh(); scheduleSave();
+  return { updated, flagged, sanctioned };
+}
 }

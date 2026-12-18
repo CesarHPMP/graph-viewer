@@ -449,8 +449,8 @@
         // --lookup-labels: show the known owner as the entity's name.
         const H = header.map(lc), en = H.indexOf('entity_name'), el = H.indexOf('entity_label'), ec = H.indexOf('entity_category');
         const owner = (en >= 0 && rows[r][en]) || (el >= 0 && rows[r][el]) || '';
-        if (owner) n.label = owner + ' · ' + short(id);
-        if (owner && ec >= 0 && rows[r][ec] && !/^unknown$/i.test(rows[r][ec]) && !n.csvLabel) n.csvLabel = rows[r][ec] + (el >= 0 && rows[r][el] && rows[r][el] !== owner ? ': ' + rows[r][el] : '');
+        // (the entity keeps its address as its value; the owner is its label)
+        if (owner && !n.csvLabel) n.csvLabel = owner + (el >= 0 && rows[r][el] && rows[r][el] !== owner ? ' (' + rows[r][el] + ')' : '');
         header.forEach((h, i) => { if (i !== m.id && i !== m.label && rows[r][i] !== '' && rows[r][i] !== undefined) n.props.push([h, rows[r][i], h]); });
       }
     }
