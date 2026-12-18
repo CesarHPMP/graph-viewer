@@ -417,7 +417,11 @@
   // "1,234.5" or, with decimalComma, "1.234,56": drop the thousands separator.
   function parseNumber(v, decimalComma) {
     const s = String(v ?? '').trim();
-    const n = decimalComma && s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    // A comma is a decimal mark in semicolon files, and anywhere it can't be a
+    // thousands separator ("0,5", "12,34"); "1,234" stays one thousand two hundred.
+    const thousands = /^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s);
+    const decimal = decimalComma ? s.includes(',') : /^-?\d+,\d+$/.test(s) && !thousands;
+    const n = decimal ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
     return parseFloat(n) || 0;
   }
 

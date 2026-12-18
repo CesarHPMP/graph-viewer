@@ -1,0 +1,613 @@
+// Tool panels of the viewer: OSINT, tag library, watched addresses, saved
+// traces, offline mode, reviewer sign-off and following bridges. Loaded after
+// app.js, whose top-level names it shares; it also starts the app.
+
+// ---- OSINT ------------------------------------------------------------------
+// Runs "graph-viewer osint" on the graph's addresses (or the chosen ones) and
+// adds what it finds to the entities: flags and findings as properties, and a
+// label such as "OFAC SANCTIONED: …" or the owner's name.
+let osintKeys = null;
+function osintTargets() {
+  const ks = osintKeys || graph.nodes();
+  // addresses, and transaction hashes (searched for mentions only)
+  return ks.filter((k) => { if (!graph.hasNode(k)) return false; const v = graph.getNodeAttribute(k, 'd').label; return chainOf(v) || /^0x[0-9a-f]{64}$/i.test(v); });
+}
+function openOsint(keys) {
+  if (blocked('run OSINT')) return;
+  if (!graph || !graph.order) { toast('Open or crawl a graph first'); return; }
+  if (!GV.native) { toast('OSINT runs in the desktop app'); return; }
+  osintKeys = keys || null;
+  const n = osintTargets().length;
+  if (!keys) $('oScope').textContent = 'Looking up the ' + fmt(n) + ' Bitcoin, Ethereum and Tron addresses in this graph.';
+  else if (n === 1) $('oScope').textContent = 'Looking up ' + graph.getNodeAttribute(keys[0], 'd').label + '.';
+  else $('oScope').textContent = 'Looking up ' + fmt(n) + ' selected addresses.';
+  for (const [id, k] of [['oEth', 'ethKey'], ['oTron', 'tronKey'], ['oGh', 'ghToken'], ['oCa', 'caKey']]) if (!$(id).value) $(id).value = store.get(k, '');
+  $('oRemember').checked = !!(store.get('ghToken', '') || store.get('caKey', ''));
+  $('osintBtn').disabled = false;
+  $('dOsint').showModal();
+}
+$('osintBtn').onclick = () => openOsint(null);
+$('oClose').onclick = (ev) => { ev.preventDefault(); $('dOsint').close(); };
+$('oRun').onclick = async (ev) => {
+  ev.preventDefault();
+  if (proc) { GV.app.StopCrawl(); return; }
+  const targets = osintTargets();
+  if (!targets.length) { toast('No Bitcoin, Ethereum or Tron addresses to look up'); return; }
+  const v = (id) => $(id).value.trim();
+  if ($('oRemember').checked) { store.set('ghToken', v('oGh')); store.set('caKey', v('oCa')); if (v('oEth')) store.set('ethKey', v('oEth')); if (v('oTron')) store.set('tronKey', v('oTron')); }
+  else { store.set('ghToken', ''); store.set('caKey', ''); }
+  logTarget = 'oLog'; $('oLog').textContent = '';
+  const setRun = (on) => { $('oRun').textContent = on ? 'Stop' : 'Run OSINT'; $('oRun').classList.toggle('danger', on); };
+  try {
+    const dir = await GV.app.NewRunDir('osint');
+    const rows = ['address,role'];
+    for (const k of targets) { const d = graph.getNodeAttribute(k, 'd'); rows.push(csvCell(d.label) + ',' + csvCell(d.type)); }
+    await GV.app.WriteTextFile(dir + '/addresses.csv', rows.join('\n') + '\n');
+    const A = ['--nodes', dir + '/addresses.csv', '--out', dir + '/osint.csv', '--limit', v('oLimit') || '300', '--chainabuse-limit', v('oCaLimit') || '5'];
+    const keys = [];
+    const key = (flag, val) => { if (val) { keys.push(val); A.push(flag, '__KEY' + (keys.length > 1 ? keys.length : '') + '__'); } };
+    key('--etherscan-key', v('oEth')); key('--trongrid-key', v('oTron')); key('--github-token', v('oGh')); key('--chainabuse-key', v('oCa'));
+    const skip = [];
+    if (!$('oOfac').checked) skip.push('ofac');
+    if (!$('oBal').checked) skip.push('balance');
+    if (!$('oNames').checked) skip.push('cryptolabel', 'tags');
+    if (!$('oLib').checked) skip.push('library');
+    if (offline) { for (const x of ['balance', 'cryptolabel', 'tags', 'mentions', 'github', 'chainabuse']) if (!skip.includes(x)) skip.push(x); }
+    if (skip.length) A.push('--skip', ...skip);
+    if (store.get('btcSrc', 'blockstream') !== 'blockstream') A.push('--api-base', btcSource(store.get('btcSrc', 'blockstream')));
+    if (store.get('reuse', '')) A.push('--reuse', store.get('reuse', ''));
+    A.push('--audit', dir);
+    const ts = stampSettings(); if (ts.ots && !offline) A.push('--ots'); if (ts.tsa && !offline) A.push('--tsa', ts.tsa);
+    if (offline) log('Offline: only the tag library and the saved copy of the OFAC list are used.\n');
+    const shown = A.map((a) => (/^__KEY\d*__$/.test(a) ? '***' : shq(a)));
+    step('osint started', { run_folder: dir, addresses: targets.length, args: shown });
+    log('$ graph-viewer osint ' + shown.join(' ') + '\n\n');
+    setRun(true); proc = true;
+    crawlEnd = async (d) => {
+      crawlEnd = null; proc = null; setRun(false);
+      log('\n' + (d.stopped ? 'Stopped.' : d.error ? 'Failed: ' + d.error : 'Finished.') + (d.have ? ' Adding the findings to the graph…\n' : ' No output file was written.\n'));
+      logTarget = 'cLog';
+      if (!d.have) return;
+      let text = ''; try { text = await GV.app.ReadTextFile(d.edges); } catch (e) { log(String(e)); return; }
+      const n = applyOsint(R.parseCsv(text));
+      step('osint loaded', {
+        run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', results_file: d.edges,
+        entities_updated: n.updated, flagged: n.flagged, stopped: !!d.stopped,
+      });
+      toast(`OSINT: ${fmt(n.flagged)} flagged of ${fmt(n.updated)} looked up` + (n.sanctioned ? ` · ${fmt(n.sanctioned)} SANCTIONED` : ''));
+      if (selected) renderDetails(selected);
+    };
+    await GV.app.StartCrawl('osint', A, keys.join('\n'));
+  } catch (e) { log('\n' + (e.message || e) + '\n'); setRun(false); proc = null; crawlEnd = null; logTarget = 'cLog'; }
+};
+function applyOsint(rows) {
+  if (rows.length < 2) return { updated: 0, flagged: 0, sanctioned: 0 };
+  const H = rows[0], col = (h) => H.indexOf(h);
+  const byValue = new Map();
+  graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
+  const keep = [
+    'osint_flags', 'ofac_entity', 'ofac_programs', 'balance', 'balance_unit', 'usdt_balance', 'tx_count', 'is_contract',
+    'etherscan_tag', 'owner_name', 'owner_category', 'owner_label', 'github_mentions', 'github_urls',
+    'chainabuse_reports', 'chainabuse_categories', 'mentions', 'mention_sources', 'mention_links',
+    'tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod', 'osint_errors',
+  ];
+  let updated = 0, flagged = 0, sanctioned = 0;
+  const before = [];
+  for (let r = 1; r < rows.length; r++) {
+    const row = rows[r], k = byValue.get(String(row[col('address')] || '').toLowerCase());
+    if (!k) continue;
+    const d = graph.getNodeAttribute(k, 'd');
+    before.push([k, JSON.parse(JSON.stringify(d))]);
+    updated++;
+    const props = d.props.filter((p) => !keep.includes(p[2] || p[0]));
+    for (const h of keep) {
+      const v = row[col(h)];
+      if (v === undefined || v === '' || v === 'False' || h === 'balance_unit') continue;
+      props.push([h === 'balance' ? 'balance (' + (row[col('balance_unit')] || '') + ')' : h, v, h]);
+    }
+    d.props = props;
+    const flags = row[col('osint_flags')] || '', label = row[col('label')] || '';
+    if (/SANCTIONED|SCAM_REPORTS|ABUSE|MIXER|DEFI|MENTIONED|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
+    if (/SANCTIONED/.test(flags)) { sanctioned++; if (!/OFAC/.test(d.notes || '')) d.notes = label + (d.notes ? ' · ' + d.notes : ''); }
+    else if (label && !d.notes) d.notes = label;
+  }
+  searchIndex = null;
+  pushUndo('OSINT findings', () => { for (const [k, d] of before) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
+  applyFilters(); refresh(); scheduleSave();
+  return { updated, flagged, sanctioned };
+}
+// ---------- tag library ----------
+// Who an address belongs to, from the local library of TagPacks. Matching
+// happens in the desktop app; nothing is sent anywhere.
+let tagMatches = new Map(), depositGuesses = new Map();
+// The exchange an entity belongs to, from library tags or OSINT owner data.
+function exchangeOf(k) {
+  const d = graph.getNodeAttribute(k, 'd');
+  const ts = tagMatches.get(d.label) || [];
+  const t = ts.find((x) => /exchange/i.test(x.category));
+  if (t) return (t.actor || t.label.split(/\s/)[0]).toLowerCase();
+  const p = (key) => (d.props.find((x) => (x[2] || x[0]) === key) || [])[1] || '';
+  if (/exchange/i.test(p('owner_category')) && p('owner_name')) return p('owner_name').toLowerCase();
+  if (/exchange/i.test(p('tag_category'))) return p('tag_label').split(/\s/)[0].toLowerCase();
+  return '';
+}
+// Likely deposit addresses: every outgoing link goes to one exchange, and
+// funds came in from outside it. A rule of thumb, not proof.
+function findDeposits() {
+  const ex = new Map();
+  graph.forEachNode((k) => { const e = exchangeOf(k); if (e) ex.set(k, e); });
+  const out = new Map();
+  if (!ex.size) return out;
+  graph.forEachNode((k, a) => {
+    if (ex.has(k) || !chainOf(a.d.label)) return;
+    let target = null, ok = true, outs = 0, ins = 0;
+    graph.forEachOutNeighbor(k, (t) => { outs++; const e = ex.get(t); if (!e || (target && e !== target)) ok = false; else target = e; });
+    graph.forEachInNeighbor(k, (s2) => { if (!ex.has(s2)) ins++; });
+    if (ok && outs && ins && target) out.set(k, target);
+  });
+  return out;
+}
+const tagCurrency = (v) => ({ eth: 'ETH', tron: 'TRX', btc: 'BTC' })[chainOf(v)] || '';
+function tagLine(t) {
+  const what = [t.category, t.abuse].filter(Boolean).join(', ');
+  const meta = [t.pack, t.confidence, t.lastmod ? 'as of ' + t.lastmod : '', t.creator ? 'by ' + t.creator : ''].filter(Boolean).join(' · ');
+  const kind = what ? ' <span class="small">(' + esc(what) + ')</span>' : '';
+  const source = t.source ? `<div class="small">${linkify(t.source)}</div>` : '';
+  return `<div class="tag${t.abuse || t.category === 'sanction' ? ' abuse' : ''}"><b>${esc(t.label || t.category)}</b>${kind}`
+    + `<div class="small">${esc(meta)}</div>${source}</div>`;
+}
+async function tagBox(k) {
+  const box = $('tagBox'); if (!box || !GV.native) return;
+  const v = graph.getNodeAttribute(k, 'd').label;
+  let m = {};
+  try { m = await GV.app.TagsMatch([v]); } catch (e) { return; }
+  const ts = m[v] || [];
+  if (selected !== k || !ts.length) return;
+  box.innerHTML = `<h2>Tag library · ${fmt(ts.length)}</h2>` + ts.slice(0, 8).map(tagLine).join('') + (ts.length > 8 ? `<p class="small">and ${fmt(ts.length - 8)} more</p>` : '');
+}
+function tagStatus(info) {
+  const gs = info.graphsense; info.packs = info.packs || [];
+  $('tStatus').textContent = info.addresses
+    ? `${fmt(info.addresses)} tagged addresses in ${fmt(info.packs.length)} packs`
+      + (gs ? `. GraphSense's tags are from commit ${gs.commit.slice(0, 12)}, downloaded ${gs.fetched.slice(0, 10)}.` : '.')
+    : 'The library is empty. Download GraphSense\'s public tags (about 500,000 addresses, free and MIT licensed) or import a tag file.';
+  const packRow = (p) => `<div>${esc(p.origin)} · ${esc(p.title)} · ${fmt(p.tags)} tags · <code>${esc(p.sha256.slice(0, 16))}</code></div>`;
+  $('tPacks').innerHTML = info.packs.map(packRow).join('') + (info.errors || []).map((e) => `<div>⚠ ${esc(e)}</div>`).join('');
+}
+async function tagCheckGraph() {
+  const vals = [];
+  graph.forEachNode((k, a) => { if (chainOf(a.d.label)) vals.push(a.d.label); });
+  let m = {};
+  try { m = await GV.app.TagsMatch(vals); } catch (e) { $('tMatch').textContent = String(e.message || e); return; }
+  tagMatches = new Map(Object.entries(m));
+  const n = tagMatches.size;
+  depositGuesses = findDeposits();
+  let match = !vals.length ? 'This graph has no addresses.'
+    : n ? `${fmt(n)} of ${fmt(vals.length)} addresses are in the library.`
+    : `None of the ${fmt(vals.length)} addresses are in the library.`;
+  if (depositGuesses.size === 1) match += ' One more looks like an exchange deposit address: everything it sends';
+  else if (depositGuesses.size) match += ` ${fmt(depositGuesses.size)} more look like exchange deposit addresses: everything each sends`;
+  if (depositGuesses.size) match += ' goes to one exchange. That is a guess, and is marked as one.';
+  $('tMatch').textContent = match;
+  $('tApply').disabled = !n && !depositGuesses.size;
+}
+function tagMineList() {
+  const rows = [];
+  graph.forEachNode((k, a) => { if (chainOf(a.d.label) && a.d.notes) rows.push([k, a.d]); });
+  $('tMineScope').textContent = rows.length
+    ? `Entities with a label (${fmt(rows.length)}). Untick any that are not your own finding.`
+    : 'Give entities a label first (open an entity, type a label), then save them here.';
+  $('tMine').style.display = rows.length ? '' : 'none';
+  const mineRow = ([k, d]) => `<label><input type="checkbox" data-k="${esc(k)}" ${!selected || selected === k ? 'checked' : ''}>`
+    + `<code>${esc(d.label)}</code><span>${esc(d.notes)}</span></label>`;
+  $('tMine').innerHTML = rows.slice(0, 2000).map(mineRow).join('');
+}
+async function openTags() {
+  if (!graph) return;
+  if (!GV.native) { toast('The tag library is in the desktop app'); return; }
+  $('tSaved').textContent = ''; $('tLog').style.display = 'none';
+  if (!$('tCreator').value) $('tCreator').value = store.get('examiner', '');
+  tagMineList();
+  $('dTags').showModal();
+  try { tagStatus(await GV.app.TagsStatus()); } catch (e) { $('tStatus').textContent = String(e.message || e); }
+  if (graph.order) tagCheckGraph(); else $('tMatch').textContent = 'Open a graph to check it.';
+}
+$('tagsBtn').onclick = openTags;
+$('tClose').onclick = (ev) => { ev.preventDefault(); $('dTags').close(); };
+GV.on('tags-progress', (line) => { const l = $('tLog'); l.style.display = ''; l.textContent += line + '\n'; l.scrollTop = l.scrollHeight; });
+$('tUpdate').onclick = async (ev) => {
+  ev.preventDefault();
+  if (offline) { toast('Offline: go online to download the tag library'); return; }
+  const b = ev.currentTarget; b.disabled = true; b.textContent = 'Downloading…';
+  $('tLog').style.display = ''; $('tLog').textContent = 'Downloading GraphSense\'s public TagPacks from GitHub…\n';
+  try { tagStatus(await GV.app.TagsUpdate()); if (graph.order) await tagCheckGraph(); b.textContent = 'Downloaded'; }
+  catch (e) { $('tLog').textContent += 'Failed: ' + (e.message || e) + '\n'; b.textContent = 'Download GraphSense\'s public tags'; }
+  b.disabled = false;
+};
+$('tImport').onclick = (ev) => { ev.preventDefault(); $('tFile').click(); };
+$('tFile').onchange = async () => {
+  const files = [...$('tFile').files]; $('tFile').value = '';
+  $('tLog').style.display = ''; $('tLog').textContent = '';
+  for (const f of files) {
+    try {
+      const p = await GV.app.TagsImport(f.name, await f.text());
+      $('tLog').textContent += `Imported ${f.name}: ${fmt(p.tags)} tags from "${p.title}" by ${p.creator || 'unknown'} (SHA-256 ${p.sha256})\n`;
+    }
+    catch (e) { $('tLog').textContent += `${f.name}: ${e.message || e}\n`; }
+  }
+  try { tagStatus(await GV.app.TagsStatus()); } catch (e) {}
+  if (graph.order) tagCheckGraph();
+};
+$('tApply').onclick = (ev) => {
+  ev.preventDefault();
+  if (blocked('add tags')) return;
+  const before = [];
+  let n = 0;
+  const byValue = new Map();
+  graph.forEachNode((k, a) => byValue.set(a.d.label, k));
+  for (const [v, ts] of tagMatches) {
+    const k = byValue.get(v); if (!k) continue;
+    const d = graph.getNodeAttribute(k, 'd');
+    before.push([k, JSON.parse(JSON.stringify(d))]);
+    const fields = ['label', 'category', 'abuse', 'source', 'pack', 'confidence', 'lastmod'];
+    const keys = fields.map((f) => 'tag_' + f);
+    const props = d.props.filter((p) => !keys.includes(p[2] || p[0]));
+    for (const f of fields) {
+      const v = ts.map((t) => t[f] || '').join('\n').trim();
+      if (v) props.push(['tag_' + f, v, 'tag_' + f]);
+    }
+    d.props = props;
+    if (!d.notes) d.notes = (ts[0].label || ts[0].category) + (ts[0].category && ts[0].label ? ' (' + ts[0].category + ')' : '');
+    n++;
+  }
+  for (const [k, exn] of depositGuesses) {
+    if (!graph.hasNode(k)) continue;
+    const d = graph.getNodeAttribute(k, 'd');
+    before.push([k, JSON.parse(JSON.stringify(d))]);
+    d.props = d.props.filter((p) => !['likely_deposit_of', 'inference'].includes(p[2] || p[0]));
+    const why = 'Guess: every outgoing link goes to ' + exn + ', which is tagged as an exchange.'
+      + ' Confirm with the exchange before relying on it.';
+    d.props.push(['likely_deposit_of', exn, 'likely_deposit_of'], ['inference', why, 'inference']);
+    if (!d.notes) d.notes = 'Likely ' + exn + ' deposit (guess)';
+    n++;
+  }
+  searchIndex = null;
+  pushUndo('Tags from the library', () => { for (const [k, d] of before) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
+  applyFilters(); refresh(); scheduleSave();
+  const deposits = [...depositGuesses].map(([k, e]) => [graph.hasNode(k) ? graph.getNodeAttribute(k, 'd').label : k, e]);
+  step('tags applied', { entities: n, values: [...tagMatches.keys()].slice(0, 500), likely_deposits: deposits });
+  toast(`Tags added to ${fmt(n)} entities`);
+  if (selected) renderDetails(selected);
+};
+$('tSave').onclick = async (ev) => {
+  ev.preventDefault();
+  if (blocked('save tags')) return;
+  const v = (id) => $(id).value.trim();
+  if (!v('tTitle') || !v('tCreator') || !v('tSource')) { toast('Fill in the title, your name and the evidence'); return; }
+  const rows = [...$('tMine').querySelectorAll('input:checked')].map((i) => graph.hasNode(i.dataset.k) && graph.getNodeAttribute(i.dataset.k, 'd')).filter(Boolean);
+  if (!rows.length) { toast('Tick at least one entity'); return; }
+  store.set('examiner', v('tCreator'));
+  try {
+    const w = await GV.app.TagsWrite({ title: v('tTitle'), creator: v('tCreator'), source: v('tSource'), confidence: v('tConf'), category: v('tCat'), abuse: v('tAbuse'), description: '' },
+      rows.map((d) => ({ address: d.label, currency: tagCurrency(d.label), label: d.notes, category: v('tCat'), source: v('tSource'), context: '' })));
+    $('tSaved').innerHTML = `Saved ${fmt(w.tags)} tags to <code>${esc(w.path)}</code> (SHA-256 <code>${esc(w.sha256)}</code>). <button class="btn sm" id="tCopy">Save a copy to share…</button>`;
+    $('tCopy').onclick = async (e2) => {
+      e2.preventDefault();
+      try { await downloads.save({ filename: w.path.split('/').pop(), data: w.content }); e2.target.textContent = 'Saved'; }
+      catch (e3) { e2.target.textContent = 'Not saved'; }
+    };
+    GV.app.TagsStatus().then(tagStatus).catch(() => {});
+  } catch (e) { $('tSaved').textContent = 'Not saved: ' + (e.message || e); }
+};
+// ---------- watched addresses ----------
+let watched = new Map(), watchTimer = null;
+function watchLoaded(s) { watched = new Map((s.entries || []).map((e) => [e.address.toLowerCase(), e])); }
+if (GV.native) GV.app.WatchList().then(watchLoaded).catch(() => {});
+const isWatched = (v) => watched.has(String(v).toLowerCase());
+function wLog(t) { const l = $('wLog'); l.style.display = ''; l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
+function watchRows() {
+  const es = [...watched.values()];
+  $('wList').innerHTML = es.length ? es.map((e) => {
+    const l = e.last;
+    let st = 'not checked yet';
+    if (l) {
+      st = `${l.amount} ${esc(l.unit)}` + (l.usdt ? ' · ' + l.usdt + ' USDT' : '') + (l.tx_count ? ' · ' + fmt(l.tx_count) + ' tx' : '')
+        + ` · checked ${esc(l.checked.slice(0, 16).replace('T', ' '))} UTC`;
+    }
+    return `<label><code title="${esc(e.address)}">${esc(e.address)}</code>`
+      + `<span>${esc(e.note || '')}<br><span class="small">${st}</span></span>`
+      + `<button class="btn sm" data-unw="${esc(e.address)}">Stop</button></label>`;
+  }).join('') : '<p class="small">No addresses are watched.</p>';
+  $('wList').querySelectorAll('[data-unw]').forEach((b) => {
+    b.onclick = async (ev) => {
+      ev.preventDefault();
+      watchLoaded(await GV.app.WatchRemove(b.dataset.unw));
+      watchRows();
+      if (selected) renderDetails(selected);
+    };
+  });
+}
+function watchNotifyFromForm() { return { desktop: $('wDesk').checked, ntfy: $('wNtfy').value.trim(), telegram_token: $('wTgTok').value.trim(), telegram_chat: $('wTgChat').value.trim() }; }
+async function openWatch() {
+  if (!GV.native) { toast('Watching runs in the desktop app'); return; }
+  let s; try { s = await GV.app.WatchList(); } catch (e) { toast(String(e.message || e)); return; }
+  watchLoaded(s); watchRows();
+  const n = s.notify || {};
+  $('wDesk').checked = !!n.desktop; $('wNtfy').value = n.ntfy || ''; $('wTgTok').value = n.telegram_token || ''; $('wTgChat').value = n.telegram_chat || '';
+  $('wEvery').value = store.get('watchEvery', '0');
+  if (!$('wEth').value) $('wEth').value = store.get('ethKey', '');
+  $('dWatch').showModal();
+}
+async function watchCheck(auto) {
+  if (!watched.size) { if (!auto) toast('No addresses are watched'); return; }
+  if (offline) { if (!auto) toast('Offline: go online to check watched addresses'); return; }
+  if (!auto) { $('wCheck').disabled = true; $('wCheck').textContent = 'Checking…'; }
+  try {
+    const r = await GV.app.WatchCheck($('wEth').value.trim() || store.get('ethKey', ''), store.get('tronKey', ''), btcSource(store.get('btcSrc', 'blockstream')));
+    const msg = `${new Date().toLocaleTimeString()}: checked ${r.checked}, ${r.changes ? r.changes.length : 0} moved` + (r.baselines ? `, ${r.baselines} seen for the first time` : '');
+    if (!auto || (r.changes || []).length) wLog(msg + '\n  evidence: ' + r.run_dir);
+    for (const e of r.errors || []) wLog('  ' + e);
+    for (const c of r.changes || []) wLog('  MOVED ' + c.address + (c.note ? ' (' + c.note + ')' : '') + ': ' + c.what);
+    for (const a of r.alerts || []) wLog('  alert ' + a);
+    if ((r.changes || []).length) toast(`Funds moved at ${r.changes.length} watched address(es)`);
+    watchLoaded(await GV.app.WatchList()); if ($('dWatch').open) watchRows();
+  } catch (e) { if (!auto) wLog('Check failed: ' + (e.message || e)); }
+  if (!auto) { $('wCheck').disabled = false; $('wCheck').textContent = 'Check now'; }
+}
+function watchSchedule() {
+  clearInterval(watchTimer); watchTimer = null;
+  const m = +store.get('watchEvery', '0');
+  if (m > 0 && GV.native) watchTimer = setInterval(() => watchCheck(true), m * 60000);
+}
+watchSchedule();
+$('watchBtn').onclick = openWatch;
+$('wClose').onclick = async (ev) => { ev.preventDefault(); try { await GV.app.WatchNotify(watchNotifyFromForm()); } catch (e) {} $('dWatch').close(); };
+$('wEvery').onchange = () => { store.set('watchEvery', $('wEvery').value); watchSchedule(); };
+$('wCheck').onclick = async (ev) => { ev.preventDefault(); try { await GV.app.WatchNotify(watchNotifyFromForm()); } catch (e) {} watchCheck(false); };
+$('wTest').onclick = async (ev) => {
+  ev.preventDefault();
+  try {
+    await GV.app.WatchNotify(watchNotifyFromForm());
+    (await GV.app.WatchTestAlert()).forEach((l) => wLog('test alert ' + l));
+  } catch (e) { wLog(String(e.message || e)); }
+};
+async function toggleWatch(k) {
+  const d = graph.getNodeAttribute(k, 'd');
+  try {
+    watchLoaded(isWatched(d.label) ? await GV.app.WatchRemove(d.label) : await GV.app.WatchAdd(d.label, d.notes || ''));
+    toast(isWatched(d.label) ? 'Watching ' + d.label + '. Open Watch to set alerts.' : 'Stopped watching');
+  } catch (e) { toast(String(e.message || e)); }
+  renderDetails(k);
+}
+
+// ---------- saved traces ----------
+// A trace worth keeping: its hops, amounts, dates and transaction hashes go
+// into the case log (and so into the report) and can be shown again later.
+function traceRecord(name, nodes, edges, how) {
+  const prop = (ea, key, name) => ((ea.p || []).find((x) => x[2] === key || x[0] === name) || [])[1] || '';
+  return {
+    name, direction: how, saved_at: new Date().toISOString(), graph: meta.label || '',
+    hops: nodes.map((k, i) => {
+      const d = graph.getNodeAttribute(k, 'd');
+      const h = { value: d.label, label: d.notes || '', type: d.type };
+      if (i < edges.length && edges[i][0]) {
+        const ea = graph.getEdgeAttributes(edges[i][0]);
+        h.link = {
+          forward: !!edges[i][1],
+          label: ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '',
+          date: !isNaN(ea.t0) && ea.t0 !== undefined ? new Date(ea.t0).toISOString().slice(0, 19) + 'Z' : '',
+          // Every hash the link holds; the property lists only the first 25.
+          tx_hashes: ea.tx ? Object.keys(ea.tx.rows).filter((h) => h[0] !== '\u0000').join('\n') : prop(ea, 'hashes', 'Transaction hashes'),
+        };
+      }
+      return h;
+    }),
+  };
+}
+function savedTraces() { try { return JSON.parse(store.get('traces', '[]')); } catch { return []; } }
+async function saveTrace(name, nodes, edges, how) {
+  if (!name) { toast('Give the trace a name'); $('pName').focus(); return; }
+  const t = traceRecord(name, nodes, edges, how);
+  const all = savedTraces().filter((x) => x.name !== name);
+  all.push(t); store.set('traces', JSON.stringify(all.slice(-50)));
+  let hash = '';
+  if (GV.native) { try { hash = await GV.app.LogStep('trace saved', t); } catch (e) {} }
+  $('pSaved').textContent = `Saved "${name}" (${t.hops.length - 1} hops)`
+    + (hash ? ` in the case log, entry ${hash.slice(0, 16)}…` : '')
+    + '. Find it again under Saved traces in the Export dialog.';
+}
+function showTrace(t) {
+  const byValue = new Map(); graph.forEachNode((k, a) => byValue.set(a.d.label, k));
+  const ks = t.hops.map((h) => byValue.get(h.value));
+  if (ks.some((k) => !k)) { toast('This graph does not have every address of that trace'); return; }
+  $('dExport').close();
+  tracePath(ks[0], ks[ks.length - 1]);
+}
+
+// A case package opened at start: say whether everything in it checked out.
+function showPackageCheck(p) {
+  const n = Object.keys(p.logs || {}).length;
+  const box = document.createElement('div'); box.className = 'pkgbar ' + (p.ok ? 'good' : 'bad'); box.setAttribute('role', 'status');
+  const s = (k) => (k === 1 ? '' : 's');
+  const verdict = p.ok
+    ? `<b>Case package verified.</b> All ${fmt(p.package.files_checked)} files match the package log,`
+      + ` and ${n} audit log${s(n)} inside ${n === 1 ? 'is' : 'are'} intact.`
+    : `<b>Case package FAILED verification</b> (${p.problems.length} problem${s(p.problems.length)}): ${esc(p.problems.slice(0, 3).join(' · '))}`;
+  const review = (r) => `${esc(r.reviewer)} (${esc(verdictText(r.verdict))}${r.intact ? '' : ', PROBLEMS'})`;
+  const reviews = (p.reviews || []).length ? ' Reviews: ' + p.reviews.map(review).join(', ') + '.' : ' Not reviewed yet.';
+  box.innerHTML = verdict + ` Package SHA-256 <code>${esc(p.sha256.slice(0, 16))}…</code>, unpacked to <code>${esc(p.dir)}</code>.${reviews} `
+    + '<button class="btn sm" id="pkgOpen">Show files</button><button class="btn sm pri" id="pkgSign">Sign off…</button>'
+    + '<button class="x" id="pkgX" aria-label="Close">×</button>';
+  document.body.appendChild(box);
+  $('pkgOpen').onclick = () => GV.app.ShowInFolder(p.graph);
+  $('pkgSign').onclick = () => openReview(p);
+  $('pkgX').onclick = () => box.remove();
+}
+
+// The examiner confirms or rejects a finding on an entity. The verdict and
+// its basis go into the case log, and the report lists them as conclusions.
+function judgeFinding(k, verdict) {
+  if (blocked('edit')) return;
+  const what = $('findWhat').value.trim(), why = $('findWhy').value.trim();
+  if (!what) { toast('Write the finding first'); $('findWhat').focus(); return; }
+  if (!why) { toast('Say what it is based on'); $('findWhy').focus(); return; }
+  const d = JSON.parse(JSON.stringify(graph.getNodeAttribute(k, 'd')));
+  const date = new Date().toISOString().slice(0, 10);
+  d.props = (d.props || []).concat([['Examiner finding', `${verdict === 'confirmed' ? 'Confirmed' : 'Rejected'}: ${what}. Basis: ${why} (${date})`]]);
+  if (verdict === 'confirmed') d.notes = what;
+  else if ((d.notes || '').replace(/\s*\(guess\)\s*/i, ' ').trim() === what) d.notes = '';
+  editNode(k, d);
+  step('finding ' + verdict, { entity: d.label, finding: what, basis: why });
+  toast(verdict === 'confirmed' ? 'Finding confirmed and logged' : 'Finding rejected and logged');
+  renderDetails(k);
+}
+
+// ---------- offline mode ----------
+// While offline the app contacts only this computer and the local network;
+// the Go side refuses everything else, whatever the page asks for.
+let offline = false;
+function btcSource(v) { return v === 'own' ? store.get('btcOwn', '') || 'blockstream' : v; }
+function showOffline(on) {
+  offline = on;
+  document.body.classList.toggle('offline', on);
+  const b = $('offBtn'); b.hidden = false;
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.textContent = on ? 'Offline' : 'Online';
+  b.title = on
+    ? 'Offline: only this computer and the local network are contacted (your own node, the tag library, the saved OFAC list). Click to go online.'
+    : 'Online: crawls and lookups contact outside services. Click to go offline.';
+}
+async function initOffline() {
+  if (!GV.native) return;
+  let on = false; try { on = await GV.app.Offline(); } catch { return; }
+  if (!on && store.get('offline', '') === '1') on = await GV.app.SetOffline(true);
+  showOffline(on);
+  $('offBtn').onclick = async () => {
+    const v = await GV.app.SetOffline(!offline);
+    store.set('offline', v ? '1' : '');
+    showOffline(v);
+    toast(v ? 'Offline: nothing leaves this computer except to your local network' : 'Online');
+  };
+}
+initOffline();
+
+// ---------- reviewer sign-off ----------
+function verdictText(v) { return { approved: 'Approved', remarks: 'Approved with remarks', objections: 'Objections' }[v] || v; }
+function openReview(p) {
+  const earlier = (r) => `<div class="tag${r.verdict === 'objections' ? ' abuse' : ''}">`
+    + esc(r.reviewer) + (r.role ? ', ' + esc(r.role) : '')
+    + ` · ${esc(verdictText(r.verdict))} · ${esc((r.time || '').slice(0, 16).replace('T', ' '))} UTC`
+    + (r.remarks ? ': ' + esc(r.remarks) : '') + (r.intact ? '' : ' · <b>log has problems</b>') + '</div>';
+  $('rPrev').innerHTML = (p.reviews || []).length ? '<b>Earlier reviews</b>' + p.reviews.map(earlier).join('') : '';
+  $('rName').value = store.get('reviewer', store.get('examiner', ''));
+  $('rRole').value = store.get('reviewerRole', '');
+  $('rOut').textContent = p.ok ? 'The package verified: every file matches.' : `The package did NOT verify (${p.problems.length} problem(s)). Your review will record that.`;
+  $('rOut').className = 'small ' + (p.ok ? 'good' : 'bad');
+  $('rShow').hidden = true; $('rSign').disabled = false;
+  $('dReview').showModal();
+}
+$('rClose').onclick = (ev) => { ev.preventDefault(); $('dReview').close(); };
+$('rSign').onclick = async (ev) => {
+  ev.preventDefault();
+  const name = $('rName').value.trim(), verdict = $('rVerdict').value, remarks = $('rRemarks').value.trim();
+  if (!name) { $('rName').focus(); toast("Give the reviewer's name"); return; }
+  if (verdict !== 'approved' && !remarks) { $('rRemarks').focus(); toast('Write the remarks or objections'); return; }
+  store.set('reviewer', name); store.set('reviewerRole', $('rRole').value.trim());
+  const ts = stampSettings();
+  $('rSign').disabled = true; $('rOut').className = 'small'; $('rOut').textContent = 'Signing' + ((ts.ots || ts.tsa) && !offline ? ' and timestamping' : '') + '…';
+  try {
+    const r = await GV.app.SignOffPackage({ reviewer: name, role: $('rRole').value.trim(), verdict, remarks }, ts.ots && !offline, offline ? '' : ts.tsa);
+    $('rOut').className = 'small ' + (r.stamp_error ? 'bad' : 'good');
+    $('rOut').textContent = `Signed. Reviewed package: ${r.path} (SHA-256 ${r.sha256.slice(0, 16)}…)`
+      + (r.stamped ? ', timestamped' : '') + (r.stamp_error ? '. Timestamp failed: ' + r.stamp_error : '')
+      + '. Send this file on; the original is unchanged.';
+    $('rShow').hidden = false; $('rShow').onclick = (e) => { e.preventDefault(); GV.app.ShowInFolder(r.path); };
+  } catch (e) { $('rOut').className = 'small bad'; $('rOut').textContent = String(e.message || e); $('rSign').disabled = false; }
+};
+
+// ---------- following bridges ----------
+// Transaction hashes on an entity: its own value if it is an EVM or Solana
+// transaction, and those recorded on its links (at most 40).
+// The transactions to follow from entity k, each with its chain when known:
+// the link's own network, else the entity's. At most 40.
+function bridgeTxs(k) {
+  const out = new Map(), d = graph.getNodeAttribute(k, 'd'), v = d.label;
+  const netOf = (props) => ((props || []).find((p) => /^(chain|network)$/i.test(p[0])) || [])[1] || '';
+  const own = netOf(d.props) || (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(v) ? 'tron' : '');
+  // EVM and Solana hashes; Tron's are 64 hex digits without 0x (Bitcoin's look the same, so only on Tron).
+  const ok = (h, net) => /^0x[0-9a-fA-F]{64}$/.test(h) || /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(h) || (/^tron$/i.test(net) && /^[0-9a-fA-F]{64}$/.test(h));
+  if (ok(v, own)) out.set(v, own);
+  if (/^(bc1|[13])/.test(v)) return [];
+  graph.forEachEdge(k, (e, a) => {
+    const net = netOf(a.p) || own;
+    const hashes = a.tx ? Object.keys(a.tx.rows) : (a.p || []).filter((p) => /hash/i.test(p[2] || p[0])).flatMap((p) => String(p[1]).split(/[\s,;]+/));
+    for (const h of hashes) if (out.size < 40 && ok(h, net) && !out.has(h)) out.set(h, net);
+  });
+  return [...out].map(([tx, network]) => ({ tx, network: network.toLowerCase() }));
+}
+// What a transaction already in the graph sent from an address, as [amount, unit]:
+// LayerZero names the source transaction but not the amount.
+function amountInGraph(hash, sender) {
+  const want = (x) => String(x || '').toLowerCase().replace(/^0x/, '');
+  let sum = 0, unit = '';
+  graph.forEachEdge((e, a, s) => {
+    if (!a.tx || (sender && want(nodeLabel(s)) !== want(sender))) return;
+    for (const [key, x] of Object.entries(a.tx.rows)) if (want(key) === want(hash)) { sum += x[1]; unit = a.tx.unit; }
+  });
+  return sum > 0 ? [sum, unit] : null;
+}
+async function followBridge(k) {
+  if (blocked('crawl')) return;
+  if (offline) { toast('Offline: bridge explorers are online services'); return; }
+  const txs = bridgeTxs(k);
+  const b = $('bridgeV'); if (b) { b.disabled = true; b.textContent = `Asking about ${txs.length} transaction${txs.length === 1 ? '' : 's'}…`; }
+  const ts = stampSettings();
+  let r;
+  try { r = await GV.app.BridgeLookup(txs, ts.ots, ts.tsa); } catch (e) { toast(String(e.message || e)); if (b) { b.disabled = false; b.textContent = 'Follow bridge'; } return; }
+  const from = graph.getNodeAttribute(k, 'd').label;
+  const nodes = [], edges = [], ids = new Map();
+  const node = (label, type, props) => {
+    const key = label.toLowerCase();
+    if (!ids.has(key)) {
+      ids.set(key, 'b' + ids.size);
+      nodes.push({ id: ids.get(key), label, type, props: props || [] });
+    }
+    return ids.get(key);
+  };
+  let n = 0;
+  for (const res of r.results) for (const h of res.hops) {
+    n++;
+    const known = !h.amount && amountInGraph(h.src_tx, h.from);
+    if (known) [h.amount, h.token] = known;
+    const src = h.direction === 'in' ? (h.to || from) : (h.from || from);
+    let other = h.direction === 'in' ? (h.from || h.src_tx) : (h.to || h.dst_tx);
+    // Same address on both chains (common with EVM wallets): show the other
+    // chain's transaction instead of a loop.
+    if (other && other.toLowerCase() === String(src).toLowerCase()) other = h.direction === 'in' ? h.src_tx : (h.dst_tx || '');
+    if (!other) continue;
+    const otherChain = h.direction === 'in' ? h.src_chain : h.dst_chain;
+    const isTx = other === h.dst_tx || other === h.src_tx;
+    const otherProps = [['Chain', otherChain], ['Reached through', h.bridge + (h.app ? ' (' + h.app + ')' : '')]];
+    if (isTx && h.to) otherProps.push(['Recipient', h.to]);
+    const o = node(other, isTx ? 'Transaction' : 'Address', otherProps);
+    const s = node(src, 'Address');
+    const props = [
+      ['Bridge', h.bridge + (h.app ? ' · ' + h.app : '')], ['From chain', h.src_chain], ['To chain', h.dst_chain],
+      ['Source transaction', h.src_tx], ['Destination transaction', h.dst_tx || 'not given'], ['Status', h.status || ''],
+      ['Time', h.time || ''], ['Explorer', h.link || ''], ['Evidence', r.run_dir + '/audit.jsonl'],
+    ];
+    if (h.amount) props.push(['Amount', (h.amount + ' ' + (h.token || '')).trim()]);
+    if (known) props.push(['Amount from', 'the source transaction already in this graph; the bridge explorer gave none']);
+    const lab = `${h.bridge} ${h.src_chain} → ${h.dst_chain}` + (h.amount ? ' · ' + h.amount + (h.token && h.token.length < 10 ? ' ' + h.token : '') : '');
+    if (h.direction === 'in') edges.push({ s: o, t: s, label: lab, props }); else edges.push({ s, t: o, label: lab, props });
+  }
+  if (b) { b.disabled = false; b.textContent = 'Follow bridge'; }
+  if (!n) { toast(`No cross-chain transfer found in ${txs.length} transaction${txs.length === 1 ? '' : 's'} (LayerZero, Wormhole, Across, Circle CCTP, deBridge)`); return; }
+  merge({ nodes, edges, format: 'Bridge lookup' }, 'bridges', 'add');
+  toast(`${n} cross-chain transfer${n === 1 ? '' : 's'} added. Evidence: ${r.run_dir}`);
+}
+
+// ---------- start ----------
+$('undo').disabled = true;
+setLayoutButton('');
+initCapabilities().then((opened) => { if (!opened) restore(); });

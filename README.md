@@ -549,7 +549,7 @@ in `frontend/dist/vendor`.
 | Path | What |
 | --- | --- |
 | `main.go`, `app.go` | Window, and the Go functions the page calls (crawl, save, open folder) |
-| `frontend/dist/` | The viewer: `index.html`, `app.js`, file readers, vendored libraries |
+| `frontend/dist/` | The viewer: `index.html`, `app.js` (graph, filters, trace, import/export, crawls), `tools.js` (OSINT, tags, watch list, traces, bridges), file readers, vendored libraries |
 | `internal/eth`, `internal/btc`, `internal/tron` | The crawlers |
 | `internal/audit`, `internal/job` | Audit log, verify, and running a crawl inside one |
 | `internal/ots`, `internal/tsa` | OpenTimestamps proofs and RFC 3161 timestamps |
