@@ -1,14 +1,16 @@
 # Graph Viewer
 
 A fast desktop viewer for Maltego graphs and blockchain fund-flow crawls, with
-Bitcoin and Ethereum crawlers built in. One binary for Linux, no Python, no
+Bitcoin, Ethereum (and other EVM networks) and Tron crawlers built in. One binary for Linux, no Python, no
 account, nothing uploaded anywhere.
 
 - Opens Maltego `.mtgl` / `.mtgx` files, GraphML and any CSV edge list
   (with a column picker). Graphs with tens of thousands of entities stay
   smooth, because they're drawn with WebGL.
-- Crawls Bitcoin (Blockstream API, no key) and Ethereum (Etherscan API,
-  free key) from a seed address or transaction. Each address gets its own time
+- Crawls Bitcoin (Blockstream API, no key), Ethereum and nine other EVM
+  networks with their ERC-20 tokens such as USDT and USDC (Etherscan API,
+  free key), and Tron with TRX and USDT (TronGrid) from a seed address or
+  transaction. Each address gets its own time
   window after it received the funds. Hubs, contracts and change outputs are
   detected so the crawl doesn't explode.
 - **Trace to…**: the shortest money trail between two entities, hop by hop,
@@ -22,6 +24,10 @@ account, nothing uploaded anywhere.
 - **Forensic audit trail**: every crawl and every step in the viewer is
   written to a hash-chained log, with the SHA-256 of every API response,
   input and output file. `graph-viewer verify` checks it all again later.
+- **Timestamps**: logs are anchored in Bitcoin with OpenTimestamps and/or
+  stamped by an RFC 3161 authority, such as an ICP-Brasil ACT.
+- **Chain-of-custody report** in Portuguese, laid out along the stages of
+  art. 158-B of the Brazilian Code of Criminal Procedure.
 - **View only** mode for reviewing a case without changing it, either as a
   switch or locked for a whole session with `graph-viewer --view-only FILE`.
 
@@ -73,14 +79,63 @@ new in the Go version:
 - `--api-base` (Bitcoin) picks the API: `blockstream` (default), `mempool`
   for mempool.space, or the URL of any Esplora server, such as your own.
 
+### Tokens, internal transfers and other EVM networks
+
+The Ethereum crawler can follow more than plain ETH transfers:
+
+```bash
+graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --tokens USDT USDC --internal
+graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --network polygon --tokens USDT
+```
+
+- `--tokens` follows ERC-20 transfers: `USDT`, `USDC`, `DAI`, `WETH` by
+  symbol (each network's official contract only), any contract address, or
+  `all`. Anyone can deploy a token called "USDT", so symbols never match
+  look-alikes; with `all` they are listed and marked
+  `USDT (NOT the official contract)`. `all` also brings in airdropped spam
+  tokens, so naming the tokens you care about gives cleaner graphs.
+- `--internal` follows value moved by contracts (internal transactions).
+- `--network` picks the chain: `ethereum` (default), `bsc`, `polygon`,
+  `arbitrum`, `optimism`, `base`, `avalanche`, `linea`, `scroll`, `zksync`,
+  or a chain id. One Etherscan key covers them all, though the free tier
+  may not include every network.
+
+With any of these, each edge row gets six more columns: `network`,
+`transfer_type` (normal, internal or token), `asset`, `amount` (in the
+asset's own units), `token_contract` and `transfer_id`. `value_eth` is left
+empty on token rows. Without them, the output is exactly the Python
+crawler's. In the app these are under the Ethereum chain, with USDT, USDC
+and internal transfers on by default.
+
+### Tron
+
+```bash
+graph-viewer tron --seed T... --depth 3 --start-date 2024-02-15
+graph-viewer tron --seed T... --tokens USDT USDC --api-key "$TRONGRID_KEY"
+```
+
+Follows TRX and TRC-20 transfers (USDT by default; `--tokens` takes `USDT`,
+`USDC`, `USDD`, contract addresses, `all` or `none`; `--no-trx` skips TRX)
+through the TronGrid API. It works like the other crawlers: a time window per
+address, `--direction`, `--depth`, `--max-addresses` and hub detection. Only
+transfers inside each address's window are listed. An address with more than
+`--max-pages` pages of 200 transfers in its window (an exchange, say) is
+treated as a hub. Token approvals are skipped, and failed TRX transfers are
+listed but not followed. Its CSVs use the same columns as the extended
+Ethereum crawl. Continuing a stopped run isn't supported for Tron yet.
+
+TronGrid allows very few calls without a key, and the crawler slows down
+whenever it's refused. A free key from [trongrid.io](https://www.trongrid.io)
+makes crawls much faster.
+
 Etherscan's free tier allows about 3 calls a second, so the app waits 0.35 s
 between Ethereum calls by default. Blockstream and mempool.space rate-limit
 busy clients: the Bitcoin crawler then waits longer between calls, retries,
 and speeds up again once the limits stop. If one service keeps refusing you,
 switch to the other under **Bitcoin data source**.
 
-If you tick **Remember the key**, your Etherscan key is stored only in the
-app's local storage on your computer. It's never written to logs or result
+If you tick **Remember the key**, your Etherscan or TronGrid key is stored
+only in the app's local storage on your computer. It's never written to logs or result
 files.
 
 ## Audit trail
@@ -117,14 +172,72 @@ they happen.
 graph-viewer verify ~/.graph-viewer/runs/eth-2026-12-17T23-51-26
 ```
 
-`verify` re-checks the chain, re-hashes every kept response and checks each
-output file against its recorded hash. It exits with 0 only if everything
-matches (`--json` gives a machine-readable report).
+`verify` re-checks the chain, re-hashes every kept response, checks each
+output file against its recorded hash and checks the log's timestamps (see
+below). It exits with 0 only if everything matches (`--json` gives a
+machine-readable report).
 
-Someone able to rewrite the whole log could recompute the chain, so note the
-**final hash** shown at the end of each crawl and in the Export dialog in
-your case file or report. It pins the log as it was then. Times come from
+Someone able to rewrite the whole log could recompute the chain. Timestamps
+close that gap: once the final hash is timestamped by someone else, the log
+provably existed in that form at that time. Times inside the log come from
 this computer's clock; each API response also carries the server's time.
+
+## Timestamps
+
+A timestamp covers a log's latest entry hash, which through the chain covers
+every entry before it. Two kinds are supported, and you can use both:
+
+- **OpenTimestamps** (free, no account): the hash is sent to the public
+  OpenTimestamps calendars, which anchor it in a Bitcoin block within a few
+  hours. Anyone can check the proof against the Bitcoin blockchain without
+  trusting a third party. The `.ots` files are the standard format, so the
+  official `ots` client and opentimestamps.org read them too.
+- **RFC 3161** from a timestamp authority (TSA) of your choice. In Brazil,
+  timestamps from an ACT accredited by ICP-Brasil (MP 2.200-2/2001) carry
+  full legal standing; give your ACT's URL. `freetsa` uses the free FreeTSA
+  service, which is handy for trying it out but not accredited. If the
+  authority needs a login, set `GV_TSA_USER` and `GV_TSA_PASSWORD`; they are
+  never written to the log. The `.tsr` files are standard, so OpenSSL checks
+  them too.
+
+```bash
+graph-viewer eth ... --audit case --ots --tsa https://your-act.example/tsa
+graph-viewer stamp --ots --tsa freetsa case          # stamp an existing log
+graph-viewer verify --online case                    # complete and check the proofs
+```
+
+Proofs are saved in the log's `timestamps/` folder, named after the hash
+they cover. An OpenTimestamps proof starts out *pending*; `verify --online`
+fetches the completed proof from the calendars (and saves it) and checks it
+against the Bitcoin block header. Run it a few hours after the crawl. In the
+app, the Export dialog has **Timestamp** and **Verify** buttons for each log,
+and its **Timestamps and report settings** choose what new crawls get.
+
+To check a proof without Graph Viewer:
+
+```bash
+ots verify -d <final hash> case/timestamps/<final hash>.ots
+openssl ts -verify -in case/timestamps/<final hash>.tsr -digest <final hash> -CAfile <your ACT's chain>.pem
+```
+
+## Chain-of-custody report
+
+```bash
+graph-viewer report --case "IP 1234/2026" --examiner "Name" --org "Unit" case
+```
+
+writes `relatorio-cadeia-de-custodia.html` (and its SHA-256) next to the log:
+a report in Portuguese to print or save as PDF. It covers identification,
+the verification result, the ten stages of art. 158-B of the Código de
+Processo Penal (Lei 13.964/2019) mapped to what the log records, the sources
+queried, every file with its SHA-256, the timestamps, the full event log and
+how to check it all independently, with references to ABNT NBR ISO/IEC
+27037. Stages the software can't attest, such as transport, receipt and
+disposal, are left blank for the examiner to fill in and sign. **Report** in
+the app's Export dialog does the same for the case log or the last crawl.
+
+The report is a summary of the log, which remains the record. It doesn't
+replace the examiner's own report or legal advice on admissibility.
 
 ## View only
 
@@ -166,7 +279,10 @@ in `frontend/dist/vendor`.
 | --- | --- |
 | `main.go`, `app.go` | Window, and the Go functions the page calls (crawl, save, open folder) |
 | `frontend/dist/` | The viewer: `index.html`, `app.js`, file readers, vendored libraries |
-| `internal/eth`, `internal/btc` | The crawlers |
+| `internal/eth`, `internal/btc`, `internal/tron` | The crawlers |
+| `internal/audit`, `internal/job` | Audit log, verify, and running a crawl inside one |
+| `internal/ots`, `internal/tsa` | OpenTimestamps proofs and RFC 3161 timestamps |
+| `internal/report` | Chain-of-custody report (Portuguese) |
 | `internal/pycsv` | CSV and number formatting identical to Python's `csv` module |
 | `internal/mockchain` | Made-up Bitcoin and Ethereum histories served over HTTP for tests |
 | `internal/parity` | Checks the Go crawlers against the Python originals, byte for byte |

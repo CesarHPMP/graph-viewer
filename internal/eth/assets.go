@@ -1,0 +1,280 @@
+package eth
+
+import (
+	"fmt"
+	"math/big"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
+)
+
+// Beyond the Python crawler: other EVM networks, ERC-20 token transfers
+// (USDT, USDC…) and internal transfers. All are off by default, so a plain
+// run behaves exactly like eth_crawler.py; when any is on, every edge row
+// gets six more columns (network, transfer_type, asset, amount,
+// token_contract, transfer_id) and value_eth is left empty on token rows.
+
+// Network is an EVM chain served by Etherscan's V2 API.
+type Network struct {
+	Name   string
+	ID     string
+	Native string
+}
+
+// Networks lists the networks by name. A chain id number works too.
+var Networks = []Network{
+	{"ethereum", "1", "ETH"},
+	{"bsc", "56", "BNB"},
+	{"polygon", "137", "POL"},
+	{"arbitrum", "42161", "ETH"},
+	{"optimism", "10", "ETH"},
+	{"base", "8453", "ETH"},
+	{"avalanche", "43114", "AVAX"},
+	{"linea", "59144", "ETH"},
+	{"scroll", "534352", "ETH"},
+	{"zksync", "324", "ETH"},
+}
+
+// FindNetwork accepts a name ("polygon") or a chain id ("137").
+func FindNetwork(s string) (Network, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return Networks[0], nil
+	}
+	for _, n := range Networks {
+		if n.Name == s || n.ID == s {
+			return n, nil
+		}
+	}
+	if _, err := strconv.Atoi(s); err == nil {
+		return Network{"chain " + s, s, "native"}, nil
+	}
+	names := make([]string, len(Networks))
+	for i, n := range Networks {
+		names[i] = n.Name
+	}
+	return Network{}, fmt.Errorf("unknown network %q (use one of %s, or a chain id)", s, strings.Join(names, ", "))
+}
+
+// officialTokens are the issuers' own contracts for the stablecoins that
+// matter most in fraud cases. Anyone can deploy a token called "USDT", so
+// tokens are chosen by contract, never by name.
+var officialTokens = map[string]map[string]string{
+	"1": {
+		"USDT": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+		"USDC": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+		"DAI":  "0x6b175474e89094c44da98b954eedeac495271d0f",
+		"WETH": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+	},
+	"56": {
+		"USDT": "0x55d398326f99059ff775485246999027b3197955",
+		"USDC": "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+	},
+	"137": {
+		"USDT": "0xc2132d05d31c914a87c6611c10748aeb04b58e8f",
+		"USDC": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
+	},
+	"42161": {
+		"USDT": "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9",
+		"USDC": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+	},
+	"10": {
+		"USDT": "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58",
+		"USDC": "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
+	},
+	"8453": {
+		"USDC": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+	},
+}
+
+// TokenFilter says which ERC-20 transfers to follow.
+type TokenFilter struct {
+	All       bool
+	Contracts []string // lower-case contract addresses
+}
+
+// ParseTokens reads --tokens: "all", or symbols and/or contract addresses
+// separated by commas or spaces ("USDT,USDC", "0xdac1…").
+func ParseTokens(v string, net Network) (TokenFilter, error) {
+	var f TokenFilter
+	for _, t := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' }) {
+		switch u := strings.ToUpper(t); {
+		case u == "ALL":
+			f.All = true
+		case strings.HasPrefix(strings.ToLower(t), "0x") && len(t) == 42:
+			f.Contracts = append(f.Contracts, strings.ToLower(t))
+		case officialTokens[net.ID][u] != "":
+			f.Contracts = append(f.Contracts, officialTokens[net.ID][u])
+		default:
+			return f, fmt.Errorf("--tokens: no known %s contract for %q on %s; give its contract address instead", u, t, net.Name)
+		}
+	}
+	return f, nil
+}
+
+func (f TokenFilter) on() bool { return f.All || len(f.Contracts) > 0 }
+
+// extended reports whether any of the new sources is on.
+func (k *crawler) extended() bool {
+	return k.cfg.Tokens.on() || k.cfg.Internal || k.cfg.Net.ID != "1"
+}
+
+// list fetches every page of an account list action ("txlist",
+// "txlistinternal", "tokentx").
+func (c *client) list(action, address string, extra url.Values) ([]Tx, error) {
+	const pageSize, maxPages = 1000, 10
+	var all []Tx
+	for page := 1; page <= maxPages; page++ {
+		p := url.Values{
+			"module": {"account"}, "action": {action}, "address": {address},
+			"startblock": {"0"}, "endblock": {"99999999"},
+			"page": {strconv.Itoa(page)}, "offset": {strconv.Itoa(pageSize)}, "sort": {"asc"},
+		}
+		for k, v := range extra {
+			p[k] = v
+		}
+		data, err := c.get(p)
+		if err != nil {
+			if c.ctx.Err() != nil {
+				return all, c.ctx.Err()
+			}
+			c.log.Errorf("  [!] request failed for %s (%s): %v", address, action, err)
+			break
+		}
+		if data["status"] != "1" {
+			msg, _ := data["message"].(string)
+			if msg != "No transactions found" && !strings.HasPrefix(msg, "No token transfers") && !strings.HasPrefix(msg, "No internal transactions") {
+				c.lastAPIError = fmt.Sprint(data["result"])
+				c.log.Errorf("  [!] API message for %s (%s): %s -> %v", address, action, msg, data["result"])
+			}
+			break
+		}
+		items, ok := data["result"].([]any)
+		if !ok {
+			break
+		}
+		for _, x := range items {
+			if m, ok := x.(map[string]any); ok {
+				all = append(all, Tx(m))
+			}
+		}
+		if len(items) < pageSize {
+			break
+		}
+		if err := crawl.Sleep(c.ctx, c.sleep); err != nil {
+			return all, err
+		}
+	}
+	return all, nil
+}
+
+// history is everything the crawl follows for an address: the normal
+// transactions (exactly what the Python crawler fetched) plus, when asked,
+// internal and token transfers, merged in time order.
+func (k *crawler) history(addr string) ([]Tx, error) {
+	txs, err := k.c.txlist(addr)
+	if err != nil || !k.extended() {
+		return txs, err
+	}
+	for _, t := range txs {
+		t["_type"] = "normal"
+	}
+	more := func(kind, action string, extra url.Values) error {
+		if err := crawl.Sleep(k.c.ctx, k.cfg.RateSleep); err != nil {
+			return err
+		}
+		got, err := k.c.list(action, addr, extra)
+		for _, t := range got {
+			t["_type"] = kind
+		}
+		txs = append(txs, got...)
+		return err
+	}
+	if k.cfg.Internal {
+		if err := more("internal", "txlistinternal", nil); err != nil {
+			return txs, err
+		}
+	}
+	if k.cfg.Tokens.All {
+		if err := more("token", "tokentx", nil); err != nil {
+			return txs, err
+		}
+	} else {
+		for _, c := range k.cfg.Tokens.Contracts {
+			if err := more("token", "tokentx", url.Values{"contractaddress": {c}}); err != nil {
+				return txs, err
+			}
+		}
+	}
+	order := map[string]int{"normal": 0, "internal": 1, "token": 2}
+	sort.SliceStable(txs, func(i, j int) bool {
+		a, b := tsOf(txs[i]), tsOf(txs[j])
+		if a != b {
+			return a < b
+		}
+		return order[txs[i].s("_type")] < order[txs[j].s("_type")]
+	})
+	return txs, nil
+}
+
+var extraFields = []string{"network", "transfer_type", "asset", "amount", "token_contract", "transfer_id"}
+
+// addExtra fills the extra columns of an edge row for extended crawls.
+func addExtra(r *pycsv.Row, t Tx, net Network) {
+	kind := t.s("_type")
+	if kind == "" {
+		return
+	}
+	asset, amount, contract := net.Native, weiToEth(t), ""
+	if kind == "token" {
+		contract = strings.ToLower(t.s("contractAddress"))
+		asset = tokenAsset(t.s("tokenSymbol"), contract, net)
+		amount = tokenAmount(t.s("value"), t.s("tokenDecimal"))
+		r.Set("value_eth", nil)
+	}
+	id := t.s("hash") + ":" + kind
+	if kind != "normal" {
+		id += ":" + strings.ToLower(t.s("from")) + ":" + strings.ToLower(t.s("to")) + ":" + t.s("value")
+		if contract != "" {
+			id += ":" + contract
+		}
+		if ti := t.s("traceId"); ti != "" {
+			id += ":" + ti
+		}
+	}
+	for i, v := range []pycsv.Value{net.Name, kind, asset, amount, contract, id} {
+		r.Set(extraFields[i], v)
+	}
+}
+
+// tokenAsset names a token. A token using a well-known symbol from another
+// contract is marked as such, since fake "USDT" tokens are a common trick.
+func tokenAsset(symbol, contract string, net Network) string {
+	s := strings.TrimSpace(symbol)
+	if s == "" {
+		s = "token " + contract
+	}
+	if off := officialTokens[net.ID][strings.ToUpper(s)]; off != "" && off != contract {
+		return s + " (NOT the official contract)"
+	}
+	return s
+}
+
+func tokenAmount(value, decimals string) pycsv.Value {
+	v, ok := pyInt(value)
+	if !ok {
+		return nil
+	}
+	d, err := strconv.Atoi(strings.TrimSpace(decimals))
+	if err != nil || d < 0 || d > 77 {
+		d = 0
+	}
+	f := new(big.Float).SetInt(v)
+	f.Quo(f, new(big.Float).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(d)), nil)))
+	x, _ := f.Float64()
+	return x
+}

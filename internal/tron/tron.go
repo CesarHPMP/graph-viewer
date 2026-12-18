@@ -1,0 +1,771 @@
+// Package tron crawls the Tron network through the TronGrid API, following
+// TRX transfers and TRC-20 token transfers (USDT above all, the token most
+// used to move money in fraud and scam cases in Brazil).
+//
+// It works like the Ethereum crawler: from a seed address it follows money
+// forward (or backward) for --depth hops, keeping only transfers inside a time
+// window after each address first received funds, and stops at hubs
+// (exchanges, contracts, addresses with very many counterparties) instead of
+// expanding them. Its CSVs use the same layout as the extended Ethereum crawl,
+// so the viewer reads them the same way.
+package tron
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
+)
+
+// APIBase is TronGrid's endpoint. Tests point it at a mock server.
+var APIBase = "https://api.trongrid.io"
+
+const day = crawl.DaySeconds
+
+// USDT is Tether's official TRC-20 contract.
+const USDT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+
+var officialTokens = map[string]string{
+	"USDT": USDT,
+	"USDC": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8",
+	"USDD": "TXDk8mbtRbXeYuMNS83CfKPaYYT8XWv9Hz",
+}
+
+// Config holds the options.
+type Config struct {
+	APIKey             string
+	Seed               string
+	Depth              int
+	MaxAddresses       int
+	RateSleep          float64
+	Out, NodesOut      string
+	Exclude            []string
+	WindowDays         int64
+	Direction          string
+	AnchorDate         string
+	StartDate          string
+	HubFanoutThreshold int
+	MaxPages           int
+	Tokens             []string // "all", "none", symbols or contracts
+	NoTRX              bool
+	LabelCSV           string
+	Transport          http.RoundTripper
+}
+
+// Options are the command-line flags.
+var Options = []crawl.Opt{
+	{Name: "--api-key", Kind: "str", Help: "TronGrid API key (optional; without one TronGrid allows few requests per second)"},
+	{Name: "--seed", Kind: "str", Required: true, Help: "Seed Tron address (T…)"},
+	{Name: "--depth", Kind: "int", Default: 3, Help: "Max hops outward from the seed"},
+	{Name: "--max-addresses", Kind: "int", Default: 150, Help: "Cap on total distinct addresses visited"},
+	{Name: "--rate-sleep", Kind: "float", Default: 0.4, Help: "Seconds between API calls"},
+	{Name: "--out", Kind: "str", Default: "tron_graph.csv", Help: "Output edges CSV path"},
+	{Name: "--nodes-out", Kind: "str", Default: "tron_nodes_out.csv", Help: "Output nodes CSV path"},
+	{Name: "--exclude", Kind: "list", Help: "Addresses to exclude from expansion"},
+	{Name: "--window-days", Kind: "int", Default: 270, Help: "Window size in days (default ~9 months)"},
+	{Name: "--direction", Kind: "str", Default: "forward", Choices: []string{"forward", "backward", "both"}},
+	{Name: "--anchor-date", Kind: "str", Help: "YYYY-MM-DD: exact override for the seed's received_at"},
+	{Name: "--start-date", Kind: "str", Help: "YYYY-MM-DD: use the most recent incoming transfer to the seed on/after this date"},
+	{Name: "--hub-fanout-threshold", Kind: "int", Default: 50, Help: "An address with more distinct senders or recipients than this in its window is a hub and not expanded"},
+	{Name: "--max-pages", Kind: "int", Default: 5, Help: "Pages of 200 transfers to read per address and kind; an address with more is treated as a hub"},
+	{Name: "--tokens", Kind: "list", Help: "TRC-20 tokens to follow: USDT (default), USDC, USDD, contract addresses, 'all', or 'none'"},
+	{Name: "--no-trx", Kind: "flag", Help: "Don't follow plain TRX transfers"},
+	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
+	{Name: "--audit", Kind: "str", Help: "Folder for a forensic audit log: a hash-chained record of every step and API call, the raw responses, and SHA-256 of every input and output file"},
+	{Name: "--no-evidence", Kind: "flag", Help: "With --audit, record the hash of each API response but don't keep the response itself"},
+	{Name: "--ots", Kind: "flag", Help: "With --audit, anchor the log's final hash in Bitcoin with OpenTimestamps"},
+	{Name: "--tsa", Kind: "str", Help: "With --audit, get an RFC 3161 timestamp from this authority URL (an ICP-Brasil ACT, or 'freetsa'); credentials from GV_TSA_USER and GV_TSA_PASSWORD"},
+}
+
+// ConfigFrom converts parsed arguments.
+func ConfigFrom(a crawl.Args) Config {
+	return Config{
+		APIKey: a.Str("--api-key"), Seed: strings.TrimSpace(a.Str("--seed")), Depth: a.Int("--depth"), MaxAddresses: a.Int("--max-addresses"),
+		RateSleep: a.Float("--rate-sleep"), Out: a.Str("--out"), NodesOut: a.Str("--nodes-out"), Exclude: a.List("--exclude"),
+		WindowDays: int64(a.Int("--window-days")), Direction: a.Str("--direction"), AnchorDate: a.Str("--anchor-date"),
+		StartDate: a.Str("--start-date"), HubFanoutThreshold: a.Int("--hub-fanout-threshold"), MaxPages: a.Int("--max-pages"),
+		Tokens: a.List("--tokens"), NoTRX: a.Flag("--no-trx"), LabelCSV: a.Str("--label-csv"),
+	}
+}
+
+// ---- addresses -------------------------------------------------------------
+
+const b58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+// FromHex turns a 41-prefixed hex address into its T… form.
+func FromHex(h string) string {
+	h = strings.TrimPrefix(strings.ToLower(h), "0x")
+	if len(h) == 40 {
+		h = "41" + h
+	}
+	b, err := hex.DecodeString(h)
+	if err != nil || len(b) != 21 {
+		return h
+	}
+	s1 := sha256.Sum256(b)
+	s2 := sha256.Sum256(s1[:])
+	full := append(b, s2[:4]...)
+	n := new(big.Int).SetBytes(full)
+	var out []byte
+	m, zero := new(big.Int), big.NewInt(0)
+	for n.Cmp(zero) > 0 {
+		n.DivMod(n, big.NewInt(58), m)
+		out = append([]byte{b58[m.Int64()]}, out...)
+	}
+	for _, c := range full {
+		if c != 0 {
+			break
+		}
+		out = append([]byte{'1'}, out...)
+	}
+	return string(out)
+}
+
+// Valid checks a T… address's checksum.
+func Valid(a string) bool {
+	if len(a) != 34 || a[0] != 'T' {
+		return false
+	}
+	n := new(big.Int)
+	for _, c := range []byte(a) {
+		i := strings.IndexByte(b58, c)
+		if i < 0 {
+			return false
+		}
+		n.Mul(n, big.NewInt(58)).Add(n, big.NewInt(int64(i)))
+	}
+	b := n.Bytes()
+	if len(b) != 25 || b[0] != 0x41 {
+		return false
+	}
+	s1 := sha256.Sum256(b[:21])
+	s2 := sha256.Sum256(s1[:])
+	return string(s2[:4]) == string(b[21:])
+}
+
+// ---- API ---------------------------------------------------------------------
+
+type client struct {
+	http     *http.Client
+	key      string
+	sleep    float64 // current pause between calls
+	floor    float64 // the pause asked for; sleep returns to it
+	calm     int     // calls since the last rate limit
+	maxPages int
+	log      crawl.Log
+	ctx      context.Context
+	lastErr  string
+}
+
+func (c *client) get(path string, q url.Values) (map[string]any, error) {
+	u := APIBase + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(c.ctx, "GET", u, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/json")
+		if c.key != "" {
+			req.Header.Set("TRON-PRO-API-KEY", c.key)
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode == 429 && attempt < 6 {
+			// Slow down for good, not just this once: TronGrid's keyless
+			// limit is low, and hammering it only gets more refusals.
+			c.calm = 0
+			c.sleep = minF(maxF(c.sleep*2, 1), 8)
+			wait := float64(int(2) << attempt)
+			if attempt == 0 {
+				c.log.Errorf("  [!] TronGrid rate limit: waiting %.0fs, then one call every %.1fs (an API key raises the limit)", wait, c.sleep)
+			}
+			if err := crawl.Sleep(c.ctx, wait); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if c.calm++; c.calm >= 25 && c.sleep > c.floor {
+			c.sleep, c.calm = maxF(c.floor, c.sleep/2), 0
+		}
+		if resp.StatusCode != 200 {
+			return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body[:min(len(body), 200)])))
+		}
+		var d map[string]any
+		if err := json.Unmarshal(body, &d); err != nil {
+			return nil, err
+		}
+		if ok, has := d["success"].(bool); has && !ok {
+			return nil, fmt.Errorf("TronGrid error: %v", d["error"])
+		}
+		return d, nil
+	}
+}
+
+// Transfer is one movement of TRX or a token between two addresses.
+type Transfer struct {
+	Hash     string
+	Block    int64
+	TS       int64 // seconds
+	From, To string
+	Kind     string // "trx" or "token"
+	Asset    string
+	Amount   float64
+	Raw      string // integer amount as given
+	Contract string
+	Status   string
+}
+
+func (t Transfer) id() string {
+	return t.Hash + ":" + t.Kind + ":" + t.From + ":" + t.To + ":" + t.Raw + ":" + t.Contract
+}
+
+// pages reads a TronGrid list, following fingerprints. capped is true when
+// more pages remained after maxPages.
+func (c *client) pages(path string, q url.Values, each func(map[string]any)) (capped bool, err error) {
+	q.Set("limit", "200")
+	q.Set("only_confirmed", "true")
+	// Oldest first: a window is read from its start, and a page limit cuts
+	// off the latest transfers, not the earliest.
+	q.Set("order_by", "block_timestamp,asc")
+	for p := 0; p < c.maxPages; p++ {
+		d, err := c.get(path, q)
+		if err != nil {
+			if c.ctx.Err() != nil {
+				return false, c.ctx.Err()
+			}
+			c.lastErr = err.Error()
+			c.log.Errorf("  [!] request failed (%s): %v", path, err)
+			return false, nil
+		}
+		items, _ := d["data"].([]any)
+		for _, x := range items {
+			if m, ok := x.(map[string]any); ok {
+				each(m)
+			}
+		}
+		meta, _ := d["meta"].(map[string]any)
+		fp, _ := meta["fingerprint"].(string)
+		if err := crawl.Sleep(c.ctx, c.sleep); err != nil {
+			return false, err
+		}
+		if fp == "" || len(items) == 0 {
+			return false, nil
+		}
+		q.Set("fingerprint", fp)
+	}
+	return true, nil
+}
+
+func str(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case nil:
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+
+func scale(raw string, dec int) float64 {
+	n, ok := new(big.Int).SetString(raw, 10)
+	if !ok {
+		return 0
+	}
+	f := new(big.Float).SetInt(n)
+	f.Quo(f, new(big.Float).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(dec)), nil)))
+	x, _ := f.Float64()
+	return x
+}
+
+func window(q url.Values, lo, hi int64) url.Values {
+	if lo > 0 {
+		q.Set("min_timestamp", strconv.FormatInt(lo*1000, 10))
+	}
+	if hi > 0 {
+		q.Set("max_timestamp", strconv.FormatInt(hi*1000+999, 10))
+	}
+	return q
+}
+
+// trx lists TRX transfers of addr between lo and hi (0: open).
+func (c *client) trx(addr string, lo, hi int64) ([]Transfer, bool, error) {
+	var out []Transfer
+	capped, err := c.pages("/v1/accounts/"+addr+"/transactions", window(url.Values{}, lo, hi), func(m map[string]any) {
+		raw, _ := m["raw_data"].(map[string]any)
+		cs, _ := raw["contract"].([]any)
+		if len(cs) == 0 {
+			return
+		}
+		c0, _ := cs[0].(map[string]any)
+		if str(c0["type"]) != "TransferContract" {
+			return
+		}
+		par, _ := c0["parameter"].(map[string]any)
+		v, _ := par["value"].(map[string]any)
+		amt := str(v["amount"])
+		status := ""
+		if rets, ok := m["ret"].([]any); ok && len(rets) > 0 {
+			if r0, ok := rets[0].(map[string]any); ok {
+				status = str(r0["contractRet"])
+			}
+		}
+		bt, _ := m["block_timestamp"].(float64)
+		bn, _ := m["blockNumber"].(float64)
+		out = append(out, Transfer{Hash: str(m["txID"]), Block: int64(bn), TS: int64(bt) / 1000, From: FromHex(str(v["owner_address"])), To: FromHex(str(v["to_address"])),
+			Kind: "trx", Asset: "TRX", Amount: scale(amt, 6), Raw: amt, Status: status})
+	})
+	return out, capped, err
+}
+
+// tokens lists TRC-20 transfers of addr (one contract, or all when "").
+func (c *client) tokens(addr, contract string, lo, hi int64) ([]Transfer, bool, error) {
+	q := window(url.Values{}, lo, hi)
+	if contract != "" {
+		q.Set("contract_address", contract)
+	}
+	var out []Transfer
+	capped, err := c.pages("/v1/accounts/"+addr+"/transactions/trc20", q, func(m map[string]any) {
+		if ty := str(m["type"]); ty != "" && ty != "Transfer" {
+			return // approvals move no money
+		}
+		ti, _ := m["token_info"].(map[string]any)
+		dec, _ := ti["decimals"].(float64)
+		con := str(ti["address"])
+		bt, _ := m["block_timestamp"].(float64)
+		raw := str(m["value"])
+		out = append(out, Transfer{Hash: str(m["transaction_id"]), TS: int64(bt) / 1000, From: str(m["from"]), To: str(m["to"]),
+			Kind: "token", Asset: asset(str(ti["symbol"]), con), Amount: scale(raw, int(dec)), Raw: raw, Contract: con, Status: str(m["type"])})
+	})
+	return out, capped, err
+}
+
+func asset(symbol, contract string) string {
+	s := strings.TrimSpace(symbol)
+	if s == "" {
+		s = "token " + contract
+	}
+	if off := officialTokens[strings.ToUpper(s)]; off != "" && off != contract {
+		return s + " (NOT the official contract)"
+	}
+	return s
+}
+
+// ---- crawl -------------------------------------------------------------------
+
+type node struct {
+	addr       string
+	role       string
+	depth      int64
+	receivedAt int64
+	hubReason  string
+	senders    pycsv.Value
+	recipients pycsv.Value
+}
+
+type crawler struct {
+	cfg       Config
+	c         *client
+	log       crawl.Log
+	contracts []string // token contracts to follow; nil + all = every token
+	all       bool
+	visited   map[string]bool
+	exclude   map[string]bool
+	nodes     map[string]*node
+	order     []string
+	rows      []*pycsv.Row
+	cache     map[string]fetched
+}
+
+type fetched struct {
+	list   []Transfer
+	capped bool
+}
+
+// history is every followed transfer of addr between lo and hi, in time
+// order, and whether a page limit cut it short.
+func (k *crawler) history(addr string, lo, hi int64) ([]Transfer, bool, error) {
+	key := fmt.Sprintf("%s|%d|%d", addr, lo, hi)
+	if f, ok := k.cache[key]; ok {
+		return f.list, f.capped, nil
+	}
+	var all []Transfer
+	capped := false
+	if !k.cfg.NoTRX {
+		l, c, err := k.c.trx(addr, lo, hi)
+		if err != nil {
+			return nil, false, err
+		}
+		all, capped = append(all, l...), capped || c
+	}
+	targets := k.contracts
+	if k.all {
+		targets = []string{""}
+	}
+	for _, con := range targets {
+		l, c, err := k.c.tokens(addr, con, lo, hi)
+		if err != nil {
+			return nil, false, err
+		}
+		all, capped = append(all, l...), capped || c
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].TS < all[j].TS })
+	// Some endpoints list a transfer once per side; keep it once.
+	seen := map[string]bool{}
+	uniq := all[:0]
+	for _, t := range all {
+		if !seen[t.id()] {
+			seen[t.id()] = true
+			uniq = append(uniq, t)
+		}
+	}
+	k.cache[key] = fetched{uniq, capped}
+	return uniq, capped, nil
+}
+
+func (k *crawler) window(recv int64) (int64, int64) {
+	w := k.cfg.WindowDays * day
+	switch k.cfg.Direction {
+	case "forward":
+		return recv, recv + w
+	case "backward":
+		return recv - w, recv
+	}
+	return recv - w, recv + w
+}
+
+// hub decides whether addr is a hub from its transfers in its own window.
+func (k *crawler) hub(addr string, lo, hi int64) (bool, string, pycsv.Value, pycsv.Value, error) {
+	list, capped, err := k.history(addr, lo, hi)
+	if err != nil {
+		return false, "", nil, nil, err
+	}
+	s, r := map[string]bool{}, map[string]bool{}
+	for _, t := range list {
+		if t.To == addr {
+			s[t.From] = true
+		}
+		if t.From == addr {
+			r[t.To] = true
+		}
+	}
+	ds, dr := int64(len(s)), int64(len(r))
+	th := k.cfg.HubFanoutThreshold
+	switch {
+	case capped:
+		return true, "history_over_page_limit", ds, dr, nil
+	case len(s) > th || len(r) > th:
+		return true, "high_fanout", ds, dr, nil
+	}
+	return false, "", ds, dr, nil
+}
+
+func (k *crawler) record(addr, role string, depth, recv int64, reason string, ds, dr pycsv.Value) {
+	n, ok := k.nodes[addr]
+	if !ok {
+		k.nodes[addr] = &node{addr, role, depth, recv, reason, ds, dr}
+		k.order = append(k.order, addr)
+		return
+	}
+	if depth < n.depth {
+		n.depth = depth
+	}
+	if role == "HUB_TERMINAL" {
+		n.role, n.hubReason = role, reason
+	}
+	if ds != nil {
+		n.senders, n.recipients = ds, dr
+	}
+}
+
+var edgeFields = []string{"tx_hash", "block", "timestamp", "datetime_utc", "from", "to", "network", "transfer_type", "asset", "amount", "token_contract", "status", "transfer_id",
+	"node_address", "node_received_at", "node_window_low", "node_window_high", "discovered_from_node_depth", "in_window", "edge_relation", "target_is_hub", "target_hub_reason"}
+
+func row(t Transfer, nodeAddr string, recv, lo, hi int64, depth int64, inWin bool) *pycsv.Row {
+	r := pycsv.NewRow()
+	var block pycsv.Value
+	if t.Block > 0 {
+		block = t.Block
+	}
+	vals := []pycsv.Value{t.Hash, block, t.TS, crawl.UTC(t.TS), t.From, t.To, "tron", t.Kind, t.Asset, t.Amount, t.Contract, t.Status, t.id(),
+		nodeAddr, recv, lo, hi, depth, inWin, "expansion", false, ""}
+	for i, f := range edgeFields {
+		r.Set(f, vals[i])
+	}
+	return r
+}
+
+func (k *crawler) seedReceivedAt(seed string) (int64, string, error) {
+	if k.cfg.AnchorDate != "" {
+		ts, err := crawl.ParseDate(k.cfg.AnchorDate)
+		return ts, "user-specified exact date " + k.cfg.AnchorDate, err
+	}
+	var floor int64
+	if k.cfg.StartDate != "" {
+		var err error
+		if floor, err = crawl.ParseDate(k.cfg.StartDate); err != nil {
+			return 0, "", err
+		}
+	}
+	list, _, err := k.history(seed, floor, 0)
+	if err != nil {
+		return 0, "", err
+	}
+	var in, any []int64
+	for _, t := range list {
+		any = append(any, t.TS)
+		if t.To == seed {
+			in = append(in, t.TS)
+		}
+	}
+	if k.cfg.StartDate != "" && len(in) > 0 {
+		return in[len(in)-1], "most recent INCOMING transfer on/after --start-date " + k.cfg.StartDate, nil
+	}
+	if len(in) > 0 {
+		return crawl.MedianInt(in), "median of seed's own INCOMING transfer timestamps", nil
+	}
+	if len(any) > 0 {
+		return crawl.MedianInt(any), "seed had no incoming transfers -- used median of all its transfers instead", nil
+	}
+	if k.c.lastErr != "" {
+		return 0, "", fmt.Errorf("TronGrid refused the seed lookup: %s", k.c.lastErr)
+	}
+	return time.Now().Unix(), "seed had no transfers at all -- defaulted to now()", nil
+}
+
+type item struct {
+	addr  string
+	depth int64
+	recv  int64
+}
+
+func (k *crawler) run() error {
+	seed := k.cfg.Seed
+	k.log.Printf("[seed] fetching transfers for %s ...", seed)
+	recv, source, err := k.seedReceivedAt(seed)
+	if err != nil {
+		return err
+	}
+	k.log.Printf("[anchor] seed received_at = %s  (%s)\n", crawl.ISO(recv), source)
+	k.record(seed, "SEED", 0, recv, "", nil, nil)
+	queue := []item{{seed, 0, recv}}
+	for len(queue) > 0 && len(k.visited) < k.cfg.MaxAddresses {
+		q := queue[0]
+		queue = queue[1:]
+		if k.visited[q.addr] || k.exclude[q.addr] {
+			continue
+		}
+		k.visited[q.addr] = true
+		lo, hi := k.window(q.recv)
+		k.log.Printf("[depth %d] %s  received_at=%s  window=[%s .. %s]  (%d/%d visited)", q.depth, q.addr, crawl.ISO(q.recv), crawl.ISO(lo), crawl.ISO(hi), len(k.visited), k.cfg.MaxAddresses)
+		list, capped, err := k.history(q.addr, lo, hi)
+		if err != nil {
+			return err
+		}
+		if capped {
+			k.log.Errorf("  [!] %s has more than %d pages of transfers in its window; only the first ones are listed", q.addr, k.cfg.MaxPages)
+		}
+		for _, t := range list {
+			inWin := t.TS != 0 && lo <= t.TS && t.TS <= hi
+			r := row(t, q.addr, q.recv, lo, hi, q.depth, inWin)
+			k.rows = append(k.rows, r)
+			if !inWin || q.depth >= int64(k.cfg.Depth) || (t.Kind == "trx" && t.Status != "" && t.Status != "SUCCESS") {
+				continue
+			}
+			var next []string
+			d := k.cfg.Direction
+			if (d == "forward" || d == "both") && t.From == q.addr {
+				next = append(next, t.To)
+			}
+			if (d == "backward" || d == "both") && t.To == q.addr {
+				next = append(next, t.From)
+			}
+			for _, a := range next {
+				if a == "" || a == q.addr || k.visited[a] || k.exclude[a] {
+					continue
+				}
+				if _, known := k.nodes[a]; known {
+					continue
+				}
+				// Once enough addresses are queued to reach the cap, checking
+				// more of them would only cost calls: list them unchecked.
+				if len(k.visited)+len(queue) >= k.cfg.MaxAddresses {
+					k.record(a, "PATH", q.depth+1, t.TS, "not checked: --max-addresses reached", nil, nil)
+					continue
+				}
+				nlo, nhi := k.window(t.TS)
+				isHub, reason, ds, dr, err := k.hub(a, nlo, nhi)
+				if err != nil {
+					return err
+				}
+				if isHub {
+					r.Set("target_is_hub", true)
+					r.Set("target_hub_reason", reason)
+					k.record(a, "HUB_TERMINAL", q.depth+1, t.TS, reason, ds, dr)
+					continue
+				}
+				k.record(a, "PATH", q.depth+1, t.TS, "", ds, dr)
+				queue = append(queue, item{a, q.depth + 1, t.TS})
+			}
+		}
+	}
+	return nil
+}
+
+// Run crawls and writes the two CSVs.
+func Run(ctx context.Context, cfg Config, log crawl.Log) error {
+	if !Valid(cfg.Seed) {
+		return fmt.Errorf("--seed %q is not a valid Tron address (T… with 34 characters)", cfg.Seed)
+	}
+	if cfg.MaxPages < 1 {
+		cfg.MaxPages = 1
+	}
+	k := &crawler{cfg: cfg, log: log, visited: map[string]bool{}, exclude: map[string]bool{}, nodes: map[string]*node{}, cache: map[string]fetched{},
+		c: &client{http: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, sleep: cfg.RateSleep, floor: cfg.RateSleep, maxPages: cfg.MaxPages, log: log, ctx: ctx}}
+	for _, a := range cfg.Exclude {
+		k.exclude[strings.TrimSpace(a)] = true
+	}
+	toks := cfg.Tokens
+	if len(toks) == 0 {
+		toks = []string{"USDT"}
+	}
+	for _, t := range toks {
+		switch u := strings.ToUpper(strings.TrimSpace(t)); {
+		case u == "ALL":
+			k.all = true
+		case u == "NONE" || u == "":
+		case officialTokens[u] != "":
+			k.contracts = append(k.contracts, officialTokens[u])
+		case Valid(t):
+			k.contracts = append(k.contracts, t)
+		default:
+			return fmt.Errorf("--tokens: %q is not a known token (USDT, USDC, USDD) or a Tron contract address", t)
+		}
+	}
+	what := []string{}
+	if !cfg.NoTRX {
+		what = append(what, "TRX")
+	}
+	if k.all {
+		what = append(what, "all TRC-20 tokens")
+	} else if len(k.contracts) > 0 {
+		what = append(what, "TRC-20 "+strings.Join(k.contracts, ", "))
+	}
+	if len(what) == 0 {
+		return errors.New("nothing to follow: --no-trx with --tokens none")
+	}
+	log.Printf("[sources] Tron via TronGrid: %s", strings.Join(what, "; "))
+
+	crawlErr := k.run()
+	stopped := errors.Is(crawlErr, context.Canceled)
+	if crawlErr != nil && !stopped {
+		return crawlErr
+	}
+	if stopped {
+		log.Errorf("\n[!] Stopped -- saving partial results ...")
+	}
+	if len(k.rows) == 0 {
+		log.Printf("No transfers found anywhere in the crawl. Nothing to write.")
+		return crawlErr
+	}
+	if err := k.write(); err != nil {
+		return err
+	}
+	return crawlErr
+}
+
+func (k *crawler) write() error {
+	var labels map[string]crawl.Label
+	if k.cfg.LabelCSV != "" {
+		var err error
+		if labels, err = crawl.LoadLabels(k.cfg.LabelCSV, false, k.log); err != nil {
+			return err
+		}
+	}
+	fields := append([]string{}, edgeFields...)
+	rows := k.rows
+	if len(labels) > 0 {
+		fields = append(fields, "from_label", "to_label")
+		for _, r := range rows {
+			r.Set("from_label", labels[r.String("from")].Label)
+			r.Set("to_label", labels[r.String("to")].Label)
+		}
+	}
+	if err := pycsv.WriteFile(k.cfg.Out, fields, rows); err != nil {
+		return err
+	}
+	nf := []string{"address", "role", "min_depth_seen", "received_at", "is_contract", "hub_reason", "distinct_senders", "distinct_recipients"}
+	if len(labels) > 0 {
+		nf = append(nf, "label", "category")
+	}
+	var nrows []*pycsv.Row
+	hubs, unchecked := 0, 0
+	for _, a := range k.order {
+		n := k.nodes[a]
+		r := pycsv.NewRow()
+		for i, v := range []pycsv.Value{n.addr, n.role, n.depth, n.receivedAt, nil, n.hubReason, n.senders, n.recipients} {
+			r.Set(nf[i], v)
+		}
+		if len(labels) > 0 {
+			r.Set("label", labels[a].Label)
+			r.Set("category", labels[a].Category)
+		}
+		nrows = append(nrows, r)
+		if n.role == "HUB_TERMINAL" {
+			hubs++
+		} else if strings.HasPrefix(n.hubReason, "not checked") {
+			unchecked++
+		}
+	}
+	if err := pycsv.WriteFile(k.cfg.NodesOut, nf, nrows); err != nil {
+		return err
+	}
+	inWin := 0
+	for _, r := range k.rows {
+		if b, _ := r.Get("in_window").(bool); b {
+			inWin++
+		}
+	}
+	k.log.Printf("Wrote %d edge rows (%d in-window) across %d discovered addresses -> %s", len(k.rows), inWin, len(k.order), k.cfg.Out)
+	k.log.Printf("  expanded: %d   hub/terminal (not expanded): %d   found after the address cap (not checked): %d", len(k.visited), hubs, unchecked)
+	k.log.Printf("Node summary -> %s", k.cfg.NodesOut)
+	return nil
+}
+
+func minF(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxF(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}

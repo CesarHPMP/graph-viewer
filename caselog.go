@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
+	"github.com/CesarHPMP/graph-viewer/internal/job"
+	"github.com/CesarHPMP/graph-viewer/internal/report"
 )
 
 // The case log records what the analyst does in the viewer: files opened
@@ -79,9 +83,50 @@ func (a *App) CaseLog() (CaseLogInfo, error) {
 	return CaseLogInfo{Path: l.Path(), Head: l.Head(), Entries: n}, nil
 }
 
-// VerifyLog re-checks an audit log (a crawl's run folder or a case log).
-func (a *App) VerifyLog(path string) (audit.Report, error) {
-	return audit.Verify(path)
+// VerifyLog re-checks an audit log (a crawl's run folder or a case log) and
+// its timestamp proofs. Online, pending OpenTimestamps proofs are completed
+// and Bitcoin anchors are checked.
+func (a *App) VerifyLog(path string, online bool) (audit.Report, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	return audit.Check(ctx, path, online)
+}
+
+// StampLog timestamps a log's latest entry with OpenTimestamps and/or an
+// RFC 3161 authority (a URL, or "freetsa").
+func (a *App) StampLog(path string, ots bool, tsaURL string) (audit.StampResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	return audit.Stamp(ctx, path, audit.StampOptions{OTS: ots, TSA: job.TSAConfig(tsaURL)})
+}
+
+// ReportInfo says where a chain-of-custody report was written.
+type ReportInfo struct {
+	Path     string `json:"path"`
+	SHA256   string `json:"sha256"`
+	OK       bool   `json:"ok"`
+	Problems int    `json:"problems"`
+}
+
+// MakeReport writes the Portuguese chain-of-custody report for a log next
+// to it, with its SHA-256 in a .sha256 file, and opens it.
+func (a *App) MakeReport(path string, c report.Case, online bool) (ReportInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	page, r, err := report.Build(ctx, path, c, online, Version)
+	if err != nil {
+		return ReportInfo{}, err
+	}
+	out := filepath.Join(filepath.Dir(r.Path), "relatorio-cadeia-de-custodia.html")
+	if err := os.WriteFile(out, []byte(page), 0o644); err != nil {
+		return ReportInfo{}, err
+	}
+	sum, _, _ := audit.HashFile(out)
+	os.WriteFile(out+".sha256", []byte(sum+"  "+filepath.Base(out)+"\n"), 0o644)
+	if a.ctx != nil {
+		exec.Command("xdg-open", out).Start()
+	}
+	return ReportInfo{Path: out, SHA256: sum, OK: r.OK(), Problems: len(r.Problems)}, nil
 }
 
 func (a *App) closeCaseLog() {

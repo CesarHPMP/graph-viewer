@@ -1,0 +1,4 @@
+hello-world.txt(.ots) and incomplete.txt(.ots) are the example proofs of the
+reference OpenTimestamps client (github.com/opentimestamps/opentimestamps-client,
+examples/, LGPL-3.0), used here unchanged as test data.
+block-358391.header is the raw header of Bitcoin block 358391.

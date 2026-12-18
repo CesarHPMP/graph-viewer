@@ -7,15 +7,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
 	"github.com/CesarHPMP/graph-viewer/internal/btc"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/eth"
+	"github.com/CesarHPMP/graph-viewer/internal/tron"
+	"github.com/CesarHPMP/graph-viewer/internal/tsa"
 )
 
 // Version is the tool version written into audit logs.
@@ -33,21 +37,27 @@ type Job struct {
 	secret    string
 	ethCfg    eth.Config
 	btcCfg    btc.Config
+	tronCfg   tron.Config
 	FinalHash string // after Run, the audit log's final hash
+	Stamp     audit.StampOptions
+	Stamped   *audit.StampResult // after Run, the timestamps obtained
 	prog      string
 }
 
 // Options returns the chain's option list.
 func Options(chain string) []crawl.Opt {
-	if chain == "btc" {
+	switch chain {
+	case "btc":
 		return btc.Options
+	case "tron":
+		return tron.Options
 	}
 	return eth.Options
 }
 
 // Prepare parses a crawl's options. prog names the command in messages.
 func Prepare(prog, chain string, args []string) (*Job, error) {
-	if chain != "eth" && chain != "btc" {
+	if chain != "eth" && chain != "btc" && chain != "tron" {
 		return nil, fmt.Errorf("unknown chain %q", chain)
 	}
 	a, err := crawl.Parse(prog+" "+chain, args, Options(chain))
@@ -55,11 +65,19 @@ func Prepare(prog, chain string, args []string) (*Job, error) {
 		return nil, err
 	}
 	j := &Job{prog: prog, Chain: chain, Args: append([]string(nil), args...), AuditDir: a.Str("--audit"), Evidence: !a.Flag("--no-evidence")}
+	j.Stamp = audit.StampOptions{OTS: a.Flag("--ots"), TSA: TSAConfig(a.Str("--tsa"))}
+	if j.AuditDir == "" && (j.Stamp.OTS || j.Stamp.TSA.URL != "") {
+		return nil, errors.New("--ots and --tsa timestamp the audit log, so they need --audit FOLDER")
+	}
 	var label, rn, re string
 	if chain == "eth" {
 		j.ethCfg = eth.ConfigFrom(a)
 		c := j.ethCfg
 		j.Out, j.NodesOut, j.secret, label, rn, re = c.Out, c.NodesOut, c.APIKey, c.LabelCSV, c.ResumeFromNodes, c.ResumeFromEdges
+	} else if chain == "tron" {
+		j.tronCfg = tron.ConfigFrom(a)
+		c := j.tronCfg
+		j.Out, j.NodesOut, j.secret, label = c.Out, c.NodesOut, c.APIKey, c.LabelCSV
 	} else {
 		j.btcCfg = btc.ConfigFrom(a)
 		c := j.btcCfg
@@ -106,6 +124,8 @@ func (j *Job) Run(ctx context.Context, log crawl.Log) error {
 	ow, ew := al.Writer("out", log.Out), al.Writer("err", log.Err)
 	if j.Chain == "eth" {
 		j.ethCfg.Transport = al.Transport(j.ethCfg.Transport)
+	} else if j.Chain == "tron" {
+		j.tronCfg.Transport = al.Transport(j.tronCfg.Transport)
 	} else {
 		j.btcCfg.Transport = al.Transport(j.btcCfg.Transport)
 	}
@@ -132,13 +152,25 @@ func (j *Job) Run(ctx context.Context, log crawl.Log) error {
 		runErr = err
 	}
 	j.FinalHash = h
-	fmt.Fprintf(log.Err, "\n[audit] log: %s\n[audit] final hash: %s\n[audit] check it later with: %s verify %s\n", al.Path(), h, j.prog, j.AuditDir)
+	fmt.Fprintf(log.Err, "\n[audit] log: %s\n[audit] final hash: %s\n", al.Path(), h)
+	if err == nil && (j.Stamp.OTS || j.Stamp.TSA.URL != "") {
+		// Timestamping must not hang on a slow service after the work is done.
+		sctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		res, serr := audit.Stamp(sctx, al.Path(), j.Stamp)
+		cancel()
+		j.Stamped = &res
+		PrintStamp(log.Err, res, serr)
+	}
+	fmt.Fprintf(log.Err, "[audit] check it later with: %s verify %s\n", j.prog, j.AuditDir)
 	return runErr
 }
 
 func (j *Job) run(ctx context.Context, log crawl.Log) error {
-	if j.Chain == "eth" {
+	switch j.Chain {
+	case "eth":
 		return eth.Run(ctx, j.ethCfg, log)
+	case "tron":
+		return tron.Run(ctx, j.tronCfg, log)
 	}
 	return btc.Run(ctx, j.btcCfg, log)
 }
@@ -148,4 +180,33 @@ func abs(p string) string {
 		return a
 	}
 	return p
+}
+
+// TSAConfig turns a --tsa value into a config: a URL, or "freetsa".
+// Credentials come from the environment so they never land in a log.
+func TSAConfig(v string) tsa.Config {
+	v = strings.TrimSpace(v)
+	if strings.EqualFold(v, "freetsa") {
+		v = tsa.FreeTSA
+	}
+	return tsa.Config{URL: v, Username: os.Getenv("GV_TSA_USER"), Password: os.Getenv("GV_TSA_PASSWORD")}
+}
+
+// PrintStamp reports timestamps in the same style as the rest of the run.
+func PrintStamp(w io.Writer, r audit.StampResult, err error) {
+	if r.OTSFile != "" {
+		fmt.Fprintf(w, "[audit] OpenTimestamps: sent to %d calendar(s), proof %s (complete in a few hours: run verify --online)\n", r.Calendars, r.OTSFile)
+	}
+	if r.OTSError != "" {
+		fmt.Fprintf(w, "[audit] OpenTimestamps failed: %s\n", r.OTSError)
+	}
+	if r.TSRFile != "" {
+		fmt.Fprintf(w, "[audit] RFC 3161 timestamp: %s by %s, saved %s\n", r.TSRTime.Format(time.RFC3339), r.TSA, r.TSRFile)
+	}
+	if r.TSAError != "" {
+		fmt.Fprintf(w, "[audit] RFC 3161 timestamp failed: %s\n", r.TSAError)
+	}
+	if err != nil && r.OTSFile == "" && r.TSRFile == "" {
+		fmt.Fprintf(w, "[audit] no timestamp obtained: %v\n", err)
+	}
 }

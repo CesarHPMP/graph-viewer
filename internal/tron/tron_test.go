@@ -1,0 +1,177 @@
+package tron
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+)
+
+func TestAddresses(t *testing.T) {
+	// Known pair: the USDT contract.
+	if got := FromHex("41a614f803b6fd780986a42c78ec9c7f77e6ded13c"); got != USDT {
+		t.Fatalf("FromHex = %s, want %s", got, USDT)
+	}
+	if !Valid(USDT) || Valid("TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6u") || Valid("0xabc") {
+		t.Fatal("Valid gives wrong answers")
+	}
+}
+
+// A tiny TronGrid: seed S gets 100 USDT from F, sends 60 to A (TRX 5 too)
+// and 40 to H. H talks to 60 addresses, so it is a hub. A sends 60 on to B.
+// Pages hold 2 items, to exercise fingerprints.
+type xfer struct {
+	from, to string
+	ts       int64
+	usdt     int64 // in units of 1e-6
+	trx      int64 // in sun
+	approval bool
+}
+
+func mock(t *testing.T, xs []xfer) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		if len(parts) < 4 || parts[0] != "v1" || parts[1] != "accounts" {
+			http.NotFound(w, r)
+			return
+		}
+		addr := parts[2]
+		trc20 := len(parts) == 5 && parts[4] == "trc20"
+		q := r.URL.Query()
+		lo, _ := strconv.ParseInt(q.Get("min_timestamp"), 10, 64)
+		hi, _ := strconv.ParseInt(q.Get("max_timestamp"), 10, 64)
+		var items []any
+		for i, x := range xs {
+			if x.from != addr && x.to != addr {
+				continue
+			}
+			ms := x.ts * 1000
+			if (lo > 0 && ms < lo) || (hi > 0 && ms > hi) {
+				continue
+			}
+			h := fmt.Sprintf("%064x", i+1)
+			if trc20 && (x.usdt > 0 || x.approval) {
+				ty := "Transfer"
+				if x.approval {
+					ty = "Approval"
+				}
+				items = append(items, map[string]any{"transaction_id": h, "block_timestamp": ms, "from": x.from, "to": x.to, "type": ty, "value": strconv.FormatInt(x.usdt, 10),
+					"token_info": map[string]any{"symbol": "USDT", "address": USDT, "decimals": 6}})
+			}
+			if !trc20 && x.trx > 0 {
+				items = append(items, map[string]any{"txID": h, "blockNumber": 100 + i, "block_timestamp": ms, "ret": []any{map[string]any{"contractRet": "SUCCESS"}},
+					"raw_data": map[string]any{"contract": []any{map[string]any{"type": "TransferContract", "parameter": map[string]any{"value": map[string]any{
+						"owner_address": toHex(x.from), "to_address": toHex(x.to), "amount": x.trx}}}}}})
+			}
+		}
+		start, _ := strconv.Atoi(q.Get("fingerprint"))
+		end := min(start+2, len(items))
+		meta := map[string]any{}
+		if end < len(items) {
+			meta["fingerprint"] = strconv.Itoa(end)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"success": true, "data": items[start:end], "meta": meta})
+	}))
+}
+
+var hexByAddr = map[string]string{}
+
+func toHex(a string) string { return hexByAddr[a] }
+
+func addr(n int) string {
+	h := fmt.Sprintf("41%040x", n+1)
+	a := FromHex(h)
+	hexByAddr[a] = h
+	return a
+}
+
+func TestCrawl(t *testing.T) {
+	S, F, A, B, H := addr(1), addr(2), addr(3), addr(4), addr(5)
+	day := int64(86400)
+	t0 := int64(1700000000)
+	xs := []xfer{
+		{from: F, to: S, ts: t0, usdt: 100_000000},
+		{from: S, to: A, ts: t0 + day, usdt: 60_000000},
+		{from: S, to: A, ts: t0 + day + 60, trx: 5_000000},
+		{from: S, to: H, ts: t0 + 2*day, usdt: 40_000000},
+		{from: S, to: B, ts: t0 + 2*day, approval: true},
+		{from: A, to: B, ts: t0 + 3*day, usdt: 60_000000},
+		{from: S, to: A, ts: t0 + 400*day, usdt: 1_000000}, // outside the window
+	}
+	for i := 0; i < 60; i++ {
+		xs = append(xs, xfer{from: H, to: addr(100 + i), ts: t0 + 3*day, usdt: 1_000000})
+	}
+	srv := mock(t, xs)
+	defer srv.Close()
+	old := APIBase
+	APIBase = srv.URL
+	defer func() { APIBase = old }()
+
+	dir := t.TempDir()
+	a, err := crawl.Parse("t", []string{"--seed", S, "--rate-sleep", "0", "--out", filepath.Join(dir, "e.csv"), "--nodes-out", filepath.Join(dir, "n.csv")}, Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if err := Run(context.Background(), ConfigFrom(a), crawl.Log{Out: &out, Err: &errb}); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out.String(), errb.String())
+	}
+	rows := readCSV(t, filepath.Join(dir, "e.csv"))
+	nodes := readCSV(t, filepath.Join(dir, "n.csv"))
+	role := map[string]string{}
+	for _, n := range nodes {
+		role[n["address"]] = n["role"]
+	}
+	if role[S] != "SEED" || role[A] != "PATH" || role[H] != "HUB_TERMINAL" || role[B] != "PATH" {
+		t.Fatalf("roles: %v\n%s", role, out.String())
+	}
+	var trx, approvals, aToB int
+	for _, r := range rows {
+		if r["transfer_type"] == "trx" && r["amount"] == "5.0" && r["from"] == S && r["to"] == A {
+			trx++
+		}
+		if r["from"] == S && r["to"] == B {
+			approvals++
+		}
+		if r["from"] == A && r["to"] == B && r["asset"] == "USDT" && r["amount"] == "60.0" {
+			aToB++
+		}
+	}
+	if trx == 0 || approvals != 0 || aToB == 0 {
+		t.Fatalf("trx=%d approvals=%d aToB=%d\n%s", trx, approvals, aToB, out.String())
+	}
+	if !strings.Contains(out.String(), "median of seed's own INCOMING") {
+		t.Fatalf("anchor: %s", out.String())
+	}
+}
+
+func readCSV(t *testing.T, p string) []map[string]string {
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	recs, err := csv.NewReader(f).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]string
+	for _, r := range recs[1:] {
+		m := map[string]string{}
+		for i, h := range recs[0] {
+			m[h] = r[i]
+		}
+		out = append(out, m)
+	}
+	return out
+}

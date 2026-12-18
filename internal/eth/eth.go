@@ -19,10 +19,7 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
 )
 
-const (
-	chainID = "1" // Ethereum mainnet
-	day     = crawl.DaySeconds
-)
+const day = crawl.DaySeconds
 
 // APIBase is the Etherscan V2 endpoint (V1 is deprecated; V2 needs chainid).
 // Tests point it at a local mock server.
@@ -51,6 +48,12 @@ type Config struct {
 	Transport    http.RoundTripper
 	ReexpandHubs bool
 	LabelCSV     string
+	// Beyond the Python crawler (see assets.go).
+	NetworkName string // --network: name or chain id
+	TokensSpec  string // --tokens: "all", symbols or contracts
+	Internal    bool
+	Net         Network     // resolved from NetworkName by Run
+	Tokens      TokenFilter // resolved from TokensSpec by Run
 }
 
 // Tx is one Etherscan txlist entry (all values are strings in the API).
@@ -114,6 +117,7 @@ func tsOf(t Tx) int64 {
 }
 
 type client struct {
+	chainID      string
 	lastAPIError string // the last refusal from Etherscan, e.g. "Invalid API Key"
 	http         *http.Client
 	key          string
@@ -123,7 +127,7 @@ type client struct {
 }
 
 func (c *client) get(params url.Values) (map[string]any, error) {
-	params.Set("chainid", chainID)
+	params.Set("chainid", c.chainID)
 	params.Set("apikey", c.key)
 	req, err := http.NewRequestWithContext(c.ctx, "GET", APIBase+"?"+params.Encode(), nil)
 	if err != nil {
@@ -393,7 +397,7 @@ func (k *crawler) classifyHub(addr string) (hubResult, error) {
 		k.hubCache[addr] = r
 		return r, nil
 	}
-	txs, err := k.c.txlist(addr)
+	txs, err := k.history(addr)
 	if err != nil {
 		return hubResult{}, err
 	}
@@ -429,7 +433,7 @@ func (k *crawler) logHubInbound(addr, reason string, h hubResult, discoveringHas
 	txs := h.fanoutTxs
 	if !h.fetched {
 		var err error
-		if txs, err = k.c.txlist(addr); err != nil {
+		if txs, err = k.history(addr); err != nil {
 			return err
 		}
 		if err := crawl.Sleep(k.c.ctx, k.cfg.RateSleep); err != nil {
@@ -446,7 +450,9 @@ func (k *crawler) logHubInbound(addr, reason string, h hubResult, discoveringHas
 		if ts != 0 {
 			dt = crawl.UTC(ts)
 		}
-		k.rows = append(k.rows, edgeRow(t, ts, dt, from, to, addr, nil, nil, nil, depthForRow, nil, "hub_inbound_only", true, reason))
+		r := edgeRow(t, ts, dt, from, to, addr, nil, nil, nil, depthForRow, nil, "hub_inbound_only", true, reason)
+		addExtra(r, t, k.cfg.Net)
+		k.rows = append(k.rows, r)
 	}
 	return nil
 }
@@ -491,7 +497,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 	forced := map[string]bool{}
 	if frontier == nil {
 		k.log.Printf("[seed] fetching transactions for %s ...", seed)
-		txs, err := k.c.txlist(seed)
+		txs, err := k.history(seed)
 		if err != nil {
 			return err
 		}
@@ -561,7 +567,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 		txs := q.txs
 		if !q.hasTxs {
 			var err error
-			if txs, err = k.c.txlist(addr); err != nil {
+			if txs, err = k.history(addr); err != nil {
 				return err
 			}
 			if err := crawl.Sleep(k.c.ctx, k.cfg.RateSleep); err != nil {
@@ -578,6 +584,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				dt = crawl.UTC(ts)
 			}
 			row := edgeRow(t, ts, dt, from, to, addr, q.receivedAt, lo, hi, depth+k.depthOffset, inWin, "expansion", false, "")
+			addExtra(row, t, k.cfg.Net)
 			k.rows = append(k.rows, row)
 			if !inWin || depth >= int64(k.cfg.Depth) {
 				continue
@@ -728,9 +735,28 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	if !isResume && cfg.Seed == "" {
 		return errors.New("--seed is required for a fresh run (or pass --resume-from-nodes/--resume-from-edges to resume)")
 	}
+	var err error
+	if cfg.Net, err = FindNetwork(cfg.NetworkName); err != nil {
+		return err
+	}
+	if cfg.Tokens, err = ParseTokens(cfg.TokensSpec, cfg.Net); err != nil {
+		return err
+	}
+	if cfg.Net.ID != "1" || cfg.Tokens.on() || cfg.Internal {
+		what := []string{"network " + cfg.Net.Name + " (chain " + cfg.Net.ID + ")"}
+		if cfg.Tokens.All {
+			what = append(what, "all ERC-20 tokens")
+		} else if len(cfg.Tokens.Contracts) > 0 {
+			what = append(what, "ERC-20 tokens "+strings.Join(cfg.Tokens.Contracts, ", "))
+		}
+		if cfg.Internal {
+			what = append(what, "internal transfers")
+		}
+		log.Printf("[sources] %s", strings.Join(what, "; "))
+	}
 	k := &crawler{
 		cfg: cfg, log: log,
-		c:       &client{http: &http.Client{Timeout: 15 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, sleep: cfg.RateSleep, log: log, ctx: ctx},
+		c:       &client{chainID: cfg.Net.ID, http: &http.Client{Timeout: 15 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, sleep: cfg.RateSleep, log: log, ctx: ctx},
 		visited: map[string]bool{}, codeCache: map[string]string{}, hubCache: map[string]hubResult{},
 		inboundDone: map[string]bool{}, nodes: map[string]*Node{}, exclude: map[string]bool{},
 	}
@@ -878,8 +904,13 @@ var Options = []crawl.Opt{
 	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level"},
 	{Name: "--reexpand-hubs", Kind: "flag"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
+	{Name: "--network", Kind: "str", Default: "ethereum", Help: "EVM network to crawl through Etherscan: ethereum, bsc, polygon, arbitrum, optimism, base, avalanche, linea, scroll, zksync, or a chain id (a free API key may not cover every network)"},
+	{Name: "--tokens", Kind: "list", Help: "Also follow ERC-20 transfers: 'all', or tokens by symbol (USDT USDC DAI WETH, official contracts only) or contract address"},
+	{Name: "--internal", Kind: "flag", Help: "Also follow internal transfers (value moved by contracts)"},
 	{Name: "--audit", Kind: "str", Help: "Folder for a forensic audit log: a hash-chained record of every step and API call, the raw responses, and SHA-256 of every input and output file"},
 	{Name: "--no-evidence", Kind: "flag", Help: "With --audit, record the hash of each API response but don't keep the response itself"},
+	{Name: "--ots", Kind: "flag", Help: "With --audit, anchor the log's final hash in Bitcoin with OpenTimestamps (free; complete after a few hours, run verify --online then)"},
+	{Name: "--tsa", Kind: "str", Help: "With --audit, get an RFC 3161 timestamp of the log's final hash from this authority URL (in Brazil, an ICP-Brasil ACT; 'freetsa' for the free test service). Credentials, if needed, come from GV_TSA_USER and GV_TSA_PASSWORD"},
 }
 
 // ConfigFrom converts parsed arguments into a Config.
@@ -891,6 +922,7 @@ func ConfigFrom(a crawl.Args) Config {
 		StartDate: a.Str("--start-date"), NoHubDetection: a.Flag("--no-hub-detection"), HubFanoutThreshold: a.Int("--hub-fanout-threshold"),
 		TerminalMode: a.Str("--terminal-mode"), ResumeFromNodes: a.Str("--resume-from-nodes"), ResumeFromEdges: a.Str("--resume-from-edges"), ResumeUnexpanded: a.Flag("--resume-unexpanded"),
 		ReexpandHubs: a.Flag("--reexpand-hubs"), LabelCSV: a.Str("--label-csv"),
+		NetworkName: a.Str("--network"), TokensSpec: strings.Join(a.List("--tokens"), ","), Internal: a.Flag("--internal"),
 	}
 }
 

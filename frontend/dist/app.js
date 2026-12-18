@@ -1426,7 +1426,8 @@ function crawlArgs(dir) {
   const chain = $('cChain').value, A = [];
   const v = (id) => $(id).value.trim();
   if (chain === 'eth') A.push('--api-key', v('cKey') ? '__KEY__' : 'YOUR_ETHERSCAN_KEY');
-  const resume = $('cResume').checked && lastRun && lastRun.chain === chain;
+  if (chain === 'tron' && v('cTronKey')) A.push('--api-key', '__KEY__');
+  const resume = $('cResume').checked && lastRun && lastRun.chain === chain && chain !== 'tron';
   // Continuing picks up every address the last run found but didn't expand,
   // and "Max addresses" counts new ones (the crawler's cap includes the old ones).
   if (resume) A.push('--resume-from-nodes', lastRun.nodes, '--resume-from-edges', lastRun.edges, '--resume-unexpanded');
@@ -1436,22 +1437,37 @@ function crawlArgs(dir) {
   if (v('cStart')) A.push('--start-date', v('cStart'));
   if (v('cAnchor')) A.push('--anchor-date', v('cAnchor'));
   if (v('cHub')) A.push('--hub-fanout-threshold', v('cHub'));
-  A.push('--rate-sleep', v('cSleep') || (chain === 'eth' ? '0.35' : '0.5'));
+  A.push('--rate-sleep', v('cSleep') || (chain === 'eth' ? '0.35' : chain === 'tron' ? (v('cTronKey') ? '0.15' : '0.4') : '0.5'));
+  if (chain === 'eth') {
+    if ($('cNet').value !== 'ethereum') A.push('--network', $('cNet').value);
+    const t = v('cEvmTok').split(/[\s,]+/).filter(Boolean); if (t.length) A.push('--tokens', ...t);
+    if ($('cInternal').checked) A.push('--internal');
+  }
+  if (chain === 'tron') {
+    const t = v('cTronTok').split(/[\s,]+/).filter(Boolean); A.push('--tokens', ...(t.length ? t : ['none']));
+    if (!$('cTrx').checked) A.push('--no-trx');
+  }
   if (chain === 'btc' && $('cSrc').value !== 'blockstream') A.push('--api-base', $('cSrc').value);
   const ex = v('cExclude').split(/[\s,]+/).filter(Boolean); if (ex.length) A.push('--exclude', ...ex);
   const pre = dir ? dir + '/' : '';
   A.push('--out', pre + chain + '_graph.csv', '--nodes-out', pre + chain + '_nodes_out.csv');
   if ($('cLabels').checked) A.push('--label-csv', pre + 'labels.csv');
-  if (dir) A.push('--audit', dir);
+  if (dir) {
+    A.push('--audit', dir);
+    const ts = stampSettings();
+    if (ts.ots) A.push('--ots');
+    if (ts.tsa) A.push('--tsa', ts.tsa);
+  }
   return A;
 }
 const shq = (s) => (/^[\w./:@=~-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'");
 function updateCmd() {
   const chain = $('cChain').value;
   $('cKeyRow').style.display = chain === 'eth' ? '' : 'none';
+  $('cTronRow').style.display = chain === 'tron' ? '' : 'none';
   $('cSrcRow').style.display = chain === 'btc' ? '' : 'none';
-  $('cResumeRow').style.display = lastRun && lastRun.chain === chain ? '' : 'none';
-  const args = crawlArgs(null).map((a) => (a === '__KEY__' ? '"$ETHERSCAN_KEY"' : shq(a)));
+  $('cResumeRow').style.display = lastRun && lastRun.chain === chain && chain !== 'tron' ? '' : 'none';
+  const args = crawlArgs(null).map((a) => (a === '__KEY__' ? (chain === 'tron' ? '"$TRONGRID_KEY"' : '"$ETHERSCAN_KEY"') : shq(a)));
   $('cCmd').textContent = 'graph-viewer ' + chain + ' ' + args.join(' ');
 }
 function openCrawler(chain, seed) {
@@ -1459,8 +1475,11 @@ function openCrawler(chain, seed) {
   if (chain) $('cChain').value = chain;
   if (seed) $('cSeed').value = seed;
   if (!$('cKey').value) $('cKey').value = store.get('ethKey', '');
+  if (!$('cTronKey').value) $('cTronKey').value = store.get('tronKey', '');
+  $('cNet').value = store.get('evmNet', 'ethereum');
   $('cSrc').value = store.get('btcSrc', 'blockstream');
   $('cRemember').checked = !!store.get('ethKey', '');
+  $('cTronRemember').checked = !!store.get('tronKey', '');
   $('cAddRow').style.display = graph && graph.order ? '' : 'none';
   updateCmd();
   $('dCrawl').showModal();
@@ -1492,17 +1511,19 @@ if (GV.native) {
 }
 async function runCrawler() {
   const chain = $('cChain').value;
-  const resume = $('cResume').checked && lastRun && lastRun.chain === chain;
+  const resume = $('cResume').checked && lastRun && lastRun.chain === chain && chain !== 'tron';
   const seed = $('cSeed').value.trim();
   if (!seed && !resume) { $('cSeed').focus(); toast('Enter a seed address or transaction'); return; }
   if (!resume) {
-    const ok = chain === 'eth' ? /^0x[0-9a-fA-F]{40}$/.test(seed) : /^([13][1-9A-HJ-NP-Za-km-z]{25,34}|(bc1|tb1)[02-9ac-hj-np-z]{8,87}|[0-9a-fA-F]{64})$/.test(seed);
-    if (!ok) { $('cSeed').focus(); toast(chain === 'eth' ? 'That is not an Ethereum address (0x followed by 40 hex characters)' : 'That is not a Bitcoin address or transaction hash'); return; }
+    const ok = chain === 'eth' ? /^0x[0-9a-fA-F]{40}$/.test(seed) : chain === 'tron' ? /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(seed) : /^([13][1-9A-HJ-NP-Za-km-z]{25,34}|(bc1|tb1)[02-9ac-hj-np-z]{8,87}|[0-9a-fA-F]{64})$/.test(seed);
+    if (!ok) { $('cSeed').focus(); toast(chain === 'eth' ? 'That is not an EVM address (0x followed by 40 hex characters)' : chain === 'tron' ? 'That is not a Tron address (T followed by 33 characters)' : 'That is not a Bitcoin address or transaction hash'); return; }
   }
   for (const id of ['cStart', 'cAnchor']) if ($(id).value.trim() && !/^\d{4}-\d{2}-\d{2}$/.test($(id).value.trim())) { $(id).focus(); toast('Write dates as YYYY-MM-DD'); return; }
-  const key = $('cKey').value.trim();
+  const key = chain === 'tron' ? $('cTronKey').value.trim() : $('cKey').value.trim();
   if (chain === 'eth' && !key) { $('cKey').focus(); toast('The Ethereum crawler needs an Etherscan API key'); return; }
-  store.set('ethKey', $('cRemember').checked ? key : '');
+  if (chain === 'eth') store.set('ethKey', $('cRemember').checked ? key : '');
+  if (chain === 'tron') store.set('tronKey', $('cTronRemember').checked ? key : '');
+  store.set('evmNet', $('cNet').value);
   store.set('btcSrc', $('cSrc').value);
   $('cLog').textContent = '';
   const setRun = (on) => { $('cRun').textContent = on ? 'Stop' : 'Run crawler'; $('cRun').classList.toggle('danger', on); };
@@ -1543,25 +1564,68 @@ try { lastRun = JSON.parse(store.get('lastRun', 'null')); } catch {}
 
 // Audit section of the Export dialog: this session's case log and the last
 // crawl's audit log, each with its final hash and a check.
+// Timestamp and report settings, kept between sessions.
+function stampSettings() {
+  return { ots: store.get('stampOts', '1') === '1', tsa: store.get('tsaUrl', ''), caseNo: store.get('caseNo', ''), examiner: store.get('examiner', ''), org: store.get('org', '') };
+}
+
 async function showCaseLog() {
   const box = document.createElement('div'); box.className = 'audit';
   $('expList').prepend(box);
   let info; try { info = await GV.app.CaseLog(); } catch (e) { box.textContent = 'Case log unavailable: ' + (e.message || e); return; }
-  const row = (title, sub, path, hash, id) => `<div class="exp"><div style="min-width:0;flex:1"><b>${title}</b><p class="small">${sub}</p><p class="small hash" title="Final hash: write it in your case notes; it pins the log as it is now">${esc(hash)}</p><p class="small path">${esc(path)}</p><p class="small" id="${id}V"></p></div><div class="row nw"><button class="btn sm" id="${id}F" type="button">Show</button><button class="btn sm" id="${id}C" type="button">Verify</button></div></div>`;
-  box.innerHTML = row('Case log of this session', `${fmt(info.entries)} entries so far: files opened and exported with their SHA-256, crawls, edits and traced paths. Each step is hash-chained to the one before it.`, info.path, info.head, 'cl')
-    + (lastRun && lastRun.dir ? row('Audit log of the last crawl', 'Every API call with the hash of its raw response (kept in evidence/), every line the crawler printed, and the hash of each output file.', lastRun.dir + '/audit.jsonl', lastRun.audit || '', 'al') : '');
+  const ts = stampSettings();
+  const row = (title, sub, path, hash, id) => `<div class="exp"><div style="min-width:0;flex:1"><b>${title}</b><p class="small">${sub}</p><p class="small hash" title="Final hash: write it in your case notes; it pins the log as it is now">${esc(hash)}</p><p class="small path">${esc(path)}</p><p class="small" id="${id}V"></p></div><div class="row nw wrap"><button class="btn sm" id="${id}F" type="button">Show</button><button class="btn sm" id="${id}C" type="button" title="Re-check the log, its kept responses, files and timestamps; completes pending OpenTimestamps proofs">Verify</button><button class="btn sm" id="${id}T" type="button" title="Timestamp the log's latest entry (and so everything before it)">Timestamp</button><button class="btn sm" id="${id}R" type="button" title="Chain-of-custody report in Portuguese (CPP art. 158-B), to print or save as PDF">Report</button></div></div>`;
+  box.innerHTML = `<details class="stampcfg"><summary>Timestamps and report settings</summary>
+      <label class="chk"><input type="checkbox" id="sOts" ${ts.ots ? 'checked' : ''}> OpenTimestamps (free, anchored in Bitcoin after a few hours)</label>
+      <label>RFC 3161 timestamp authority <input id="sTsa" placeholder="your ICP-Brasil ACT's URL, or freetsa to test" value="${esc(ts.tsa)}"></label>
+      <p class="small">In Brazil, timestamps from an ACT accredited by ICP-Brasil have full legal standing. FreeTSA is free but not accredited. If your ACT needs a login, start the app with GV_TSA_USER and GV_TSA_PASSWORD set. New crawls are timestamped automatically with these settings.</p>
+      <label>Case number <input id="sCase" value="${esc(ts.caseNo)}"></label>
+      <label>Examiner <input id="sExam" value="${esc(ts.examiner)}"></label>
+      <label>Organisation <input id="sOrg" value="${esc(ts.org)}"></label>
+    </details>`
+    + row('Case log of this session', `${fmt(info.entries)} entries so far: files opened and exported with their SHA-256, crawls, edits and traced paths. Each step is hash-chained to the one before it.`, info.path, info.head, 'cl')
+    + (lastRun && lastRun.dir ? row('Audit log of the last crawl', 'Every API call with the hash of its raw response (kept in evidence/), every line the crawler printed, the hash of each output file, and its timestamps.', lastRun.dir + '/audit.jsonl', lastRun.audit || '', 'al') : '');
+  const save = () => { store.set('stampOts', $('sOts').checked ? '1' : ''); store.set('tsaUrl', $('sTsa').value.trim()); store.set('caseNo', $('sCase').value.trim()); store.set('examiner', $('sExam').value.trim()); store.set('org', $('sOrg').value.trim()); };
+  ['sOts', 'sTsa', 'sCase', 'sExam', 'sOrg'].forEach((k) => ($(k).onchange = save));
+  const say = (id, cls, text) => { const o = $(id + 'V'); o.className = 'small ' + cls; o.textContent = text; };
   const verify = async (path, id) => {
-    const out = $(id + 'V'); out.textContent = 'Checking…';
+    say(id, '', 'Checking (and completing pending timestamps)…');
     try {
-      const r = await GV.app.VerifyLog(path);
-      out.className = 'small ' + (r.problems && r.problems.length ? 'bad' : 'good');
-      out.textContent = r.problems && r.problems.length ? `FAILED: ${r.problems.length} problem(s). ${r.problems.slice(0, 3).map((p) => 'Line ' + p.line + ': ' + p.what).join(' · ')}`
-        : `Intact: ${fmt(r.entries)} entries, ${fmt(r.evidence_checked)} kept responses and ${fmt(r.files_checked)} files re-hashed. Final hash ${r.head.slice(0, 16)}…`;
-      step('audit log verified', { path, ok: !(r.problems && r.problems.length), entries: r.entries, final_hash: r.head });
-    } catch (e) { out.className = 'small bad'; out.textContent = String(e.message || e); }
+      const r = await GV.app.VerifyLog(path, true);
+      const bad = r.problems && r.problems.length;
+      const tss = (r.timestamps || []).map((t) => `${t.kind}: ${t.problem || t.status}`).join(' · ');
+      say(id, bad ? 'bad' : 'good', (bad ? `FAILED: ${r.problems.length} problem(s). ${r.problems.slice(0, 3).map((p) => 'Line ' + p.line + ': ' + p.what).join(' · ')}`
+        : `Intact: ${fmt(r.entries)} entries, ${fmt(r.evidence_checked)} kept responses and ${fmt(r.files_checked)} files re-hashed. Final hash ${r.head.slice(0, 16)}…`) + (tss ? ' Timestamps: ' + tss : ' No timestamps yet.'));
+      step('audit log verified', { path, ok: !bad, entries: r.entries, final_hash: r.head, timestamps: (r.timestamps || []).length });
+    } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
-  $('clF').onclick = () => GV.app.ShowInFolder(info.path); $('clC').onclick = () => verify(info.path, 'cl');
-  if ($('alF')) { $('alF').onclick = () => GV.app.ShowInFolder(lastRun.dir + '/audit.jsonl'); $('alC').onclick = () => verify(lastRun.dir, 'al'); }
+  const stamp = async (path, id) => {
+    save(); const s = stampSettings();
+    if (!s.ots && !s.tsa) { say(id, 'bad', 'Choose OpenTimestamps or a timestamp authority in the settings above.'); return; }
+    say(id, '', 'Getting timestamps…');
+    try {
+      const r = await GV.app.StampLog(path, s.ots, s.tsa);
+      const parts = [];
+      if (r.ots_file) parts.push(`OpenTimestamps sent to ${r.calendars} calendars (complete in a few hours; press Verify then)`);
+      if (r.ots_error) parts.push('OpenTimestamps failed: ' + r.ots_error);
+      if (r.tsr_file) parts.push(`RFC 3161 timestamp ${r.tsr_time} from ${r.tsa}`);
+      if (r.tsa_error) parts.push('RFC 3161 failed: ' + r.tsa_error);
+      say(id, r.ots_error || r.tsa_error ? 'bad' : 'good', `Entry ${r.seq} (${r.hash.slice(0, 16)}…) timestamped. ` + parts.join(' · '));
+      step('timestamp requested', { path, entry: r.seq, hash: r.hash, ots: r.ots_file || '', tsa: s.tsa, tsa_time: r.tsr_time || '' });
+    } catch (e) { say(id, 'bad', String(e.message || e)); }
+  };
+  const report = async (path, id) => {
+    save(); const s = stampSettings();
+    say(id, '', 'Writing the report…');
+    try {
+      const r = await GV.app.MakeReport(path, { Number: s.caseNo, Examiner: s.examiner, Org: s.org, Notes: '' }, true);
+      say(id, r.ok ? 'good' : 'bad', `Report written: ${r.path} (SHA-256 ${r.sha256.slice(0, 16)}…)` + (r.ok ? '' : ` — the log has ${r.problems} problem(s), listed in the report`));
+      step('report written', { path: r.path, sha256: r.sha256, log: path });
+    } catch (e) { say(id, 'bad', String(e.message || e)); }
+  };
+  const wire = (id, file, dir) => { $(id + 'F').onclick = () => GV.app.ShowInFolder(file); $(id + 'C').onclick = () => verify(dir, id); $(id + 'T').onclick = () => stamp(dir, id); $(id + 'R').onclick = () => report(dir, id); };
+  wire('cl', info.path, info.path);
+  if ($('alF')) wire('al', lastRun.dir + '/audit.jsonl', lastRun.dir);
 }
 
 $('viewBtn').onclick = () => setViewOnly(!viewOnly);

@@ -386,8 +386,11 @@
       time: pick(H, ['datetime_utc', 'date', 'datetime', 'time', 'timestamp', 'data']),
       type: pick(H, ['role', 'type', 'entity_type', 'kind']),
       cat: pick(H, ['category', 'categoria']),
+      asset: pick(H, ['asset', 'token_symbol', 'currency', 'moeda']),
       fromType: 'Address', toType: 'Address', typeText: 'Address',
     };
+    // Crawls that follow tokens carry the amount in its own asset's units.
+    if (m.asset >= 0 && H.indexOf('amount') >= 0) m.value = H.indexOf('amount');
     if (from >= 0 && to >= 0) m.kind = 'links';
     else if (label >= 0 && H.length <= 4 && (/hash|tx/.test(H[id] || '') || /tx/i.test(name || ''))) { m.kind = 'txlabels'; m.hash = id; }
     else if (id >= 0 && label >= 0 && H.length <= 4) m.kind = 'labels';
@@ -414,20 +417,24 @@
       const vcol = m.value >= 0 ? m.value : undefined, hcol = m.hash >= 0 ? m.hash : undefined, tcol = m.time >= 0 ? m.time : undefined;
       const unit = vcol === undefined ? '' : /btc/.test(H[vcol]) ? ' BTC' : /eth/.test(H[vcol]) ? ' ETH' : '';
       const fl = H.indexOf('from_label'), tl = H.indexOf('to_label');
+      const acol = m.asset >= 0 ? m.asset : -1, idcol = H.indexOf('transfer_id');
       for (let r = 1; r < rows.length; r++) {
         const row = rows[r], s = (row[m.from] || '').trim(), t = (row[m.to] || '').trim();
         if (!s || !t) continue;
         const a = node(s, m.fromType), b = node(t, m.toType);
         if (fl >= 0 && row[fl] && !a.csvLabel) a.csvLabel = row[fl];
         if (tl >= 0 && row[tl] && !b.csvLabel) b.csvLabel = row[tl];
-        const k = s + '\u0000' + t;
+        const asset = acol >= 0 ? (row[acol] || '').trim() : '';
+        const k = s + '\u0000' + t + (asset ? '\u0000' + asset : '');
         let e = edges.get(k);
-        if (!e) { e = { s, t, n: 0, v: 0, hashes: new Set(), first: '', last: '' }; edges.set(k, e); }
-        if (hcol !== undefined && row[hcol]) { if (e.hashes.has(row[hcol])) continue; e.hashes.add(row[hcol]); }
+        if (!e) { e = { s, t, n: 0, v: 0, hashes: new Set(), seen: new Set(), first: '', last: '' }; edges.set(k, e); }
+        const uid = idcol >= 0 && row[idcol] ? row[idcol] : hcol !== undefined ? row[hcol] : '';
+        if (uid) { if (e.seen.has(uid)) continue; e.seen.add(uid); }
+        if (hcol !== undefined && row[hcol]) e.hashes.add(row[hcol]);
         e.n++;
         if (vcol !== undefined) e.v += parseFloat(String(row[vcol]).replace(',', '.')) || 0;
         if (tcol !== undefined) { const d = row[tcol]; if (!e.first || d < e.first) e.first = d; if (!e.last || d > e.last) e.last = d; }
-        e.unit = unit; e.hasV = vcol !== undefined;
+        e.unit = asset ? ' ' + asset : unit; e.hasV = vcol !== undefined;
       }
     }
     for (const { rows, m, header } of extra) {

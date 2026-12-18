@@ -1,0 +1,540 @@
+// Package report writes a chain-of-custody report (relatório de cadeia de
+// custódia) in Portuguese for an audit log: a printable HTML page that lays
+// the log out along the stages of art. 158-B of the Brazilian Code of
+// Criminal Procedure (CPP, as amended by Lei 13.964/2019) and the practices
+// of ABNT NBR ISO/IEC 27037, with every hash and timestamp needed to check
+// it independently.
+//
+// The report describes what the log records. Stages the software cannot
+// attest (receiving, transport between people, disposal) are left as fields
+// for the examiner to fill in and sign.
+package report
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"html"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/CesarHPMP/graph-viewer/internal/audit"
+)
+
+// Case holds the details the examiner gives; all optional.
+type Case struct {
+	Number   string // número do caso / procedimento
+	Examiner string // perito / responsável
+	Org      string // órgão / unidade
+	Notes    string // observações
+}
+
+// Build checks the log (online when asked, which also completes pending
+// OpenTimestamps proofs) and returns the report as HTML.
+func Build(ctx context.Context, dir string, c Case, online bool, version string) (string, audit.Report, error) {
+	r, err := audit.Check(ctx, dir, online)
+	if err != nil {
+		return "", r, err
+	}
+	entries, err := readEntries(r.Path)
+	if err != nil {
+		return "", r, err
+	}
+	return render(r, entries, c, version, time.Now().UTC()), r, nil
+}
+
+func readEntries(path string) ([]audit.Entry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	var out []audit.Entry
+	for sc.Scan() {
+		var e audit.Entry
+		if json.Unmarshal(sc.Bytes(), &e) == nil {
+			out = append(out, e)
+		}
+	}
+	return out, sc.Err()
+}
+
+type facts struct {
+	start, end         *audit.Entry
+	requests, failures int
+	responses          int
+	bytes              float64
+	kept               int
+	hosts              map[string]int
+	firstServer        string
+	lastServer         string
+	inputs, outputs    []audit.Entry
+	files              []audit.Entry // viewer: opened/exported files
+	viewer             bool
+	steps              map[string]int
+}
+
+func gather(es []audit.Entry) facts {
+	f := facts{hosts: map[string]int{}, steps: map[string]int{}}
+	for i := range es {
+		e := &es[i]
+		f.steps[e.Kind]++
+		switch e.Kind {
+		case "start":
+			f.start = e
+			if s, _ := e.Data["session"].(string); s == "viewer" {
+				f.viewer = true
+			}
+		case "end":
+			f.end = e
+		case "request":
+			f.requests++
+			if u, err := url.Parse(str(e.Data["url"])); err == nil {
+				f.hosts[u.Host]++
+			}
+		case "response":
+			if str(e.Data["error"]) != "" {
+				f.failures++
+				continue
+			}
+			f.responses++
+			if n, ok := e.Data["bytes"].(float64); ok {
+				f.bytes += n
+			}
+			if str(e.Data["evidence"]) != "" {
+				f.kept++
+			}
+			if d := str(e.Data["server_date"]); d != "" {
+				if f.firstServer == "" {
+					f.firstServer = d
+				}
+				f.lastServer = d
+			}
+		case "input":
+			f.inputs = append(f.inputs, *e)
+		case "output":
+			f.outputs = append(f.outputs, *e)
+		case "file opened", "export", "file":
+			f.files = append(f.files, *e)
+		}
+	}
+	return f
+}
+
+func str(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case nil:
+		return ""
+	case float64:
+		if x == float64(int64(x)) {
+			return fmt.Sprintf("%d", int64(x))
+		}
+		return fmt.Sprintf("%g", x)
+	default:
+		b, _ := json.Marshal(x)
+		return string(b)
+	}
+}
+
+var h = html.EscapeString
+
+func render(r audit.Report, es []audit.Entry, c Case, version string, now time.Time) string {
+	f := gather(es)
+	var b strings.Builder
+	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
+	dash := func(s string) string {
+		if strings.TrimSpace(s) == "" {
+			return `<span class="fill">&nbsp;</span>`
+		}
+		return h(s)
+	}
+
+	w(`<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<title>Relatório de cadeia de custódia %s</title>
+<style>
+body{font:11pt/1.45 "DejaVu Sans",Arial,sans-serif;color:#111;max-width:60em;margin:2em auto;padding:0 1em}
+h1{font-size:17pt;margin:0 0 .2em}h2{font-size:13pt;border-bottom:1px solid #999;margin-top:1.6em;padding-bottom:.15em}
+table{border-collapse:collapse;width:100%%;margin:.4em 0;font-size:9.5pt}th,td{border:1px solid #bbb;padding:3px 5px;text-align:left;vertical-align:top}
+th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:break-all}
+.ok{color:#075e1f;font-weight:bold}.bad{color:#9b0b0b;font-weight:bold}.muted{color:#555}
+.fill{display:inline-block;min-width:16em;border-bottom:1px solid #333}
+.sign{margin-top:3em;display:flex;gap:3em}.sign div{flex:1;border-top:1px solid #333;padding-top:.3em;text-align:center}
+.small{font-size:9pt}@media print{body{margin:0;max-width:none}h2{page-break-after:avoid}tr{page-break-inside:avoid}}
+</style></head><body>
+`, h(c.Number))
+	w(`<h1>Relatório de cadeia de custódia de vestígios digitais</h1>
+<p class="muted">Gerado pelo Graph Viewer %s em %s (UTC) a partir do registro de auditoria <code>%s</code>.</p>
+`, h(version), now.Format("02/01/2006 15:04:05"), h(r.Path))
+
+	// 1. Identificação
+	w(`<h2>1. Identificação</h2><table>
+<tr><th style="width:28%%">Caso / procedimento</th><td>%s</td></tr>
+<tr><th>Perito / responsável</th><td>%s</td></tr>
+<tr><th>Órgão / unidade</th><td>%s</td></tr>
+`, dash(c.Number), dash(c.Examiner), dash(c.Org))
+	if f.start != nil {
+		d := f.start.Data
+		kind := "Coleta de dados de blockchain (" + strings.ToUpper(str(d["chain"])) + ")"
+		if f.viewer {
+			kind = "Sessão de análise no visualizador de grafos"
+		}
+		w(`<tr><th>Natureza do registro</th><td>%s</td></tr>
+<tr><th>Ferramenta</th><td>%s %s</td></tr>
+<tr><th>Computador / sistema</th><td>%s — %s</td></tr>
+<tr><th>Início / fim (relógio local, UTC)</th><td>%s — %s</td></tr>
+`, h(kind), h(str(d["tool"])), h(str(d["version"])), h(str(d["host"])), h(str(d["os"])), h(fmtTime(f.start.Time)), h(endTime(f.end)))
+		if args, ok := d["args"].([]any); ok {
+			w(`<tr><th>Parâmetros da coleta</th><td><code>%s</code></td></tr>`, h(joinArgs(args)))
+		}
+	}
+	if c.Notes != "" {
+		w(`<tr><th>Observações</th><td>%s</td></tr>`, h(c.Notes))
+	}
+	w(`</table>`)
+
+	// 2. Resultado da verificação
+	status := `<span class="ok">ÍNTEGRO</span> — a cadeia de hashes confere e todos os arquivos correspondem aos hashes registrados.`
+	if !r.OK() {
+		status = fmt.Sprintf(`<span class="bad">FALHA</span> — %d problema(s) encontrado(s); ver seção 8.`, len(r.Problems))
+	}
+	w(`<h2>2. Resultado da verificação</h2><table>
+<tr><th style="width:28%%">Situação</th><td>%s</td></tr>
+<tr><th>Entradas no registro</th><td>%d</td></tr>
+<tr><th>Hash final (SHA-256)</th><td class="hash">%s</td></tr>
+<tr><th>Respostas de API re-verificadas</th><td>%d de %d</td></tr>
+<tr><th>Arquivos re-verificados</th><td>%d</td></tr>
+<tr><th>Registro encerrado</th><td>%s</td></tr>
+</table>
+<p class="small">Cada entrada do registro contém o SHA-256 da entrada anterior; o hash final, portanto, resume todo o registro. Qualquer alteração, inclusão, remoção ou reordenação de entradas muda esse valor e é detectada na verificação.</p>
+`, status, r.Entries, h(r.Head), r.Evidence, r.Responses, r.Files, yesNo(r.Closed))
+
+	// 3. Etapas do art. 158-B
+	w(`<h2>3. Etapas da cadeia de custódia (CPP, art. 158-B)</h2>
+<p class="small">Correspondência entre as etapas legais e o que este registro documenta. As etapas que dependem de ação humana fora do software ficam para preenchimento do responsável.</p>
+<table><tr><th style="width:20%%">Etapa</th><th>Registro</th></tr>`)
+	seed := ""
+	if f.start != nil {
+		if args, ok := f.start.Data["args"].([]any); ok {
+			seed = argValue(args, "--seed")
+		}
+	}
+	hosts := hostList(f.hosts)
+	if f.viewer {
+		stage := func(n, text string) { w(`<tr><td>%s</td><td>%s</td></tr>`, n, text) }
+		stage("I – Reconhecimento", "Arquivos abertos na sessão: "+fmt.Sprint(len(f.files))+" (seção 5).")
+		stage("II – Isolamento", "Modo somente leitura: "+viewOnly(es)+".")
+		stage("III – Fixação", fmt.Sprintf("Registro passo a passo de %d ações, com data e hora de cada uma (seção 7).", r.Entries))
+		stage("IV – Coleta", "Não se aplica: a sessão analisa arquivos já coletados; o SHA-256 de cada arquivo aberto foi registrado.")
+		stage("V – Acondicionamento", "Arquivos identificados pelo SHA-256; o registro é encadeado por hashes.")
+		stage("VI – Transporte", `<span class="fill">&nbsp;</span>`)
+		stage("VII – Recebimento", `<span class="fill">&nbsp;</span>`)
+		stage("VIII – Processamento", fmt.Sprintf("Ações de análise registradas: %s.", h(stepList(f.steps))))
+		stage("IX – Armazenamento", "Registro em <code>"+h(filepath.Dir(r.Path))+"</code>; carimbos de tempo na seção 6.")
+		stage("X – Descarte", `<span class="fill">&nbsp;</span>`)
+	} else {
+		stage := func(n, text string) { w(`<tr><td>%s</td><td>%s</td></tr>`, n, text) }
+		stage("I – Reconhecimento", "Ponto de partida da coleta (semente): <code>"+h(orDash(seed))+"</code>; parâmetros completos na seção 1.")
+		stage("II – Isolamento", "Dados públicos de blockchain, consultados apenas para leitura nas fontes: "+h(hosts)+". A coleta não altera a origem.")
+		stage("III – Fixação", fmt.Sprintf("Registro passo a passo de %d entradas, com data e hora de cada requisição e resposta e o horário informado pelo servidor (%s a %s).", r.Entries, h(orDash(f.firstServer)), h(orDash(f.lastServer))))
+		stage("IV – Coleta", fmt.Sprintf("%d requisições, %d respostas (%s), %d falhas de rede.", f.requests, f.responses, size(f.bytes), f.failures))
+		stage("V – Acondicionamento", fmt.Sprintf("%d respostas brutas guardadas em <code>evidence/</code>, comprimidas e nomeadas pelo próprio SHA-256 (lacre digital).", f.kept))
+		stage("VI – Transporte", `<span class="fill">&nbsp;</span> <span class="small muted">(cópias conferem-se pelo hash final)</span>`)
+		stage("VII – Recebimento", `<span class="fill">&nbsp;</span>`)
+		stage("VIII – Processamento", fmt.Sprintf("Arquivos gerados: %d, com SHA-256 registrado ao fim da coleta (seção 5).", len(f.outputs)))
+		stage("IX – Armazenamento", "Registro e evidências em <code>"+h(filepath.Dir(r.Path))+"</code>; carimbos de tempo na seção 6.")
+		stage("X – Descarte", `<span class="fill">&nbsp;</span>`)
+	}
+	w(`</table>`)
+
+	// 4. Fontes
+	if len(f.hosts) > 0 {
+		w(`<h2>4. Fontes consultadas</h2><table><tr><th>Servidor</th><th>Requisições</th></tr>`)
+		for _, k := range sortedKeys(f.hosts) {
+			w(`<tr><td>%s</td><td>%d</td></tr>`, h(k), f.hosts[k])
+		}
+		w(`</table><p class="small">Chaves de API e senhas aparecem como <code>***</code> no registro.</p>`)
+	}
+
+	// 5. Arquivos
+	all := append(append(append([]audit.Entry{}, f.inputs...), f.outputs...), f.files...)
+	if len(all) > 0 {
+		w(`<h2>5. Arquivos e seus hashes</h2><table><tr><th>Entrada</th><th>Tipo</th><th>Arquivo</th><th>Tamanho</th><th>SHA-256</th></tr>`)
+		for _, e := range all {
+			kind := map[string]string{"input": "entrada", "output": "saída", "file opened": "aberto", "export": "exportado", "file": "arquivo"}[e.Kind]
+			role := str(e.Data["role"])
+			if role != "" {
+				kind += " (" + role + ")"
+			}
+			name := str(e.Data["path"])
+			if name == "" {
+				name = str(e.Data["name"])
+			}
+			sum := str(e.Data["sha256"])
+			if sum == "" {
+				sum = "ausente: " + str(e.Data["missing"])
+			}
+			w(`<tr><td>%d</td><td>%s</td><td><code>%s</code></td><td>%s</td><td class="hash">%s</td></tr>`, e.Seq, h(kind), h(name), size(num(e.Data["bytes"])), h(sum))
+		}
+		w(`</table>`)
+	}
+
+	// 6. Carimbos de tempo
+	w(`<h2>6. Carimbos de tempo</h2>`)
+	if len(r.Timestamps) == 0 {
+		w(`<p>Nenhum carimbo de tempo foi obtido para este registro. O horário das entradas é o do relógio deste computador e, nas respostas, o informado por cada servidor.</p>`)
+	} else {
+		w(`<table><tr><th>Tipo</th><th>Entrada coberta</th><th>Situação</th><th>Data/hora</th><th>Arquivo</th></tr>`)
+		for _, t := range r.Timestamps {
+			kind := t.Kind
+			st := t.Status
+			if t.Problem != "" {
+				st = `<span class="bad">` + h(t.Problem) + `</span>`
+			} else {
+				st = h(ptStatus(t))
+			}
+			extra := ""
+			if t.Authority != "" {
+				extra = `<br><span class="small">` + h(t.Authority) + `</span>`
+			}
+			for _, d := range t.Details {
+				if strings.Contains(d, "ICP-Brasil") {
+					extra += `<br><span class="small">` + h(ptICP(d)) + `</span>`
+				}
+			}
+			w(`<tr><td>%s</td><td>%d</td><td>%s%s</td><td>%s</td><td><code>%s</code></td></tr>`, h(kind), t.Seq, st, extra, h(orDash(t.Time)), h(t.File))
+		}
+		w(`</table><p class="small">O carimbo de tempo prova que o hash final (e, por ele, todo o registro) já existia no momento indicado. No Brasil, o carimbo emitido por Autoridade de Carimbo do Tempo (ACT) credenciada na ICP-Brasil (MP 2.200-2/2001) tem presunção de validade; o OpenTimestamps ancora o hash na blockchain do Bitcoin e pode ser conferido por qualquer pessoa, sem depender de terceiros.</p>`)
+	}
+
+	// 7. Registro de eventos
+	w(`<h2>7. Registro de eventos</h2><table><tr><th>#</th><th>Data/hora (UTC)</th><th>Evento</th><th>Detalhes</th><th>Hash da entrada</th></tr>`)
+	for _, e := range es {
+		w(`<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, e.Seq, h(fmtTime(e.Time)), h(ptKind(e.Kind)), h(summary(e)), h(e.Hash[:min(16, len(e.Hash))])+"…")
+	}
+	w(`</table>`)
+
+	// 8. Problemas e observações
+	if len(r.Problems)+len(r.Notes) > 0 {
+		w(`<h2>8. Problemas e observações da verificação</h2><ul>`)
+		for _, p := range r.Problems {
+			w(`<li class="bad">Entrada %d: %s</li>`, p.Line, h(p.What))
+		}
+		for _, n := range r.Notes {
+			w(`<li>%s</li>`, h(n))
+		}
+		w(`</ul>`)
+	}
+
+	// 9. Como conferir
+	dir := filepath.Dir(r.Path)
+	w(`<h2>9. Como conferir de forma independente</h2><ol class="small">
+<li>Verificar o registro, as evidências e os arquivos: <code>graph-viewer verify --online %s</code></li>
+<li>Recalcular o hash de cada arquivo da seção 5: <code>sha256sum ARQUIVO</code></li>
+<li>OpenTimestamps (cliente oficial): <code>ots verify -d %s %s/timestamps/%s.ots</code></li>
+<li>RFC 3161 (OpenSSL): <code>openssl ts -verify -in %s/timestamps/%s.tsr -digest %s -CAfile CADEIA_DA_ACT.pem</code></li>
+</ol>`, h(dir), h(r.Head), h(dir), h(r.Head), h(dir), h(r.Head), h(r.Head))
+
+	// Fundamentação
+	w(`<h2>10. Referências</h2><ul class="small">
+<li>Código de Processo Penal, arts. 158-A a 158-F (cadeia de custódia), incluídos pela Lei nº 13.964/2019.</li>
+<li>ABNT NBR ISO/IEC 27037:2013 — Diretrizes para identificação, coleta, aquisição e preservação de evidência digital.</li>
+<li>Medida Provisória nº 2.200-2/2001 (ICP-Brasil) e DOC-ICP-11/12 (carimbo do tempo).</li>
+<li>IETF RFC 3161 (Time-Stamp Protocol) e formato OpenTimestamps (opentimestamps.org).</li>
+</ul>`)
+
+	w(`<div class="sign"><div>Perito / responsável pela coleta</div><div>Recebido por (nome, data e hora)</div></div>
+<p class="small muted" style="margin-top:2em">Este relatório resume o registro de auditoria; em caso de divergência prevalece o registro, conferido pelo hash final acima.</p>
+</body></html>
+`)
+	return b.String()
+}
+
+func viewOnly(es []audit.Entry) string {
+	for _, e := range es {
+		if e.Kind == "view only" {
+			if l, _ := e.Data["locked"].(bool); l {
+				return "sim, bloqueado durante toda a sessão"
+			}
+			if on, _ := e.Data["on"].(bool); on {
+				return "ativado em parte da sessão"
+			}
+		}
+	}
+	return "não utilizado"
+}
+
+func ptStatus(t audit.ProofCheck) string {
+	s := t.Status
+	switch {
+	case strings.HasPrefix(s, "anchored in Bitcoin block"):
+		return "ancorado no bloco " + strings.TrimPrefix(s, "anchored in Bitcoin block ") + " do Bitcoin (conferido)"
+	case strings.HasPrefix(s, "signed by the authority"):
+		return "assinado pela autoridade (assinatura conferida)"
+	case strings.HasPrefix(s, "pending"):
+		return "pendente: aguardando confirmação no Bitcoin (algumas horas); rode verify --online depois"
+	case strings.HasPrefix(s, "complete (Bitcoin block"):
+		return "completo; conferir com verify --online"
+	}
+	return s
+}
+
+func ptICP(d string) string {
+	if strings.HasPrefix(d, "not") {
+		return "não emitido na ICP-Brasil"
+	}
+	return "emitido na ICP-Brasil"
+}
+
+var kindsPT = map[string]string{
+	"start": "início", "end": "fim", "request": "requisição", "response": "resposta",
+	"input": "arquivo de entrada", "output": "arquivo de saída", "out": "saída", "err": "mensagem",
+	"file opened": "arquivo aberto", "graph loaded": "grafo carregado", "session restored": "sessão restaurada",
+	"export": "exportação", "view only": "somente leitura", "trace path": "caminho traçado",
+	"crawl started": "coleta iniciada", "crawl loaded": "coleta carregada", "labels applied": "rótulos aplicados",
+	"rows pasted": "linhas coladas", "undo": "desfazer", "copied to clipboard": "copiado",
+	"audit log verified": "registro verificado",
+}
+
+func ptKind(k string) string {
+	if v, ok := kindsPT[k]; ok {
+		return v
+	}
+	return k
+}
+
+func summary(e audit.Entry) string {
+	d := e.Data
+	switch e.Kind {
+	case "request":
+		return str(d["method"]) + " " + str(d["url"])
+	case "response":
+		if s := str(d["error"]); s != "" {
+			return "erro: " + s
+		}
+		return fmt.Sprintf("HTTP %s, %s, SHA-256 %s", str(d["status"]), size(num(d["bytes"])), str(d["sha256"]))
+	case "out", "err":
+		return str(d["line"]) + str(d["text"])
+	case "start":
+		return str(d["tool"]) + " " + str(d["version"])
+	}
+	keys := make([]string, 0, len(d))
+	for k := range d {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := []string{}
+	for _, k := range keys {
+		v := str(d[k])
+		if len(v) > 160 {
+			v = v[:160] + "…"
+		}
+		parts = append(parts, k+": "+v)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func num(v any) float64 { f, _ := v.(float64); return f }
+
+func size(n float64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", n/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KB", n/(1<<10))
+	}
+	return fmt.Sprintf("%d bytes", int64(n))
+}
+
+func fmtTime(s string) string {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return s
+	}
+	return t.UTC().Format("02/01/2006 15:04:05.000")
+}
+
+func endTime(e *audit.Entry) string {
+	if e == nil {
+		return "não encerrado"
+	}
+	st := str(e.Data["status"])
+	if v, ok := map[string]string{"finished": "concluída", "stopped": "interrompida pelo usuário", "failed": "falhou", "app closed": "aplicativo fechado"}[st]; ok {
+		st = v
+	}
+	return fmtTime(e.Time) + " (" + st + ")"
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "sim"
+	}
+	return "não (a coleta pode ter sido interrompida)"
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "—"
+	}
+	return s
+}
+
+func joinArgs(a []any) string {
+	s := make([]string, len(a))
+	for i, x := range a {
+		s[i] = str(x)
+	}
+	return strings.Join(s, " ")
+}
+
+func argValue(a []any, name string) string {
+	for i, x := range a {
+		s := str(x)
+		if s == name && i+1 < len(a) {
+			return str(a[i+1])
+		}
+		if strings.HasPrefix(s, name+"=") {
+			return strings.TrimPrefix(s, name+"=")
+		}
+	}
+	return ""
+}
+
+func hostList(m map[string]int) string {
+	if len(m) == 0 {
+		return "—"
+	}
+	return strings.Join(sortedKeys(m), ", ")
+}
+
+func sortedKeys(m map[string]int) []string {
+	k := make([]string, 0, len(m))
+	for x := range m {
+		k = append(k, x)
+	}
+	sort.Strings(k)
+	return k
+}
+
+func stepList(m map[string]int) string {
+	parts := []string{}
+	for _, k := range sortedKeys(m) {
+		if k == "start" || k == "end" {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s (%d)", ptKind(k), m[k]))
+	}
+	if len(parts) == 0 {
+		return "nenhuma"
+	}
+	return strings.Join(parts, ", ")
+}

@@ -352,6 +352,10 @@ type Report struct {
 	Files     int       `json:"files_checked"`
 	Problems  []Problem `json:"problems"`
 	Notes     []string  `json:"notes"`
+	// Timestamps are the proofs kept next to the log (see Check).
+	Timestamps []ProofCheck `json:"timestamps,omitempty"`
+
+	hashes map[string]int
 }
 
 // OK reports whether nothing was found wrong.
@@ -367,7 +371,7 @@ func Verify(dir string) (Report, error) {
 		p = filepath.Join(dir, FileName)
 	}
 	base := filepath.Dir(p)
-	r := Report{Path: p, Head: Genesis}
+	r := Report{Path: p, Head: Genesis, hashes: map[string]int{}}
 	f, err := os.Open(p)
 	if err != nil {
 		return r, err
@@ -409,6 +413,7 @@ func Verify(dir string) (Report, error) {
 		}
 		prev = claimed
 		r.Entries++
+		r.hashes[claimed] = e.Seq
 		switch e.Kind {
 		case "end":
 			r.Closed = true

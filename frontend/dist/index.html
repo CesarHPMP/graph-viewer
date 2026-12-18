@@ -164,6 +164,9 @@ body.viewonly .edit,body.viewlocked .imp{display:none!important}
 .audit .hash,.audit .path{font-family:ui-monospace,monospace;font-size:11px;word-break:break-all;margin:2px 0 0}
 .audit .good{color:var(--ok,#3fb950)}.audit .bad{color:var(--bad,#f85149)}
 .audit{border-bottom:2px solid var(--line);margin-bottom:6px}
+.audit .wrap{display:grid;grid-template-columns:1fr 1fr;gap:4px;align-content:start;flex:none}
+.stampcfg{padding:6px 2px;font-size:12px}.stampcfg summary{cursor:pointer;font-weight:600}
+.stampcfg label{display:block;margin:6px 0}.stampcfg label input:not([type=checkbox]){width:100%;box-sizing:border-box;margin-top:2px}
 .row.nw{flex-wrap:nowrap}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 pre.cmd,pre.log{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;margin:6px 0;max-height:220px;overflow:auto}
@@ -333,14 +336,25 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
   <h2 class="dh">Run a crawler</h2>
   <div class="db">
     <div class="grid2">
-      <label class="fl">Chain<select id="cChain"><option value="btc">Bitcoin</option><option value="eth">Ethereum</option></select></label>
-      <label class="fl">Seed address or transaction<input id="cSeed" autocomplete="off" placeholder="bc1… / 0x…"></label>
+      <label class="fl">Chain<select id="cChain"><option value="btc">Bitcoin</option><option value="eth">Ethereum and EVM networks</option><option value="tron">Tron (TRX, USDT)</option></select></label>
+      <label class="fl">Seed address or transaction<input id="cSeed" autocomplete="off" placeholder="bc1… / 0x… / T…"></label>
       <label class="fl">Depth (hops)<input id="cDepth" type="number" min="1" max="10" value="3"></label>
       <label class="fl">Max addresses<input id="cMax" type="number" min="1" value="150"></label>
       <label class="fl">Window (days after receipt)<input id="cWin" type="number" min="1" value="270"></label>
       <label class="fl">Direction<select id="cDir"><option value="forward">Forward: where the money went</option><option value="backward">Backward: where it came from</option><option value="both">Both</option></select></label>
     </div>
-    <div id="cKeyRow"><label class="fl">Etherscan API key<input id="cKey" type="password" autocomplete="off"></label><label class="cb"><input type="checkbox" id="cRemember"> Remember the key on this computer</label></div>
+    <div id="cKeyRow"><label class="fl">Etherscan API key<input id="cKey" type="password" autocomplete="off"></label><label class="cb"><input type="checkbox" id="cRemember"> Remember the key on this computer</label>
+      <div class="grid2">
+        <label class="fl">Network<select id="cNet"><option value="ethereum">Ethereum</option><option value="bsc">BNB Smart Chain</option><option value="polygon">Polygon</option><option value="arbitrum">Arbitrum</option><option value="optimism">Optimism</option><option value="base">Base</option><option value="avalanche">Avalanche C-Chain</option><option value="linea">Linea</option><option value="scroll">Scroll</option><option value="zksync">zkSync Era</option></select></label>
+        <label class="fl">Tokens to follow<input id="cEvmTok" placeholder="e.g. USDT USDC, a contract, all, or empty for none" value="USDT USDC"></label>
+      </div>
+      <label class="cb"><input type="checkbox" id="cInternal" checked> Follow internal transfers (value moved by contracts)</label>
+      <p class="small">Tokens are matched by their official contract, so fake look-alike tokens aren't followed; with "all" they are listed and marked. Etherscan's free key may not cover every network.</p>
+    </div>
+    <div id="cTronRow"><div class="grid2">
+      <label class="fl">TronGrid API key (optional)<input id="cTronKey" type="password" autocomplete="off" placeholder="raises TronGrid's rate limit"></label>
+      <label class="fl">Tokens to follow<input id="cTronTok" value="USDT" placeholder="USDT USDC USDD, a contract, all, or none"></label>
+    </div><label class="cb"><input type="checkbox" id="cTrx" checked> Follow TRX transfers too</label><label class="cb"><input type="checkbox" id="cTronRemember"> Remember the key on this computer</label></div>
     <details class="adv"><summary>More options</summary>
       <div class="grid2">
         <label class="fl">Start date (YYYY-MM-DD)<input id="cStart" placeholder="optional"></label>
@@ -354,7 +368,7 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
     <label class="cb"><input type="checkbox" id="cLabels" checked> Pass the labels in this graph to the crawler (--label-csv)</label>
     <label class="cb" id="cResumeRow"><input type="checkbox" id="cResume"> Continue the last crawl: expand what it found but did not reach (Max addresses then counts new ones)</label>
     <label class="cb" id="cAddRow"><input type="checkbox" id="cAdd" checked> Add the results to the open graph</label>
-    <p class="small">The crawlers are built into this app, so nothing else needs installing. Bitcoin uses the free Blockstream API; Ethereum needs a free Etherscan API key. Results are saved in <code id="cRunsDir">~/.graph-viewer/runs</code>.</p>
+    <p class="small">The crawlers are built into this app, so nothing else needs installing. Bitcoin uses the free Blockstream API; Ethereum and the other EVM networks need a free Etherscan API key; Tron uses TronGrid, faster with a free key. Results are saved in <code id="cRunsDir">~/.graph-viewer/runs</code>.</p>
     <details class="adv"><summary>Same crawl from a terminal</summary><pre class="cmd" id="cCmd"></pre><div class="row"><button class="btn sm" id="cCopy">Copy command</button><button class="btn sm" id="cCopyLabels">Copy labels.csv</button></div></details>
     <pre class="log" id="cLog" style="display:none"></pre>
   </div>
