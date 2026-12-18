@@ -471,11 +471,9 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		w(`<table><tr><th>Tipo</th><th>Entrada coberta</th><th>Situação</th><th>Data/hora</th><th>Arquivo</th></tr>`)
 		for _, t := range r.Timestamps {
 			kind := t.Kind
-			st := t.Status
+			st := h(ptStatus(t))
 			if t.Problem != "" {
 				st = `<span class="bad">` + h(t.Problem) + `</span>`
-			} else {
-				st = h(ptStatus(t))
 			}
 			extra := ""
 			if t.Authority != "" {

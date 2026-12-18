@@ -417,7 +417,7 @@
   // "1,234.5" or, with decimalComma, "1.234,56": drop the thousands separator.
   function parseNumber(v, decimalComma) {
     const s = String(v ?? '').trim();
-    const n = decimalComma ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    const n = decimalComma && s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
     return parseFloat(n) || 0;
   }
 
@@ -452,15 +452,14 @@
         const asset = acol >= 0 ? (row[acol] || '').trim() : '';
         const k = s + '\u0000' + t + (asset ? '\u0000' + asset : '');
         let e = edges.get(k);
-        if (!e) { e = { s, t, n: 0, v: 0, hashes: new Set(), seen: new Set(), first: '', last: '' }; edges.set(k, e); }
+        if (!e) { e = { s, t, n: 0, v: 0, tx: new Map(), seen: new Set(), first: '', last: '' }; edges.set(k, e); }
         const uid = idcol >= 0 && row[idcol] ? row[idcol] : hcol !== undefined ? row[hcol] : '';
         if (uid) { if (e.seen.has(uid)) continue; e.seen.add(uid); }
-        if (hcol !== undefined && row[hcol]) e.hashes.add(row[hcol]);
-        e.n++;
-        if (vcol !== undefined) e.v += parseNumber(row[vcol], file.decimalComma);
-        if (tcol !== undefined) { const d = row[tcol]; if (!e.first || d < e.first) e.first = d; if (!e.last || d > e.last) e.last = d; }
+        const v = vcol !== undefined ? parseNumber(row[vcol], file.decimalComma) : 0;
+        const d = tcol !== undefined ? row[tcol] || '' : '';
+        const cj = cjcol >= 0 && /^true$/i.test(row[cjcol] || '') ? 1 : 0;
+        addTx(e, hcol !== undefined ? row[hcol] : '', [1, v, d, cj]);
         e.unit = asset ? ' ' + asset : unit; e.hasV = vcol !== undefined;
-        if (cjcol >= 0 && /^true$/i.test(row[cjcol] || '')) e.coinjoin = (e.coinjoin || 0) + 1;
         if (chcol >= 0 && /^true$/i.test(row[chcol] || '')) e.change = row[chwhy] || 'yes';
       }
     }
@@ -486,25 +485,48 @@
       if (n.csvLabel) { n.notes = n.csvLabel; }
       delete n.csvLabel;
     }
-    const out = [];
-    for (const e of edges.values()) {
-      const props = [['Transactions', String(e.n), 'count']];
-      if (e.hasV) props.push(['Total value', fmtNum(e.v) + e.unit, 'value']);
-      if (e.first) props.push(['First seen', e.first, 'first'], ['Last seen', e.last, 'last']);
-      if (e.coinjoin) props.push(['CoinJoin', `${e.coinjoin} of these look like CoinJoin mixing: the sender can't be tied to a specific output`, 'coinjoin']);
-      if (e.change) props.push(['Likely change', `Probably change back to the sender (${String(e.change).replace(/_/g, ' ').replace('+', ' and ')})`, 'change']);
-      if (e.hashes.size) props.push(['Transaction hashes', [...e.hashes].slice(0, 25).join('\n') + (e.hashes.size > 25 ? `\n… ${e.hashes.size - 25} more` : ''), 'hashes']);
-      const lbl = e.hasV ? fmtNum(e.v) + e.unit : e.n > 1 ? e.n + ' tx' : '';
-      out.push({ s: e.s, t: e.t, label: (e.coinjoin ? 'CoinJoin · ' : '') + lbl, props });
-    }
-    return { nodes: [...nodes.values()], edges: out, labels, txLabels, types: {}, format: 'CSV' };
+    return { nodes: [...nodes.values()], edges: [...edges.values()].map(linkOut), labels, txLabels, types: {}, format: 'CSV' };
+  }
+
+  // Adds one transaction [count, value, date, coinjoin] to a link being built.
+  // Rows without a hash are kept under their own key, so they still count.
+  function addTx(e, hash, [n, v, d, cj]) {
+    const key = hash || '\u0000' + e.tx.size;
+    const x = e.tx.get(key) || [0, 0, '', 0];
+    e.tx.set(key, [x[0] + n, x[1] + v, x[2] && x[2] < d ? x[2] : d || x[2], x[3] + cj]);
+    e.n += n; e.v += v; e.coinjoin = (e.coinjoin || 0) + cj;
+    if (d && (!e.first || d < e.first)) e.first = d;
+    if (d && (!e.last || d > e.last)) e.last = d;
+  }
+
+  // A link as the graph stores it. tx keeps each transaction, so a later
+  // crawl of the same pair can leave out the ones already in the graph.
+  function linkOut(e) {
+    const hashes = [...e.tx.keys()].filter((h) => h[0] !== '\u0000');
+    const props = [['Transactions', String(e.n), 'count']];
+    if (e.hasV) props.push(['Total value', fmtNum(e.v) + e.unit, 'value']);
+    if (e.first) props.push(['First seen', e.first, 'first'], ['Last seen', e.last, 'last']);
+    if (e.coinjoin) props.push(['CoinJoin', `${e.coinjoin} of these look like CoinJoin mixing: the sender can't be tied to a specific output`, 'coinjoin']);
+    if (e.change) props.push(['Likely change', `Probably change back to the sender (${String(e.change).replace(/_/g, ' ').replace('+', ' and ')})`, 'change']);
+    if (hashes.length) props.push(['Transaction hashes', hashes.slice(0, 25).join('\n') + (hashes.length > 25 ? `\n… ${hashes.length - 25} more` : ''), 'hashes']);
+    const lbl = e.hasV ? fmtNum(e.v) + e.unit : e.n > 1 ? e.n + ' tx' : '';
+    const tx = hashes.length ? { unit: e.unit, hasV: e.hasV, change: e.change, rows: Object.fromEntries(hashes.map((h) => [h, e.tx.get(h)])) } : undefined;
+    return { s: e.s, t: e.t, label: (e.coinjoin ? 'CoinJoin · ' : '') + lbl, props, tx };
+  }
+
+  // The same link without the transactions in drop (a Set of hashes).
+  function withoutTxs(link, drop) {
+    const { unit, hasV, change, rows } = link.tx;
+    const e = { s: link.s, t: link.t, n: 0, v: 0, tx: new Map(), first: '', last: '', unit, hasV, change };
+    for (const [h, x] of Object.entries(rows)) if (!drop.has(h)) addTx(e, h, x);
+    return linkOut(e);
   }
 
   // compact JSON written by this app's sample builder, or a plain {nodes, edges} JSON
   function readJson(obj) {
     if (obj.n && obj.e) {
       const nodes = obj.n.map((a, i) => ({ id: String(i), label: a[0], type: a[1], x: a[2] ?? undefined, y: a[3] ?? undefined, props: a[4] || [], notes: a[5] || '', bookmark: a[6] ?? -1 }));
-      const edges = obj.e.map(a => ({ s: String(a[0]), t: String(a[1]), label: a[2] || '', props: a[3] || [] }));
+      const edges = obj.e.map(a => ({ s: String(a[0]), t: String(a[1]), label: a[2] || '', props: a[3] || [], tx: a[4] || undefined }));
       return { nodes, edges, types: obj.types || {}, format: obj.format || 'JSON' };
     }
     const nodes = (obj.nodes || []).map(n => ({
@@ -515,5 +537,5 @@
     return { nodes, edges, types: {}, format: 'JSON' };
   }
 
-  root.MaltegoReader = { readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, parseCsv, guessMapping };
+  root.MaltegoReader = { readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, parseCsv, withoutTxs, guessMapping };
 })(typeof self !== 'undefined' ? self : globalThis);

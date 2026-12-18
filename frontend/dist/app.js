@@ -92,25 +92,14 @@ function parseFiles(files, label) {
 function fail(e) { console.error(e); busy(''); toast(e.message || String(e)); }
 
 // ---------- building / merging ----------
-// A link's full set of transaction hashes, or null when it lists none or only some.
-function linkHashes(props) {
-  const p = props.find((x) => x[0] === 'Transaction hashes');
-  return p && !p[1].includes('…') ? new Set(p[1].split('\n')) : null;
-}
-const isSubset = (a, b) => [...a].every((h) => b.has(h));
-// Two crawls of the same pair share transactions: keep the link that holds
-// all of them, so totals don't count the shared ones twice. Returns true
-// when an existing link already covers the new one.
-function coveredByOverlap(s, t, props) {
-  const mine = linkHashes(props);
-  if (!mine) return false;
+// Transactions already in the graph from s to t in this unit, by hash.
+function txsInGraph(s, t, unit) {
+  const have = new Set();
   for (const e of graph.outEdges(s, t)) {
-    const theirs = linkHashes(graph.getEdgeAttribute(e, 'p') || []);
-    if (!theirs) continue;
-    if (isSubset(mine, theirs)) return true;
-    if (isSubset(theirs, mine)) graph.dropEdge(e);
+    const tx = graph.getEdgeAttribute(e, 'tx');
+    if (tx && tx.unit === unit) Object.keys(tx.rows).forEach((h) => have.add(h));
   }
-  return false;
+  return have;
 }
 function ensureGraph() {
   if (graph) return;
@@ -228,12 +217,22 @@ function merge(g, label, mode) {
   for (const e of g.edges) {
     const s = idMap.get(e.s), t = idMap.get(e.t);
     if (s === undefined || t === undefined) continue;
-    const props = (e.props || []).filter((p) => p[0] !== 'Transaction label');
-    const k = linkKey(s, t, e.label || '', props);
-    if (!replace && (seen.has(k) || coveredByOverlap(s, t, props))) continue;
+    // Overlapping crawls share transactions: add only the ones not in the graph
+    // yet, as a link of their own, so totals don't count them twice and the
+    // existing links (and any label typed on them) stay as they are.
+    let link = e;
+    if (!replace && e.tx) {
+      const have = txsInGraph(s, t, e.tx.unit);
+      const shared = Object.keys(e.tx.rows).filter((h) => have.has(h));
+      if (shared.length === Object.keys(e.tx.rows).length) continue;
+      if (shared.length) link = R.withoutTxs(e, new Set(shared));
+    }
+    const props = (link.props || []).filter((p) => p[0] !== 'Transaction label');
+    const k = linkKey(s, t, link.label || '', props);
+    if (!replace && seen.has(k)) continue;
     seen.add(k);
-    const note = (e.props || []).find((p) => p[0] === 'Transaction label');
-    graph.addEdge(s, t, { label: e.label || '', size: 1, p: props, note: note ? note[1] : undefined });
+    const note = (link.props || []).find((p) => p[0] === 'Transaction label');
+    graph.addEdge(s, t, { label: link.label || '', size: 1, p: props, note: note ? note[1] : undefined, tx: link.tx });
   }
   const nl = applyLabels(g.labels || [], g.txLabels || []);
   step(restoring ? 'session restored' : 'graph loaded', {
@@ -1590,7 +1589,7 @@ function compactJson() {
     idx.set(k, n.length);
     n.push([a.d.label, a.d.type, round(a.x), round(a.y), a.d.props.map((p) => [p[0], p[1]]), a.d.notes, a.d.bookmark]);
   });
-  graph.forEachEdge((k, a, s, t) => { const p = (a.p || []).map((x) => [x[0], x[1]]); if (a.note) p.unshift(['Transaction label', a.note]); e.push([idx.get(s), idx.get(t), a.label, p]); });
+  graph.forEachEdge((k, a, s, t) => { const p = (a.p || []).map((x) => [x[0], x[1]]); if (a.note) p.unshift(['Transaction label', a.note]); e.push([idx.get(s), idx.get(t), a.label, p, a.tx]); });
   return { format: 'Graph viewer workspace', types: meta.types, n, e };
 }
 const csvCell = (v) => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };

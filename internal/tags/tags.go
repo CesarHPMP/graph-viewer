@@ -82,9 +82,6 @@ func Key(addr string) string {
 	return a
 }
 
-// fields every tag may carry, inherited from the pack header when missing.
-var inherit = []string{"currency", "network", "label", "category", "actor", "abuse", "source", "confidence", "creator", "lastmod", "context"}
-
 func str(v any) string {
 	switch x := v.(type) {
 	case nil:
