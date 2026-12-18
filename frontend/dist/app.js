@@ -368,14 +368,15 @@ function groupParallel() {
 
 // Amount and date carried by each link, read from its value and properties.
 // Text like "1.5 BTC" or "200 USDC.e" (Maltego links); crawled links carry the number itself.
-const AMT = /^\s*(-?\d+(?:\.\d+)?(?:e-?\d+)?)\s*(\d*[A-Za-z][\w.]{0,11})?\s*$/;
+// The number may group thousands and use either decimal mark: "1,234.5", "1.234,5", "1,5".
+const AMT = /^\s*(-?(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d+)?(?:e-?\d+)?)\s*(\d*[A-Za-z][\w.]{0,11})?\s*$/;
 function parseAmt(v) {
-  const m = String(v ?? '').replace(/,/g, '').match(AMT);
-  return m ? parseFloat(m[1]) : NaN;
+  const m = String(v ?? '').match(AMT);
+  return m ? R.parseNumber(m[1]) : NaN;
 }
 // The unit after an amount, such as ETH in "1.5 ETH"; '' when there is none.
 function amtUnit(v) {
-  const m = String(v ?? '').replace(/,/g, '').match(AMT);
+  const m = String(v ?? '').match(AMT);
   return m && m[2] ? m[2].toUpperCase() : '';
 }
 function parseTime(v) {
@@ -1154,7 +1155,7 @@ function renderPath(nodes, edges, how) {
       const [e, fwd, moved] = edges[i], ea = e ? graph.getEdgeAttributes(e) : {};
       const lab = ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '';
       // The date the money moved on this hop: its own transaction's, else the link's first.
-      const t = isFinite(moved) ? moved : ea.t0;
+      const t = ea.times ? moved : ea.t0;
       const undatedTx = ea.times && isFinite(moved) && !ea.times.includes(moved);
       const when = undatedTx ? 'an undated transaction' : !isNaN(t) && t !== undefined ? new Date(t).toISOString().slice(0, 10) : '';
       hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}</div>`;

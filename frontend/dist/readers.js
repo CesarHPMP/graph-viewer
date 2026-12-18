@@ -420,7 +420,7 @@
     // A comma is a decimal mark in semicolon files, and anywhere it can't be a
     // thousands separator ("0,5", "12,34"); "1,234" stays one thousand two hundred.
     const thousands = /^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s);
-    const decimal = decimalComma ? s.includes(',') : /^-?\d+,\d+$/.test(s) && !thousands;
+    const decimal = decimalComma ? s.includes(',') : /^-?(\d+|\d{1,3}(\.\d{3})+),\d+$/.test(s) && !thousands;
     const n = decimal ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
     return parseFloat(n) || 0;
   }
@@ -550,5 +550,5 @@
     return { nodes, edges, types: {}, format: 'JSON' };
   }
 
-  root.MaltegoReader = { readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, parseCsv, withoutTxs, guessMapping };
+  root.MaltegoReader = { readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, parseCsv, parseNumber, withoutTxs, guessMapping };
 })(typeof self !== 'undefined' ? self : globalThis);
