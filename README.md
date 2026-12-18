@@ -138,7 +138,10 @@ itself is unchanged):
   taken to belong to the same wallet (the common-input-ownership heuristic).
   Each node gets `cluster_id` (the cluster's smallest address) and
   `cluster_size`, and `<nodes>_clusters.csv` lists every member, including
-  addresses outside the crawl.
+  addresses outside the crawl. In the viewer, **Collapse wallets** (or
+  **Collapse wallet** on an address) draws each cluster as one entity, so
+  you see flows between wallets instead of addresses; expand it to get the
+  addresses back.
 - **Likely change.** In a two-output payment, the output whose script type
   matches the inputs', or whose partner is a round amount, is marked
   `likely_change` with the reason. When the two rules disagree, nothing is
