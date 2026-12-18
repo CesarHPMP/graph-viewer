@@ -26,6 +26,9 @@ type App struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc // the running crawl, if any
 
+	viewOnly  bool   // started with --view-only
+	startFile string // file given on the command line
+
 	cmu    sync.Mutex
 	clog   *audit.Log // this session's case log, started on first use
 	csteps int
@@ -271,7 +274,7 @@ const selfTestJS = `setTimeout(function () {
   var r = { title: document.title, native: !!(window.GV && GV.native), sigma: typeof Sigma !== 'undefined',
     graphology: typeof graphology !== 'undefined', layouts: typeof graphologyLibrary !== 'undefined',
     fflate: typeof fflate !== 'undefined', font: document.fonts && document.fonts.check('16px Manrope'),
-    crawlButton: !!document.getElementById('crawl2'), subtle: !!(window.crypto && crypto.subtle) };
+    crawlButton: !!document.getElementById('crawl2'), subtle: !!(window.crypto && crypto.subtle), locked: document.body.classList.contains('viewlocked'), stats: (document.getElementById('stats') || {}).textContent };
   window.go.main.App.SelfTestReport(JSON.stringify(r));
 }, 1500);`
 

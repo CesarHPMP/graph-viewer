@@ -22,6 +22,8 @@ account, nothing uploaded anywhere.
 - **Forensic audit trail**: every crawl and every step in the viewer is
   written to a hash-chained log, with the SHA-256 of every API response,
   input and output file. `graph-viewer verify` checks it all again later.
+- **View only** mode for reviewing a case without changing it, either as a
+  switch or locked for a whole session with `graph-viewer --view-only FILE`.
 
 ## Install
 
@@ -123,6 +125,24 @@ Someone able to rewrite the whole log could recompute the chain, so note the
 **final hash** shown at the end of each crawl and in the Export dialog in
 your case file or report. It pins the log as it was then. Times come from
 this computer's clock; each API response also carries the server's time.
+
+## View only
+
+Press **Editing** in the top bar to switch to **View only**. The graph then
+can't be changed: no adding, editing, labelling or deleting, no undo, no
+crawls, and an imported file replaces the view instead of merging into it.
+Searching, filters, layouts, **Trace to…**, verifying logs and exports all
+still work. Switching on and off is recorded in the case log.
+
+To hand a case to a reviewer, open it locked:
+
+```bash
+graph-viewer --view-only case.json
+```
+
+The app reads the file, records its SHA-256 in the case log and opens it.
+The lock can't be lifted in that session, no other file can be opened, and
+nothing is saved over the reviewer's own last session.
 
 ## Build from source
 

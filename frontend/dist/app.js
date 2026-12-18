@@ -145,6 +145,32 @@ function load(g, label, mode = 'replace') {
 
 // Case log: in the desktop app every analyst step goes into a hash-chained
 // audit log (see caselog.go). In a plain browser these do nothing.
+// View only: nothing in the graph can be changed (no edits, labels, merges or
+// crawls). Viewing, filters, layouts, tracing and exports still work. Started
+// with --view-only, the lock holds for the whole session and other files
+// can't be opened.
+let viewOnly = false, viewLocked = false, startupImport = false;
+function blocked(what) {
+  if (!viewOnly) return false;
+  toast(viewLocked ? 'View only: this session is locked against changes' : 'View only: switch to Editing to ' + (what || 'change the graph'));
+  return true;
+}
+function setViewOnly(on, locked) {
+  if (viewLocked && !on) return;
+  const was = viewOnly;
+  viewOnly = on; if (locked) viewLocked = true;
+  document.body.classList.toggle('viewonly', on);
+  document.body.classList.toggle('viewlocked', viewLocked);
+  const b = $('viewBtn');
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  b.textContent = on ? (viewLocked ? 'View only · locked' : 'View only') : 'Editing';
+  b.title = viewLocked ? 'Started with --view-only: changes are locked for this session' : on ? 'Nothing can be changed. Click to allow editing.' : 'Click to switch to view only';
+  b.disabled = viewLocked;
+  if (!locked) store.set('viewOnly', on ? '1' : '');
+  if (on) { if (linkFrom) endLinkMode(); if ($('dCrawl').open && !proc) $('dCrawl').close(); }
+  if (graph && selected && graph.hasNode(selected)) renderDetails(selected); else if (graph && selectedEdge && graph.hasEdge(selectedEdge)) renderEdgeDetails(selectedEdge);
+  if (was !== on && !locked) step('view only', { on });
+}
 let restoring = false;
 function step(kind, data) { if (GV.native) GV.app.LogStep(kind, data || {}).catch(() => {}); }
 async function sha256Hex(data) {
@@ -779,6 +805,7 @@ function goTo(k) {
 // ---------- undo ----------
 function pushUndo(name, fn) { undoStack.push({ name, fn }); if (undoStack.length > 100) undoStack.shift(); $('undo').disabled = false; $('undo').title = 'Undo ' + name.toLowerCase() + ' (Ctrl+Z)'; }
 function undo() {
+  if (undoStack.length && blocked('undo')) return;
   const u = undoStack.pop(); if (!u) return;
   u.fn(); restyle(); toast('Undid ' + u.name.toLowerCase());
   if (u.name !== 'Move entity' && u.name !== 'Layout') step('undo', { what: u.name });
@@ -788,6 +815,7 @@ $('undo').onclick = undo;
 
 // ---------- editing ----------
 function addEntity({ type, value, notes }) {
+  if (blocked('add entities')) return null;
   ensureGraph(); stopForce();
   value = value.trim(); if (!value) return null;
   const ex = graph.findNode((k, a) => a.d.label.toLowerCase() === value.toLowerCase());
@@ -803,6 +831,7 @@ function addEntity({ type, value, notes }) {
   return k;
 }
 function addLink(s, t, label, props = []) {
+  if (blocked('add links')) return null;
   stopForce();
   const e = graph.addEdge(s, t, { label: label || '', size: 1, p: props });
   pushUndo('Add link', () => graph.hasEdge(e) && graph.dropEdge(e));
@@ -811,6 +840,7 @@ function addLink(s, t, label, props = []) {
   return e;
 }
 function deleteNode(k) {
+  if (blocked('delete')) return;
   stopForce();
   const a = { ...graph.getNodeAttributes(k) }, edges = [];
   graph.forEachEdge(k, (e, ea, s, t) => edges.push([e, s, t, { ...ea }]));
@@ -820,6 +850,7 @@ function deleteNode(k) {
   selected = null; closeDetails(); restyle(); scheduleSave();
 }
 function deleteEdge(e) {
+  if (blocked('delete')) return;
   const [s, t] = graph.extremities(e), a = { ...graph.getEdgeAttributes(e) };
   step('delete link', { from: nodeLabel(s), to: nodeLabel(t), label: a.label || '' });
   graph.dropEdge(e);
@@ -827,6 +858,7 @@ function deleteEdge(e) {
   selectedEdge = null; closeDetails(); restyle(); scheduleSave();
 }
 function editNode(k, nd) {
+  if (blocked('edit')) return;
   const old = JSON.parse(JSON.stringify(graph.getNodeAttribute(k, 'd')));
   graph.setNodeAttribute(k, 'd', nd);
   const before = {}, after = {};
@@ -837,6 +869,7 @@ function editNode(k, nd) {
   restyle(); scheduleSave();
 }
 function editEdge(e, label, note, props) {
+  if (blocked('edit')) return;
   const old = { label: graph.getEdgeAttribute(e, 'label'), note: graph.getEdgeAttribute(e, 'note'), p: graph.getEdgeAttribute(e, 'p') };
   graph.mergeEdgeAttributes(e, { label, note: note || undefined, p: props });
   { const [s, t] = graph.extremities(e); step('edit link', { from: nodeLabel(s), to: nodeLabel(t), before: { label: old.label || '', note: old.note || '', props: old.p || [] }, after: { label: label || '', note: note || '', props: props || [] } }); }
@@ -934,6 +967,7 @@ function askLink(s, t) {
 $('linkCancel').onclick = (ev) => { ev.preventDefault(); $('dLink').close(); };
 
 $('addEnt').onclick = () => {
+  if (blocked('add entities')) return;
   $('entValue').value = ''; $('entNote').value = '';
   typeOptions();
   if (!$('entType').value) $('entType').value = 'Address';
@@ -951,10 +985,12 @@ $('entSave').onclick = (ev) => {
 };
 $('entCancel').onclick = (ev) => { ev.preventDefault(); $('dEntity').close(); };
 $('addLink').onclick = () => {
+  if (blocked('add links')) return;
   if (!graph || graph.order < 2) { toast('Add at least two entities first'); return; }
   startLinkMode(selected || '__pick');
 };
 $('newGraph').onclick = () => {
+  if (blocked('start a new graph')) return;
   const b = $('newGraph');
   if (graph && graph.order && b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to clear'; setTimeout(() => { b.dataset.armed = ''; b.textContent = 'New graph'; }, 3000); return; }
   b.dataset.armed = ''; b.textContent = 'New graph';
@@ -989,7 +1025,7 @@ function neighborRows(list) {
 }
 
 function propsEditor(props) {
-  return `<div class="pe">${props.map((p, i) => `<div class="pr"><input value="${esc(p[0])}" aria-label="Property name"><textarea rows="1" aria-label="Property value">${esc(p[1])}</textarea><button class="ib" data-pdel aria-label="Remove property">×</button></div>`).join('')}</div><button class="btn sm" data-padd>+ Property</button>`;
+  return `<div class="pe">${props.map((p, i) => `<div class="pr"><input value="${esc(p[0])}" aria-label="Property name"><textarea rows="1" aria-label="Property value">${esc(p[1])}</textarea><button class="ib edit" data-pdel aria-label="Remove property">×</button></div>`).join('')}</div><button class="btn sm" data-padd>+ Property</button>`;
 }
 function readProps(root) {
   const out = [];
@@ -1030,18 +1066,18 @@ function renderDetails(k, editing) {
       <button class="x" id="closeD" aria-label="Close details">×</button></div>
     ${n.notes ? `<div class="note">${esc(n.notes)}</div>` : ''}
     <div class="val">${esc(n.label)}</div>
-    <form class="quick" id="qNote"><input id="qNoteIn" value="${esc(n.notes)}" placeholder="Add a label, e.g. Exchange deposit" aria-label="Label"><button class="btn sm">${n.notes ? 'Update' : 'Add label'}</button></form>
+    <form class="quick edit" id="qNote"><input id="qNoteIn" value="${esc(n.notes)}" placeholder="Add a label, e.g. Exchange deposit" aria-label="Label"><button class="btn sm">${n.notes ? 'Update' : 'Add label'}</button></form>
     <div class="acts">
-      <button class="btn sm" id="editV">Edit</button>
+      <button class="btn sm edit" id="editV">Edit</button>
       <button class="btn sm" id="pathV" title="Find the shortest money trail to another entity">Trace to…</button>
-      <button class="btn sm" id="linkV">Link to…</button>
+      <button class="btn sm edit" id="linkV">Link to…</button>
       <button class="btn sm" id="copyV">Copy</button>
       <button class="btn sm" id="zoomV">Zoom to</button>
       <button class="btn sm" id="pinV" aria-pressed="${a.fixed ? 'true' : 'false'}" title="Pinned entities stay put when you run a layout">${a.fixed ? 'Unpin' : 'Pin'}</button>
       ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k) ? 'Show ' + fmt(bundles.get(k)) + ' bundled' : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
-      ${chain ? `<button class="btn sm" id="crawlV">Crawl from here</button>` : ''}
+      ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button>` : ''}
       ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}
-      <button class="btn sm danger" id="delV">Delete</button>
+      <button class="btn sm danger edit" id="delV">Delete</button>
     </div>
     ${props.length ? `<h2>Properties</h2><dl>${props.map((p) => `<dt>${esc(p[0])}</dt><dd>${esc(p[1])}</dd>`).join('')}</dl>` : ''}
     ${n.bookmark >= 0 ? `<p class="small">Bookmarked in Maltego (colour ${n.bookmark})</p>` : ''}
@@ -1073,8 +1109,9 @@ function renderEdgeDetails(e) {
     <label class="fl">Transaction label<input id="lNote" value="${esc(a.note || '')}" placeholder="e.g. Ransom payment, peel chain hop"></label>
     <label class="fl">Value or link text<input id="lLab" value="${esc(a.label || '')}"></label>
     <h2>Properties</h2>${propsEditor(a.p || [])}
-    <div class="acts"><button class="btn pri" id="lSave">Save</button><button class="btn sm danger" id="lDel">Delete link</button></div>`;
+    <div class="acts edit"><button class="btn pri" id="lSave">Save</button><button class="btn sm danger" id="lDel">Delete link</button></div>`;
   wireProps(D);
+  if (viewOnly) D.querySelectorAll('input,textarea,select,[data-pdel]').forEach((i) => { i.disabled = true; });
   D.classList.add('on'); D.scrollTop = 0;
   $('closeD').onclick = () => { selectedEdge = null; closeDetails(); setFocus(); };
   $('lNote').onkeydown = (ev) => { if (ev.key === 'Enter') $('lSave').click(); };
@@ -1135,6 +1172,7 @@ setTimeout(() => { let seen = '1'; try { seen = localStorage.getItem('gv-help-se
 addEventListener('keydown', (e) => {
   if (e.target.matches('input,textarea,select') || document.querySelector('dialog[open]')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  else if (viewOnly && !(e.ctrlKey || e.metaKey || e.altKey) && /^(n|l|Delete)$/i.test(e.key)) { e.preventDefault(); blocked(); }
   else if (e.ctrlKey || e.metaKey || e.altKey) return;
   else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
   else if (e.key === '?') { e.preventDefault(); openHelp(); }
@@ -1149,11 +1187,11 @@ addEventListener('keydown', (e) => {
 const KINDS = [['links', 'Links between entities (from → to)'], ['entities', 'Entities (one per row)'], ['labels', 'Labels for entities (value → label)'], ['txlabels', 'Labels for transactions (hash → label)'], ['skip', 'Skip this file']];
 let pending = []; // [{name, kind:'csv'|'graph', buf?, rows?, map?}]
 
-async function readPicked(fileList) {
+async function readPicked(fileList, logged) {
   const td = new TextDecoder(), out = [];
   for (const f of fileList) {
     const buf = await f.arrayBuffer(), b = new Uint8Array(buf.slice(0, 4)), n = f.name.toLowerCase();
-    step('file opened', { name: f.name, bytes: buf.byteLength, sha256: await sha256Hex(buf), modified: f.lastModified ? new Date(f.lastModified).toISOString() : '' });
+    if (!logged) step('file opened', { name: f.name, bytes: buf.byteLength, sha256: await sha256Hex(buf), modified: f.lastModified ? new Date(f.lastModified).toISOString() : '' });
     if ((b[0] === 0x50 && b[1] === 0x4b) || /\.(json|graphml|xml|mtgl|mtgx)$/.test(n)) out.push({ name: f.name, kind: 'graph', buf });
     else { const c = csvItem(f.name, td.decode(buf)); if (c) out.push(c); }
   }
@@ -1171,6 +1209,7 @@ function csvItem(name, text) {
 }
 async function openFiles(fileList) {
   const files = [...fileList]; if (!files.length) return;
+  if (viewLocked && !startupImport) { blocked(); return; }
   busy('Reading ' + files.map((f) => f.name).join(', '));
   try {
     const items = await readPicked(files);
@@ -1221,7 +1260,7 @@ function showImport() {
   });
   $('impList').querySelectorAll('[data-rm]').forEach((b) => (b.onclick = (ev) => { ev.preventDefault(); pending.splice(+b.dataset.rm, 1); showImport(); }));
   const has = graph && graph.order > 0;
-  $('impMode').style.display = has ? '' : 'none';
+  $('impMode').style.display = has && !viewOnly ? '' : 'none';
   if (has) { const onlyLabels = pending.length && pending.every((f) => f.kind === 'csv' && /labels/.test(f.map.kind)); if (onlyLabels) $('modeAdd').checked = true; }
   $('impGo').disabled = !pending.length;
   $('impEmpty').style.display = pending.length ? 'none' : '';
@@ -1229,7 +1268,9 @@ function showImport() {
 }
 $('impGo').onclick = async (ev) => {
   ev.preventDefault();
-  const mode = graph && graph.order && $('modeAdd').checked ? 'add' : 'replace';
+  const mode = graph && graph.order && $('modeAdd').checked && !viewOnly ? 'add' : 'replace';
+  if (viewLocked && !startupImport) { $('dImport').close(); blocked(); return; }
+  startupImport = false;
   $('dImport').close();
   const items = pending; pending = [];
   try {
@@ -1241,6 +1282,7 @@ $('impGo').onclick = async (ev) => {
       await new Promise((r) => setTimeout(r, 20));
       const g = R.readCsvs(csvs.map((f) => ({ name: f.name, rows: f.rows, map: f.map })));
       const onlyLabels = !g.nodes.length;
+      if (onlyLabels && blocked('add labels')) { busy(''); return; }
       if (onlyLabels) {
         if (!graph || !graph.order) { busy(''); toast('Load a graph first, then add labels to it'); return; }
         const n = applyLabels(g.labels, g.txLabels); busy('');
@@ -1257,8 +1299,8 @@ $('impPaste').onclick = (ev) => {
   $('pasteText').value = ''; showImport();
 };
 $('impCancel').onclick = (ev) => { ev.preventDefault(); pending = []; $('dImport').close(); };
-$('open').onclick = () => { pending = []; showImport(); };
-$('open2').onclick = () => $('file').click();
+$('open').onclick = () => { if (viewLocked) { blocked(); return; } pending = []; showImport(); };
+$('open2').onclick = () => { if (viewLocked) { blocked(); return; } $('file').click(); };
 $('file').onchange = () => { const files = $('file').files; openFiles([...files]); $('file').value = ''; };
 
 let dragDepth = 0;
@@ -1355,6 +1397,7 @@ async function idbSet(v) { const db = await idb(); return new Promise((res, rej)
 async function idbGet() { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction(STORE, 'readonly'); const r = tx.objectStore(STORE).get('current'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
 let saveT = 0;
 function scheduleSave() {
+  if (viewLocked) return;
   clearTimeout(saveT);
   saveT = setTimeout(async () => {
     if (!graph) return;
@@ -1412,6 +1455,7 @@ function updateCmd() {
   $('cCmd').textContent = 'graph-viewer ' + chain + ' ' + args.join(' ');
 }
 function openCrawler(chain, seed) {
+  if (blocked('crawl')) return;
   if (chain) $('cChain').value = chain;
   if (seed) $('cSeed').value = seed;
   if (!$('cKey').value) $('cKey').value = store.get('ethKey', '');
@@ -1520,10 +1564,34 @@ async function showCaseLog() {
   if ($('alF')) { $('alF').onclick = () => GV.app.ShowInFolder(lastRun.dir + '/audit.jsonl'); $('alC').onclick = () => verify(lastRun.dir, 'al'); }
 }
 
+$('viewBtn').onclick = () => setViewOnly(!viewOnly);
+if (store.get('viewOnly', '') === '1') setViewOnly(true);
+
+// Launched with --view-only and/or a file: lock, then open the file. The app
+// has already read the file and logged its SHA-256.
+// Returns true when it opened a file, so the last session isn't restored.
+async function applyStartup() {
+  let o; try { o = await GV.app.StartupOptions(); } catch { return false; }
+  if (o.viewOnly) setViewOnly(true, true);
+  if (o.error) { toast('Could not open the file: ' + o.error); return false; }
+  if (!o.file) return false;
+  const bin = atob(o.file.data), buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  startupImport = true;
+  try {
+    const items = await readPicked([new File([buf], o.file.name)], true);
+    if (items.length === 1 && items[0].kind === 'graph') { const g = await parseFiles([{ name: items[0].name, buf: items[0].buf }], items[0].name); merge(g, items[0].name, 'replace'); startupImport = false; }
+    else { pending = items; showImport(); }
+  } catch (e) { startupImport = false; fail(e); }
+  return true;
+}
+
 async function initCapabilities() {
-  if (!GV.native) return;
+  if (!GV.native) return false;
+  const opened = applyStartup();
   downloads = { save: GV.save };
   GV.app.RunsDir().then((d) => { $('cRunsDir').textContent = d; }).catch(() => {});
+  return opened;
 }
 
 // ---------- samples & start ----------
@@ -1532,6 +1600,5 @@ $('sideSamples').innerHTML = SAMPLES.map((s, i) => `<button class="btn sm" data-
 document.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { $('side').classList.remove('open'); openSample(SAMPLES[+b.dataset.s]); }));
 $('undo').disabled = true;
 setLayoutButton('');
-initCapabilities();
-restore().then((ok) => { if (!ok && SAMPLES.length) openSample(SAMPLES[0]); });
+initCapabilities().then((opened) => { if (!opened) restore().then((ok) => { if (!ok && SAMPLES.length) openSample(SAMPLES[0]); }); });
 }

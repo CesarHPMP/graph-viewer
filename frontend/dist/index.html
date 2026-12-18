@@ -158,6 +158,9 @@ dialog form{display:flex;flex-direction:column;max-height:90dvh}
 .radios label,.cb{display:flex;gap:6px;align-items:center;font-size:14px;cursor:pointer}
 .exp{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .exp p{margin:2px 0 0}
+body.viewonly .edit,body.viewlocked .imp{display:none!important}
+#viewBtn[aria-pressed="true"]{background:var(--acc);color:var(--acc-ink);border-color:transparent}
+#viewBtn:disabled{opacity:1;cursor:default}
 .audit .hash,.audit .path{font-family:ui-monospace,monospace;font-size:11px;word-break:break-all;margin:2px 0 0}
 .audit .good{color:var(--ok,#3fb950)}.audit .bad{color:var(--bad,#f85149)}
 .audit{border-bottom:2px solid var(--line);margin-bottom:6px}
@@ -190,10 +193,11 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
       <div class="results" id="results" role="listbox"></div>
     </div>
     <div class="stats" id="stats">No graph open</div>
+    <button class="btn view" id="viewBtn" aria-pressed="false" title="Click to switch to view only">Editing</button>
     <button class="btn" id="helpBtn" aria-label="Help and shortcuts" title="Help and shortcuts">?</button>
-    <button class="btn" id="crawlBtn">Crawl</button>
+    <button class="btn edit" id="crawlBtn">Crawl</button>
     <button class="btn" id="exportBtn">Export</button>
-    <button class="btn pri" id="open">Import</button>
+    <button class="btn pri imp" id="open">Import</button>
     <input id="file" type="file" multiple accept=".mtgl,.mtgx,.graphml,.xml,.csv,.tsv,.txt,.json" hidden>
   </header>
   <main>
@@ -234,10 +238,10 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
     <section id="stage">
       <div id="sigma"></div>
       <div class="tools">
-        <button class="btn sm" id="addEnt" title="Add entity (N)">+ Entity</button>
-        <button class="btn sm" id="addLink" title="Add link (L)">+ Link</button>
-        <button class="btn sm" id="undo" title="Undo (Ctrl+Z)">Undo</button>
-        <button class="btn sm" id="newGraph">New graph</button>
+        <button class="btn sm edit" id="addEnt" title="Add entity (N)">+ Entity</button>
+        <button class="btn sm edit" id="addLink" title="Add link (L)">+ Link</button>
+        <button class="btn sm edit" id="undo" title="Undo (Ctrl+Z)">Undo</button>
+        <button class="btn sm edit" id="newGraph">New graph</button>
       </div>
       <div class="modebar" id="modeBar"><span id="modeText"></span><button id="modeCancel">Cancel</button></div>
       <div class="toast" id="toast" role="status"></div>
@@ -245,7 +249,7 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
         <div class="drop">
           <h2>Drop a Maltego graph or a CSV here</h2>
           <p>Opens .mtgl and .mtgx files from Maltego, GraphML and any CSV. Build graphs by hand, label entities and transactions, or crawl Bitcoin and Ethereum fund flows. Everything stays on this computer.</p>
-          <div class="row" style="justify-content:center"><button class="btn pri" id="open2" style="min-height:44px;padding:0 22px">Choose files</button><button class="btn" id="crawl2" style="min-height:44px;padding:0 22px">Run a crawler</button></div>
+          <div class="row" style="justify-content:center"><button class="btn pri imp" id="open2" style="min-height:44px;padding:0 22px">Choose files</button><button class="btn edit" id="crawl2" style="min-height:44px;padding:0 22px">Run a crawler</button></div>
           <div class="samples" id="samples"></div>
         </div>
       </div>
@@ -311,6 +315,7 @@ details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
       <section><h3>Follow the money</h3><p>Open an entity, press Trace to…, then click or search the second entity. The shortest trail is highlighted, hop by hop, and can be copied for a report.</p></section>
       <section><h3>Cut the clutter</h3><p>Bundle big fan-outs hides the single-link addresses around an entity behind a “+N” count. Hide small amounts, narrow the dates, or hide entity types on the left.</p></section>
       <section><h3>Build and share</h3><p>Label entities and links, add your own with N and L, and export CSV, GraphML, a workspace you can reopen, or a PNG image of the view.</p></section>
+      <section><h3>Review without changing</h3><p>Press Editing in the top bar to switch to View only: nothing in the graph can be changed until you switch back. Every step is kept in a hash-chained case log, shown under Export.</p></section>
     </div>
     <h3>Keyboard</h3>
     <dl class="keys"><dt>/</dt><dd>Search</dd><dt>F</dt><dd>Fit the graph</dd><dt>Esc</dt><dd>Clear the selection, path or mode</dd><dt>Ctrl+Z</dt><dd>Undo</dd><dt>N</dt><dd>New entity</dd><dt>L</dt><dd>New link</dd><dt>Delete</dt><dd>Delete the selected link</dd><dt>?</dt><dd>This help</dd></dl>

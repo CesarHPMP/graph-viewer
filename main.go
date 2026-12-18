@@ -40,7 +40,7 @@ func main() {
 		return
 	}
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-		fmt.Println("usage: graph-viewer               open the app\n       graph-viewer eth [options]  crawl Ethereum (Etherscan)\n       graph-viewer btc [options]  crawl Bitcoin (Blockstream)\n       graph-viewer verify FOLDER  check a crawl's audit log\n       graph-viewer --version")
+		fmt.Println("usage: graph-viewer               open the app\n       graph-viewer eth [options]  crawl Ethereum (Etherscan)\n       graph-viewer btc [options]  crawl Bitcoin (Blockstream)\n       graph-viewer verify FOLDER  check a crawl's audit log\n       graph-viewer [--view-only] [FILE]  open FILE; --view-only locks the session against changes\n       graph-viewer --version")
 		return
 	}
 	page, err := fs.Sub(assets, "frontend/dist")
@@ -48,6 +48,11 @@ func main() {
 		panic(err)
 	}
 	app := NewApp()
+	var lerr error
+	if app.viewOnly, app.startFile, lerr = parseLaunchArgs(args); lerr != nil {
+		fmt.Fprintln(os.Stderr, "graph-viewer:", lerr)
+		os.Exit(2)
+	}
 	err = wails.Run(&options.App{
 		Title:            "Graph Viewer",
 		Width:            1440,
