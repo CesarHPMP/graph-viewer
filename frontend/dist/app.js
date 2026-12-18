@@ -365,7 +365,8 @@ function groupParallel() {
 }
 
 // Amount and date carried by each link, read from its value and properties.
-const AMT = /^\s*(-?\d+(?:\.\d+)?(?:e-?\d+)?)\s*([A-Za-z]{0,6})\s*$/;
+// Text like "1.5 BTC" or "200 USDC.e" (Maltego links); crawled links carry the number itself.
+const AMT = /^\s*(-?\d+(?:\.\d+)?(?:e-?\d+)?)\s*([A-Za-z][\w.]{0,11})?\s*$/;
 function parseAmt(v) {
   const m = String(v ?? '').replace(/,/g, '').match(AMT);
   return m ? parseFloat(m[1]) : NaN;
@@ -373,7 +374,7 @@ function parseAmt(v) {
 // The unit after an amount, such as ETH in "1.5 ETH"; '' when there is none.
 function amtUnit(v) {
   const m = String(v ?? '').replace(/,/g, '').match(AMT);
-  return m ? m[2].toUpperCase() : '';
+  return m && m[2] ? m[2].toUpperCase() : '';
 }
 function parseTime(v) {
   const s = String(v ?? '').trim();
@@ -388,9 +389,15 @@ function measureFlow() {
   const units = new Set();
   graph.updateEachEdgeAttributes((e, a) => {
     // The exact total when the link has one; the label may be rounded.
-    const tv = (a.p || []).find((p) => /^(total )?value|amount$/i.test(p[0]));
-    const src = tv && !isNaN(parseAmt(tv[1])) ? tv[1] : a.label;
-    a.amt = parseAmt(src); a.unit = amtUnit(src);
+    if (a.tx && a.tx.hasV) {
+      // A crawled link: its transactions hold the exact amounts, and the unit is any token name.
+      a.amt = Object.values(a.tx.rows).reduce((sum, x) => sum + x[1], 0);
+      a.unit = a.tx.unit.trim().toUpperCase();
+    } else {
+      const tv = (a.p || []).find((p) => /^(total )?value|amount$/i.test(p[0]));
+      const src = tv && !isNaN(parseAmt(tv[1])) ? tv[1] : a.label;
+      a.amt = parseAmt(src); a.unit = amtUnit(src);
+    }
     if (a.amt > 0) { amt = true; units.add(a.unit); }
     let lo = Infinity, hi = -Infinity;
     for (const p of a.p || []) {
@@ -402,6 +409,13 @@ function measureFlow() {
     if (!isNaN(a.t0)) { t0 = Math.min(t0, a.t0); t1 = Math.max(t1, a.t1); }
     return a;
   }, { attributes: ['amt', 'unit', 't0', 't1'] });
+  // Amounts with no unit (often Maltego links) in a graph with just one unit,
+  // say BTC, are in that unit: one minimum and one width scale for both.
+  const named = [...units].filter(Boolean);
+  if (named.length === 1 && units.has('')) {
+    graph.forEachEdge((e, a) => { if (a.amt > 0 && !a.unit) a.unit = named[0]; });
+    units.delete('');
+  }
   const hadDates = !isNaN(flow.t0);
   flow = { amt, t0: t0 === Infinity ? NaN : t0, t1: t1 === -Infinity ? NaN : t1 };
   $('amtFilter').hidden = !amt; $('widthAmtL').hidden = !amt;

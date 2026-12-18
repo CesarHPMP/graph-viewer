@@ -88,3 +88,17 @@ func TestLookup(t *testing.T) {
 		t.Errorf("calls: ethereum %d, bsc %d, unknown %d", eth, bsc, odd)
 	}
 }
+
+// Tron hashes are 64 hex digits without 0x; explorers may answer with 0x.
+func TestTronHashes(t *testing.T) {
+	const tron = "db127edfe1e19cb477e3cd41e142c4ec922bd865914e2c1444e8cba6814c8609"
+	if !TxPattern.MatchString(tron) || !TxPattern.MatchString("0x"+tron) || TxPattern.MatchString(tron[1:]) {
+		t.Error("TxPattern should take a Tron hash with or without 0x, and only 64 digits")
+	}
+	if !sameTx("0x"+strings.ToUpper(tron), tron) || sameTx(tron, txA) {
+		t.Error("sameTx should ignore case and 0x only")
+	}
+	if !knownChain("tron") || knownChain("nonsense") {
+		t.Error("knownChain")
+	}
+}
