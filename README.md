@@ -37,7 +37,10 @@ account, nothing uploaded anywhere.
   becomes a dated BRL link between bank accounts, next to the crypto trail.
   Accounts are named by all their holders, with CPF/CNPJ masked in labels
   and in full only as a property. The case log records each file's SHA-256
-  and how many rows were skipped and why.
+  and how many rows were skipped and why. **Mask CPF/CNPJ** in the Export
+  dialog masks them in every entity's value, label and properties of the
+  exported files, and logs the SHA-256 of the unmasked version; free text
+  and attachments are not reviewed.
 - Build graphs by hand: add entities and links, label them and undo.
 - Exports to CSV, JSON, GraphML or a PNG image of the current view.
 - **Forensic audit trail**: every crawl and every step in the viewer is

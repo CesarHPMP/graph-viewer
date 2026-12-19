@@ -1963,6 +1963,21 @@ function graphml() {
   out.push('</graph>', '</graphml>');
   return out.join('\n');
 }
+// Runs fn with CPF/CNPJ masked in every entity's value, label and properties
+// (bare 11/14-digit numbers only in properties named CPF or CNPJ), then puts them back.
+function withMaskedIds(fn) {
+  const fmtd = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g;
+  const mask = (s, bare) => {
+    const t = String(s).replace(fmtd, (m) => R.maskDoc(m));
+    return bare ? t.replace(/\b\d{11}(\d{3})?\b/g, (m) => R.maskDoc(m)) : t;
+  };
+  const kept = new Map();
+  graph.forEachNode((k, a) => {
+    kept.set(k, a.d);
+    a.d = { ...a.d, label: mask(a.d.label), notes: mask(a.d.notes), props: a.d.props.map(([n, v, id]) => [n, mask(v, /cpf|cnpj/i.test(n)), id]) };
+  });
+  try { return fn(); } finally { graph.forEachNode((k, a) => { a.d = kept.get(k); }); }
+}
 const EXPORTS = {
   json: ['graph.json', compactJson, 'Workspace (.json)', 'Everything, with your labels and positions. Open it here again later.'],
   ents: ['entities.csv', entitiesCsv, 'Entities (.csv)', 'One row per entity with type, label and properties.'],
@@ -2016,7 +2031,13 @@ $('exportBtn').onclick = () => {
       };
     });
   }
-  const get = (k) => { const d = EXPORTS[k][1](); return typeof d === 'string' ? d : JSON.stringify(d); };
+  const text = (k) => { const d = EXPORTS[k][1](); return typeof d === 'string' ? d : JSON.stringify(d); };
+  const get = (k) => {
+    if (!$('expMask').checked) return text(k);
+    const original = text(k), masked = withMaskedIds(() => text(k));
+    sha256Hex(original).then((h) => step('masked export', { what: EXPORTS[k][0], unmasked_sha256: h, note: 'CPF/CNPJ mascarados nos campos de identificação; texto livre e anexos não revisados' }));
+    return masked;
+  };
   $('expList').querySelectorAll('[data-dl]').forEach((b) => (b.onclick = async () => {
     const base = (meta.label || 'graph').replace(/\(sample\)/g, '').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'graph';
     try { await downloads.save({ filename: base + '_' + EXPORTS[b.dataset.dl][0], data: get(b.dataset.dl) }); b.textContent = 'Saved'; } catch (e) { b.textContent = 'Not saved'; }
