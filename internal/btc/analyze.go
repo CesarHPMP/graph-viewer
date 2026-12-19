@@ -1,7 +1,9 @@
 package btc
 
 import (
+	"cmp"
 	"sort"
+	"strings"
 
 	"github.com/CesarHPMP/graph-viewer/internal/labels"
 	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
@@ -32,7 +34,9 @@ type analysis struct {
 	size     map[string]int               // cluster id -> addresses
 	members  map[string][]string          // cluster id -> addresses (sorted)
 	entity   map[string]labels.Entity     // address -> known owner
-	entityOf map[string]labels.Entity     // cluster id -> known owner, if one member is labelled
+	entityOf map[string]labels.Entity     // cluster id -> known owner, if its labelled members agree
+	joinedBy map[string]string            // address -> first transaction that spent it with another address
+	conflict map[string]string            // cluster id -> the different owners its members are labelled with
 }
 
 type typedOut struct {
@@ -152,7 +156,7 @@ func changeGuess(ins, outs []typedOut) (string, string) {
 }
 
 func (k *crawler) analyze() *analysis {
-	a := &analysis{coinjoin: map[string]bool{}, change: map[string]map[string]string{}, cluster: map[string]string{}, size: map[string]int{}, members: map[string][]string{}}
+	a := &analysis{coinjoin: map[string]bool{}, change: map[string]map[string]string{}, cluster: map[string]string{}, size: map[string]int{}, members: map[string][]string{}, joinedBy: map[string]string{}}
 	parent := map[string]string{}
 	var find func(string) string
 	find = func(x string) string {
@@ -190,6 +194,10 @@ func (k *crawler) analyze() *analysis {
 		}
 		for _, i := range ins[min(1, len(ins)):] {
 			union(ins[0].addr, i.addr)
+			if i.addr != ins[0].addr { // the evidence for both: ids are sorted, so the first such transaction
+				a.joinedBy[ins[0].addr] = cmp.Or(a.joinedBy[ins[0].addr], id)
+				a.joinedBy[i.addr] = cmp.Or(a.joinedBy[i.addr], id)
+			}
 		}
 		if addr, why := changeGuess(ins, outs); addr != "" {
 			if a.change[id] == nil {
@@ -232,14 +240,29 @@ func (a *analysis) clusterOf(addr string) string {
 }
 
 // propagate gives every member of a cluster the owner known for any of its
-// members, as the commercial tools do.
+// members, as the commercial tools do, unless its members are labelled with
+// different owners: that cluster is listed in conflict instead.
 func (a *analysis) propagate() {
-	a.entityOf = map[string]labels.Entity{}
+	a.entityOf, a.conflict = map[string]labels.Entity{}, map[string]string{}
+	owners := map[string]map[string]bool{} // cluster id -> owner names
 	for addr, e := range a.entity {
 		if c := a.clusterOf(addr); c != "" {
-			if _, ok := a.entityOf[c]; !ok {
-				a.entityOf[c] = e
+			if owners[c] == nil {
+				owners[c] = map[string]bool{}
 			}
+			owners[c][cmp.Or(e.Name, e.Label)] = true
+			a.entityOf[c] = e
+		}
+	}
+	for c, names := range owners {
+		if len(names) > 1 {
+			list := make([]string, 0, len(names))
+			for n := range names {
+				list = append(list, n)
+			}
+			sort.Strings(list)
+			a.conflict[c] = strings.Join(list, ", ")
+			delete(a.entityOf, c)
 		}
 	}
 }

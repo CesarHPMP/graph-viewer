@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+	"github.com/CesarHPMP/graph-viewer/internal/labels"
 	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
 )
 
@@ -53,6 +54,20 @@ func TestAnalyze(t *testing.T) {
 	}
 	if len(a.change["t4"]) != 0 {
 		t.Fatalf("t4 should have no guess: %v", a.change["t4"])
+	}
+	if a.joinedBy["B"] != "t1" || a.joinedBy["A"] != "t1" || a.joinedBy["D"] != "t2" || a.joinedBy["J"] != "" {
+		t.Fatalf("joinedBy: %v", a.joinedBy)
+	}
+	a.entity = map[string]labels.Entity{"A": {Name: "Binance"}, "B": {Name: "Kraken"}, "C": {Name: "Kraken"}}
+	a.propagate()
+	if a.conflict["A"] != "Binance, Kraken" || a.conflict["C"] != "" {
+		t.Fatalf("conflict: %v", a.conflict)
+	}
+	if e, inferred := a.ownerOf("D"); e.Name != "Kraken" || !inferred {
+		t.Fatalf("D's owner: %v %v", e, inferred)
+	}
+	if _, ok := a.entityOf["A"]; ok {
+		t.Fatal("an owner was inferred for a cluster with conflicting labels")
 	}
 	r := pycsv.NewRow()
 	r.Set("tx_hash", "t1")

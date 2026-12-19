@@ -979,6 +979,9 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 			}
 			k.an.entity = labels.Lookup(lctx, "bitcoin", k.labelCandidates(), cfg.LookupLimit, cfg.Transport, log)
 			k.an.propagate()
+			for c, owners := range k.an.conflict {
+				log.Errorf("[analyze] cluster %s holds addresses labelled as different owners (%s): common inputs may join different owners, so no owner was inferred for it", c, owners)
+			}
 		}
 	}
 	if err := k.write(stopped); err != nil {
@@ -1023,10 +1026,10 @@ func (k *crawler) write(interrupted bool) error {
 		nodeFields = append(nodeFields, "label", "category")
 	}
 	if k.an != nil && cfg.Analyze {
-		nodeFields = append(nodeFields, "cluster_id", "cluster_size")
+		nodeFields = append(nodeFields, "cluster_id", "cluster_size", "cluster_joined_by")
 	}
 	if k.an != nil && cfg.LookupLabels {
-		nodeFields = append(nodeFields, "entity_name", "entity_category", "entity_label", "entity_source")
+		nodeFields = append(nodeFields, "entity_name", "entity_category", "entity_label", "entity_source", "cluster_owner_conflict")
 	}
 	var nrows []*pycsv.Row
 	hubs, paths, failed := 0, 0, 0
@@ -1048,6 +1051,7 @@ func (k *crawler) write(interrupted bool) error {
 			}
 			r.Set("cluster_id", c)
 			r.Set("cluster_size", sz)
+			r.Set("cluster_joined_by", k.an.joinedBy[a])
 		}
 		if k.an != nil && cfg.LookupLabels {
 			e, inferred := k.an.ownerOf(a)
@@ -1059,6 +1063,7 @@ func (k *crawler) write(interrupted bool) error {
 			r.Set("entity_category", e.Category)
 			r.Set("entity_label", e.Label)
 			r.Set("entity_source", src)
+			r.Set("cluster_owner_conflict", k.an.conflict[k.an.clusterOf(a)])
 		}
 		nrows = append(nrows, r)
 		switch n.Role {
@@ -1174,10 +1179,11 @@ func (k *crawler) writeClusters() error {
 			r.Set("address", m)
 			r.Set("cluster_size", int64(k.an.size[c]))
 			r.Set("in_crawl", inCrawl)
+			r.Set("joined_by", k.an.joinedBy[m])
 			rows = append(rows, r)
 		}
 	}
-	return pycsv.WriteFile(ClustersPath(k.cfg.NodesOut), []string{"cluster_id", "address", "cluster_size", "in_crawl"}, rows)
+	return pycsv.WriteFile(ClustersPath(k.cfg.NodesOut), []string{"cluster_id", "address", "cluster_size", "in_crawl", "joined_by"}, rows)
 }
 
 // ConfigFrom converts parsed arguments into a Config.
