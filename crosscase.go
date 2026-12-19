@@ -1,10 +1,8 @@
 package main
 
 import (
-	"crypto/sha256"
 	"encoding/csv"
 	"encoding/json"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -39,11 +37,12 @@ func loadCrossCase() crossCase {
 	return s
 }
 
-// saveCrossCase logs a folder change by the SHA-256 of its path only: the
-// path would tell this case's readers which other cases exist.
-func (a *App) saveCrossCase(s crossCase, step, folder string) ([]string, error) {
+// saveCrossCase logs a folder change by the folder count only: the path, or
+// a hash of it that could be guessed, would tell this case's readers which
+// other cases exist.
+func (a *App) saveCrossCase(s crossCase, step string) ([]string, error) {
 	b, _ := json.MarshalIndent(s, "", "  ")
-	a.LogStep(step, map[string]any{"folder_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(folder))), "folders": len(s.Folders)})
+	a.LogStep(step, map[string]any{"folders": len(s.Folders)})
 	return s.Folders, os.WriteFile(crossCasePath(), b, 0o600)
 }
 
@@ -58,14 +57,14 @@ func (a *App) CrossCaseAdd() ([]string, error) {
 		return s.Folders, err
 	}
 	s.Folders = append(s.Folders, dir)
-	return a.saveCrossCase(s, "cross-case folder added", dir)
+	return a.saveCrossCase(s, "cross-case folder added")
 }
 
 // CrossCaseRemove takes a case folder out of the index.
 func (a *App) CrossCaseRemove(dir string) ([]string, error) {
 	s := loadCrossCase()
 	s.Folders = slices.DeleteFunc(s.Folders, func(f string) bool { return f == dir })
-	return a.saveCrossCase(s, "cross-case folder removed", dir)
+	return a.saveCrossCase(s, "cross-case folder removed")
 }
 
 // CrossCaseHit is one nodes CSV that lists an address.
@@ -82,12 +81,16 @@ func (a *App) CrossCaseLookup(addrs, skipDirs, skipHashes []string) map[string][
 	if l, err := a.caseLog(); err == nil {
 		skipDirs = append(skipDirs, l.Dir())
 	}
-	self := func(p string) bool {
+	under := func(p string) bool {
 		for _, d := range skipDirs {
-			if rel, err := filepath.Rel(d, p); err == nil && !strings.HasPrefix(rel, "..") {
+			rel, err := filepath.Rel(d, p)
+			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				return true
 			}
 		}
+		return false
+	}
+	opened := func(p string) bool {
 		sum, _, _ := audit.HashFile(p)
 		return slices.Contains(skipHashes, sum)
 	}
@@ -99,11 +102,16 @@ func (a *App) CrossCaseLookup(addrs, skipDirs, skipHashes []string) map[string][
 	folders := loadCrossCase().Folders
 	for _, dir := range folders {
 		filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".csv") && !self(p) {
-				for _, x := range nodeAddresses(p) {
-					if v, ok := want[normAddr(x)]; ok {
-						out[v] = append(out[v], CrossCaseHit{dir, p})
-					}
+			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".csv") || under(p) {
+				return nil
+			}
+			xs := nodeAddresses(p)
+			if len(xs) == 0 || len(skipHashes) > 0 && opened(p) {
+				return nil
+			}
+			for _, x := range xs {
+				if v, ok := want[normAddr(x)]; ok {
+					out[v] = append(out[v], CrossCaseHit{dir, p})
 				}
 			}
 			return nil

@@ -20,7 +20,7 @@ func TestCrossCaseLookup(t *testing.T) {
 		t.Fatalf("off by default, got %v", got)
 	}
 	os.MkdirAll(filepath.Dir(crossCasePath()), 0o755)
-	a.saveCrossCase(crossCase{Folders: []string{other}}, "cross-case folder added", other)
+	a.saveCrossCase(crossCase{Folders: []string{other}}, "cross-case folder added")
 	got := a.CrossCaseLookup([]string{"0xabc", "0xhub", "0xdef"}, nil, nil)
 	if len(got) != 1 || len(got["0xabc"]) != 1 || got["0xabc"][0].File != filepath.Join(other, "run", "n.csv") {
 		t.Errorf("want only 0xabc, from the nodes CSV: %v", got)
