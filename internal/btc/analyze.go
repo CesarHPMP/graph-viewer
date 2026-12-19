@@ -15,7 +15,8 @@ import (
 //     outputs can't be told apart, so it is flagged and left out of
 //     clustering.
 //   - Clustering by common inputs: addresses spent together in one
-//     (non-CoinJoin) transaction are taken to belong to the same wallet.
+//     (non-CoinJoin) transaction may share an owner. A lead only: published
+//     precision is as low as 0.36 (arXiv 2607.07414).
 //   - Change heuristics beyond the Python crawler's: in a two-output
 //     payment, the output whose script type matches the inputs', or the one
 //     that is not a round amount, is probably change.

@@ -139,12 +139,15 @@ itself is unchanged):
   `coinjoin`. Its inputs are not clustered and its outputs can't be told
   apart, so treat the trail through it as broken.
 - **Clusters.** Addresses spent together as inputs of one transaction are
-  taken to belong to the same wallet (the common-input-ownership heuristic).
+  grouped as possibly sharing an owner (the common-input-ownership
+  heuristic). It is a lead, not proof of identity: tested against
+  exchange-reported ownership, its precision over full clusters was as low as
+  0.36 ([Müller et al. 2026](https://arxiv.org/abs/2607.07414)).
   Each node gets `cluster_id` (the cluster's smallest address) and
   `cluster_size`, and `<nodes>_clusters.csv` lists every member, including
-  addresses outside the crawl. In the viewer, **Collapse wallets** (or
-  **Collapse wallet** on an address) draws each cluster as one entity, so
-  you see flows between wallets instead of addresses; expand it to get the
+  addresses outside the crawl. In the viewer, **Collapse clusters** (or
+  **Collapse cluster** on an address) draws each cluster as one entity, so
+  you see flows between clusters instead of addresses; expand it to get the
   addresses back.
 - **Likely change.** In a two-output payment, the output whose script type
   matches the inputs', or whose partner is a round amount, is marked

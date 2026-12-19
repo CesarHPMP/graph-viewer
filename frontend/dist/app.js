@@ -28,6 +28,9 @@ let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, h
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
 let bundles = new Map(), leavesOf = new Map(), expandedHubs = new Set(), forcedHubs = new Set();
 let clusters = new Map(), wallets = new Map(), walletOf = new Map(), flippedClusters = new Set();
+// Shown wherever a common-input cluster is: it is a lead, not an identity.
+const CLUSTER_CAVEAT = 'Addresses spent together in one transaction may share an owner (common-input heuristic). '
+  + 'Published precision is as low as 0.36 (Müller et al. 2026), so treat a cluster as a lead, not proof of identity.';
 const clusterId = (d) => (d.props.find((p) => p[0] === 'cluster_id') || [])[1] || '';
 const nodeChange = new Map(), edgeChange = new Map(); // key -> 'new' | 'gone' | 'partial' (links), from the last Compare import
 const CHANGE_COLORS = { new: '#3cc48a', gone: '#e5484d', partial: '#f08c2e' };
@@ -600,7 +603,7 @@ function nodeReducer(k, a) {
   if (hiddenNodes.has(k)) return { ...a, hidden: true };
   const w = walletOf.get(k);
   if (w && w !== k) return { ...a, size: 0.1, label: '', zIndex: -1 };
-  if (w) a = { ...a, label: (a.label || '') + ' · wallet of ' + fmt(wallets.get(k).length), size: a.size + 4 };
+  if (w) a = { ...a, label: (a.label || '') + ' · cluster of ' + fmt(wallets.get(k).length), size: a.size + 4 };
   const cc = changeColor(nodeChange.get(k));
   if (cc) a = { ...a, color: cc };
   const r = { ...a };
@@ -1472,8 +1475,8 @@ function renderDetails(k, editing) {
       ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k)
         ? 'Show ' + fmt(bundles.get(k)) + ' bundled'
         : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
-      ${cluster.length > 1 ? `<button class="btn sm" id="walletV" title="Addresses spent together in one transaction, so likely one owner">${walletOf.has(k)
-        ? 'Expand wallet · ' + fmt(wallets.get(walletOf.get(k)).length) : 'Collapse wallet · ' + fmt(cluster.length)} addresses</button>` : ''}
+      ${cluster.length > 1 ? `<button class="btn sm" id="walletV" title="${CLUSTER_CAVEAT}">${walletOf.has(k)
+        ? 'Expand cluster · ' + fmt(wallets.get(walletOf.get(k)).length) : 'Collapse cluster · ' + fmt(cluster.length)} addresses</button>` : ''}
       ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV"
         title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
       ${GV.native && bridgeTxs(k).length ? `<button class="btn sm edit" id="bridgeV"
