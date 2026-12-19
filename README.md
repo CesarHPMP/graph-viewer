@@ -591,6 +591,11 @@ labels, hubs, contracts, truncated histories and pagination. The CSVs and log
 output must match `testdata/golden/` exactly. Those golden files come from the
 original Python crawlers (`scripts/parity.py`).
 
+## References
+
+The research papers, data sources, libraries and standards the app relies on
+are cited in full in [REFERENCES.md](REFERENCES.md).
+
 ## License
 
 MIT. Bundled libraries are listed in

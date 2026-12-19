@@ -17,22 +17,33 @@ var methods = []method{
 	},
 		`<b>Hub / terminal.</b> Endereços com mais contrapartes que o limite na janela de tempo (ou contratos) não são expandidos. Indicam um provável serviço (exchange, pool), não quem o opera.`},
 	{func(c, _ string, _ map[string]int) bool { return c == "btc" },
-		`<b>Provável troco.</b> Num pagamento com duas saídas, a saída com o mesmo tipo de script das entradas, ou de valor não redondo, é marcada como provável troco. É só um rótulo e nunca agrupa endereços. Regras de troco envelhecem com as carteiras; somadas ao agrupamento por entradas comuns, erraram em média 64,7% em dados simulados (Gong, Chow e Yiu, DFRWS USA 2025).`},
+		`<b>Provável troco.</b> Num pagamento com duas saídas, a saída com o mesmo tipo de script das entradas, ou de valor não redondo, é marcada como provável troco. É só um rótulo e nunca agrupa endereços. Regras de troco envelhecem com as carteiras; somadas ao agrupamento por entradas comuns, erraram em média 64,7% em dados simulados (Gong, Chow e Yiu, 2025).`},
 	{func(_, a string, _ map[string]int) bool { return strings.Contains(a, "--analyze") },
 		`<b>CoinJoin.</b> Transação com entradas de vários endereços e ao menos três saídas de valor idêntico. Suas entradas não são agrupadas e suas saídas não se distinguem: a trilha através dela deve ser tratada como interrompida.`},
 	{func(_, a string, _ map[string]int) bool { return strings.Contains(a, "--analyze") },
-		`<b>Agrupamento por entradas comuns.</b> Endereços gastos juntos numa transação (exceto CoinJoin) podem ter o mesmo dono. Frente a dados de titularidade reportados por exchanges europeias, a precisão sobre agrupamentos completos foi de apenas 0,36 (Müller et al., 2026, arXiv 2607.07414), e outro estudo mediu 22,7% de falsos positivos (Schnoering et al., 2026, arXiv 2609.01942). <b>Agrupamentos são pistas de investigação, não prova de identidade.</b>`},
+		`<b>Agrupamento por entradas comuns</b> (Meiklejohn et al., 2013). Endereços gastos juntos numa transação (exceto CoinJoin) podem ter o mesmo dono. Frente a dados de titularidade reportados por exchanges europeias, a precisão sobre agrupamentos completos foi de apenas 0,36 (Müller et al., 2026), e outro estudo mediu 22,7% de falsos positivos (Schnoering, Bresson e Vazirgiannis, 2026). <b>Agrupamentos são pistas de investigação, não prova de identidade.</b>`},
 	{func(_, a string, _ map[string]int) bool { return strings.Contains(a, "--analyze") },
-		`<b>Cadeias de descascamento (peel chains).</b> Três ou mais pagamentos seguidos em que cada um gasta um único endereço em duas saídas, e a maior segue para o pagamento seguinte, recebem o agrupamento <code>peel:</code> e o primeiro endereço. Endereços já agrupados por entradas comuns mantêm esse agrupamento. É uma heurística: <b>uma pista de investigação, não prova de identidade.</b>`},
+		`<b>Cadeias de descascamento (peel chains)</b> (Kappos et al., 2022). Três ou mais pagamentos seguidos em que cada um gasta um único endereço em duas saídas, e a maior segue para o pagamento seguinte, recebem o agrupamento <code>peel:</code> e o primeiro endereço. Endereços já agrupados por entradas comuns mantêm esse agrupamento. É uma heurística: <b>uma pista de investigação, não prova de identidade.</b>`},
 	{func(_, a string, s map[string]int) bool {
 		return strings.Contains(a, "--lookup-labels") || strings.Contains(a, "--label-csv") || s["tags applied"]+s["labels applied"] > 0
-	}, `<b>Rótulos de terceiros</b> (CryptoLabel, TagPacks do GraphSense, arquivos de rótulos). Indicam quem a fonte diz estar por trás do endereço, com a fonte e a data de cada rótulo. Mesmo ferramentas comerciais cobriram só de 24,5% a 94,9% dos serviços apreendidos estudados (Ghost Clusters, USENIX Security 2025).`},
+	}, `<b>Rótulos de terceiros</b> (CryptoLabel, TagPacks do GraphSense, arquivos de rótulos). Indicam quem a fonte diz estar por trás do endereço, com a fonte e a data de cada rótulo. Mesmo ferramentas comerciais cobriram só de 24,5% a 94,9% dos serviços apreendidos estudados (Lubbertsen, van Eeten e van Wegberg, 2025).`},
 	{func(_, _ string, s map[string]int) bool { return s["tags applied"] > 0 },
 		`<b>Provável endereço de depósito.</b> Um endereço cujas saídas vão todas para uma mesma exchange rotulada é marcado como provável depósito, um palpite, até o examinador confirmá-lo com o fundamento (seção 5-B).`},
 	{func(c, _ string, _ map[string]int) bool { return c == "bridge" },
 		`<b>Travessia de pontes (bridges).</b> O destino vem do registro do próprio explorador da ponte (LayerZero, Wormhole, Across, Circle CCTP, deBridge) para a transação de origem. Quando o explorador não informa o valor, ele é tomado da transação de origem já presente no grafo.`},
 	{func(_, _ string, s map[string]int) bool { return s["trace path"]+s["trace saved"] > 0 },
 		`<b>Trilha de fundos.</b> Segue o dinheiro só por transações datadas na chegada a cada endereço ou depois; transações sem data podem ter ocorrido a qualquer momento. Mostra um caminho possível, não o único, nem prova que os mesmos valores o percorreram.`},
+}
+
+// sources are the works the annex cites, listed in full under it when a shown
+// line cites them by the short form.
+var sources = [][2]string{
+	{"Meiklejohn et al., 2013", `MEIKLEJOHN, S. et al. A fistful of bitcoins: characterizing payments among men with no names. In: <i>Proceedings of the 2013 Internet Measurement Conference (IMC '13)</i>. Barcelona: ACM, 2013. p. 127–140. DOI: 10.1145/2504730.2504747.`},
+	{"Gong, Chow e Yiu, 2025", `GONG, Y.; CHOW, K. P.; YIU, S. M. Improved Bitcoin simulation model and address heuristic method. <i>Forensic Science International: Digital Investigation</i>, DFRWS USA 2025. Disponível em: https://dfrws.org/wp-content/uploads/2025/05/Improved-Bitcoin-simulation-model-and-address-heuristic-method.pdf.`},
+	{"Müller et al., 2026", `MÜLLER, L.; ELSNER, J.; NIEDERMAYER, T.; HASLHOFER, B.; GOGER, T.; KÜHL, N.; RÜCKERT, C. How reliable is the multi-input heuristic for Bitcoin address clustering in law enforcement contexts? arXiv:2607.07414, 2026. Disponível em: https://arxiv.org/abs/2607.07414.`},
+	{"Schnoering, Bresson e Vazirgiannis, 2026", `SCHNOERING, H.; BRESSON, R.; VAZIRGIANNIS, M. Refining heuristic-based Bitcoin address clustering with graph neural networks. arXiv:2609.01942, 2026. Disponível em: https://arxiv.org/abs/2609.01942.`},
+	{"Kappos et al., 2022", `KAPPOS, G.; YOUSAF, H.; STÜTZ, R.; ROLLET, S.; HASLHOFER, B.; MEIKLEJOHN, S. How to peel a million: validating and expanding Bitcoin clusters. In: <i>31st USENIX Security Symposium</i>. Boston: USENIX, 2022. arXiv:2205.13882.`},
+	{"Lubbertsen, van Eeten e van Wegberg, 2025", `LUBBERTSEN, K.; VAN EETEN, M.; VAN WEGBERG, R. Ghost clusters: evaluating attribution of illicit services through cryptocurrency tracing. In: <i>34th USENIX Security Symposium</i>. Seattle: USENIX, 2025. p. 1357–1374.`},
 }
 
 func isCrawl(chain string) bool { return chain == "btc" || chain == "eth" || chain == "tron" }
@@ -54,9 +65,19 @@ func methodology(f facts, version string) string {
 			b.WriteString(`<li>` + m.text + `</li>`)
 		}
 	}
+	shown := b.String()
 	b.WriteString(`<li><b>Ausência de rótulo.</b> Um endereço sem rótulo não significa que não haja uma exchange ou outro serviço por trás dele.</li>
 <li><b>Fontes de dados.</b> Os servidores da seção 4, cujas respostas brutas ficam guardadas como evidência com seu SHA-256.</li>
 <li><b>Ferramenta.</b> Graph Viewer ` + html.EscapeString(version) + `, código aberto em github.com/CesarHPMP/graph-viewer.</li>
 <li><b>Reprodução.</b> Qualquer pessoa pode refazer a verificação com os comandos da seção 9.</li></ul>`)
+	refs := ""
+	for _, s := range sources {
+		if strings.Contains(shown, s[0]) {
+			refs += `<li>` + s[1] + `</li>`
+		}
+	}
+	if refs != "" {
+		b.WriteString(`<p class="small"><b>Obras citadas no anexo</b></p><ul class="small">` + refs + `</ul>`)
+	}
 	return b.String()
 }

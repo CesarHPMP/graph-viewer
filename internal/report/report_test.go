@@ -38,7 +38,7 @@ func TestReport(t *testing.T) {
 		}
 	}
 	// The annex names the heuristics that ran (hub detection, labels, trace), not the others.
-	for want, in := range map[string]bool{"Hub / terminal": true, "Rótulos de terceiros": true, "Trilha de fundos": true, "Ausência de rótulo": true, "Agrupamento por entradas comuns": false, "Provável troco": false} {
+	for want, in := range map[string]bool{"Hub / terminal": true, "Rótulos de terceiros": true, "Trilha de fundos": true, "Ausência de rótulo": true, "Agrupamento por entradas comuns": false, "Provável troco": false, "LUBBERTSEN, K.": true, "MÜLLER, L.": false} {
 		if strings.Contains(page, want) != in {
 			t.Errorf("annex: %q present = %v, want %v", want, !in, in)
 		}
