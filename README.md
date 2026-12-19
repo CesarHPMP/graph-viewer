@@ -14,7 +14,11 @@ account, nothing uploaded anywhere.
   window after it received the funds. Hubs, contracts and change outputs are
   detected so the crawl doesn't explode.
 - **Trace to…**: the shortest money trail between two entities, hop by hop,
-  with amounts and dates. You can copy it as text for a report.
+  with amounts and dates, numbered on the graph (#1, #2…). You can copy it as
+  text for a report.
+- **Focus** on an entity greys out everything that isn't upstream or
+  downstream of it, by default only through links in time order, as Trace to
+  follows them. Esc clears it.
 - Link width follows the amount. You can hide dust below an amount and filter
   links by date.
 - Bundles big fan-outs behind a "+N" count, and lets you pin entities so

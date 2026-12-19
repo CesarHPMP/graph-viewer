@@ -27,7 +27,8 @@ const day = (t) => new Date(t).toISOString().slice(0, 10);
 const minByUnit = new Map(); // unit -> the amount filter's minimum for links in it
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
-const pathLabels = new Map(); // trace link -> "#3 · 2024-02-15 · 1.2 BTC"
+const pathLabels = new Map(); // trace link -> "#3 · 2024-02-15 UTC · 1.2 BTC"
+let flowSet = null; // focus mode: { from, nodes, edges } upstream and downstream of one entity
 let bundles = new Map(), leavesOf = new Map(), expandedHubs = new Set(), forcedHubs = new Set();
 let clusters = new Map(), wallets = new Map(), walletOf = new Map(), flippedClusters = new Set();
 // Shown wherever a common-input cluster is: it is a lead, not an identity.
@@ -214,7 +215,7 @@ function merge(g, label, mode) {
   const replace = mode === 'replace' || graph.order === 0;
   if (replace) {
     graph.clear(); undoStack = []; $('undo').disabled = true; typeColors = new Map(); hiddenTypes = new Set();
-    selected = selectedEdge = hovered = null; focusSet = null; pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); flippedClusters = new Set(); homes.clear(); walletOf.clear(); wallets.clear(); closeDetails();
+    selected = selectedEdge = hovered = null; focusSet = null; flowSet = null; pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); flippedClusters = new Set(); homes.clear(); walletOf.clear(); wallets.clear(); closeDetails();
     nodeChange.clear(); edgeChange.clear();
     meta = { label, format: g.format || '', types: { ...(g.types || {}) } };
     flow.t0 = NaN; // a new graph starts with its own full date range
@@ -618,6 +619,7 @@ function nodeReducer(k, a) {
     else { r.color = T.dim; r.label = ''; r.zIndex = 0; }
     return r;
   }
+  if (flowSet && !flowSet.nodes.has(k)) { r.color = T.dim; r.label = ''; r.zIndex = 0; return r; }
   if (!view.labels) r.label = '';
   if (k === linkFrom) { r.highlighted = true; r.forceLabel = true; r.color = T.acc; r.label = a.label; return r; }
   if (!focusSet && labelSet && r.label) { if (labelSet.has(k)) r.forceLabel = true; else r.label = ''; }
@@ -644,6 +646,7 @@ function edgeReducer(k, a) {
     if (graph.size > 3000 || a.pdup) return { ...a, hidden: true };
     return { ...a, color: T.dim, label: '' };
   }
+  if (flowSet && !flowSet.edges.has(k)) return { ...a, color: T.dim, label: '' };
   if (k === selectedEdge) return { ...a, color: T.edgeSel, size: 3, zIndex: 2, label: a.dlabel === 'link' ? '' : a.dlabel };
   if (a.pdup) return { ...a, hidden: true };
   const lab = a.pn ? a.plabel : a.dlabel === 'link' ? '' : a.dlabel;
@@ -1204,14 +1207,16 @@ function startPathMode(from) {
 }
 function endPathMode() { pathFrom = null; $('modeBar').classList.remove('on'); }
 // Shortest route from a to b over the links shown, as { nodes, edges: [[link, forward]] }.
+// On a link with several transactions, money that reached its sender at t
+// moves on the first one dated at or after t, else on an undated one, which
+// could be any time. arrive is the same backwards: the last one by t.
+const leave = (x, t) => (x.times && x.times.find((d) => d >= t)) ?? (!x.times || x.undated ? t : undefined);
+const arrive = (x, t) => (x.times && x.times.findLast((d) => d <= t)) ?? (!x.times || x.undated ? t : undefined);
 function bfs(a, b, dir) {
   // Forward search never takes a link dated before the money reached u.
   // An entity is visited again when money reaches it earlier, since that
   // can open links the first, later arrival could not take. Among parallel
   // links the one giving the earliest arrival wins, so the path shows it.
-  // On a link with several transactions, money moves on the first one
-  // dated at or after it arrived, else on an undated one, which could be any time.
-  const leave = (x, t) => (x.times && x.times.find((d) => d >= t)) ?? (!x.times || x.undated ? t : undefined);
   const prev = new Map([[a, null]]), at = new Map([[a, -Infinity]]), q = [a];
   for (let i = 0; i < q.length; i++) {
     const u = q[i];
@@ -1246,6 +1251,32 @@ function tracePath(a, b) {
   refresh(); renderPath(nodes, edges, how); fitNodes(nodes);
   step('trace path', { from: nodeLabel(a), to: nodeLabel(b), direction: how, hops: nodes.length - 1, path: nodes.map(nodeLabel) });
 }
+// Focus mode: everything the money of k could have come from or gone to,
+// following links with the arrow; in time order, by Trace to's rules.
+function flowFrom(k, timed) {
+  const nodes = new Set([k]), edges = new Set();
+  for (const out of [true, false]) {
+    const at = new Map([[k, out ? -Infinity : Infinity]]), q = [k];
+    for (let i = 0; i < q.length; i++) {
+      const u = q[i];
+      (out ? graph.forEachOutEdge : graph.forEachInEdge).call(graph, u, (e, x, s, t) => {
+        const v = out ? t : s;
+        if (!linkShown(x) || hiddenNodes.has(v)) return;
+        const tm = !timed ? at.get(u) : out ? leave(x, at.get(u)) : arrive(x, at.get(u));
+        if (tm === undefined) return;
+        nodes.add(v); edges.add(e).add(x.pdup || e);
+        if (out ? at.get(v) <= tm : at.get(v) >= tm) return; // reached as early (or late) before
+        at.set(v, tm); q.push(v);
+      });
+    }
+  }
+  return { from: k, timed, nodes, edges };
+}
+function setFlow(k) {
+  flowSet = k ? flowFrom(k, $('flowTime').checked) : null;
+  if (flowSet) step('focus', { entity: nodeLabel(k), in_time_order: $('flowTime').checked, entities: flowSet.nodes.size });
+  refresh();
+}
 function clearPath() { pathNodes = pathEdges = null; pathEnds = []; closeDetails(); setFocus(); }
 function fitNodes(list) {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -1257,6 +1288,7 @@ function fitNodes(list) {
 }
 function renderPath(nodes, edges, how) {
   const D = $('details'), hops = nodes.length - 1;
+  pathLabels.clear();
   const notes = {
     forward: 'Money flows along every link.',
     backward: 'No forward route, so this is the route the money took the other way, from the second entity back to the first.',
@@ -1281,7 +1313,7 @@ function renderPath(nodes, edges, how) {
       const t = ea.times ? moved : ea.t0;
       const undatedTx = ea.times && isFinite(moved) && !ea.times.includes(moved);
       const when = undatedTx ? 'an undated transaction' : !isNaN(t) && t !== undefined ? day(t) : '';
-      const date = when && !String(lab).includes(when) ? when.replace('an undated transaction', 'undated') : '';
+      const date = when && !String(lab).includes(when) ? (undatedTx ? 'undated' : when + ' UTC') : '';
       pathLabels.set(e, [`#${i + 1}`, date, lab].filter(Boolean).join(' · '));
       hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}</div>`;
     }
@@ -1477,6 +1509,8 @@ function renderDetails(k, editing) {
     <div class="acts">
       <button class="btn sm edit" id="editV">Edit</button>
       <button class="btn sm" id="pathV" title="Find the shortest money trail to another entity">Trace to…</button>
+      <button class="btn sm" id="flowV" aria-pressed="${flowSet?.from === k}" title="Grey out everything that isn't upstream or downstream of this entity">${flowSet?.from === k ? 'Clear focus' : 'Focus'}</button>
+      <label class="check small" title="Only links in time order, as Trace to follows them"><input type="checkbox" id="flowTime" ${!flowSet || flowSet.timed !== false ? 'checked' : ''}> in time order</label>
       <button class="btn sm edit" id="linkV">Link to…</button>
       <button class="btn sm" id="copyV">Copy</button>
       <button class="btn sm" id="zoomV">Zoom to</button>
@@ -1527,6 +1561,8 @@ function renderDetails(k, editing) {
   $('editV').onclick = () => renderDetails(k, true);
   $('linkV').onclick = () => startLinkMode(k);
   $('pathV').onclick = () => startPathMode(k);
+  $('flowV').onclick = () => { setFlow(flowSet?.from === k ? null : k); renderDetails(k); };
+  $('flowTime').onchange = () => { if (flowSet?.from === k) setFlow(k); };
   $('zoomV').onclick = () => goTo(k);
   $('pinV').onclick = () => { setPinned(k, !graph.getNodeAttribute(k, 'fixed')); renderDetails(k); };
   if ($('bundleV')) $('bundleV').onclick = () => {
@@ -1667,6 +1703,7 @@ addEventListener('keydown', (e) => {
     if (pathFrom) endPathMode();
     else if (pathNodes) clearPath();
     else if (linkFrom) endLinkMode();
+    else if (flowSet) setFlow(null);
     else { selected = null; selectedEdge = null; closeDetails(); setFocus(); }
   }
   else if (e.key === 'Delete' && selectedEdge) deleteEdge(selectedEdge);
