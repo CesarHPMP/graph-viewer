@@ -15,7 +15,7 @@ import (
 func TestReport(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "e.csv")
-	os.WriteFile(out, []byte("from,to,node_address,in_window\n0xpath,0xnext,0xpath,True\n0xpath,0xold,0xpath,False\n"), 0o644)
+	os.WriteFile(out, []byte("from,to,node_address,in_window\n0xpath,0xnext,0xpath,True\n0xpath,0xold,0xpath,False\n0xprev,0xpath,0xpath,True\n"), 0o644)
 	l, err := audit.Create(dir, []string{"SECRET"}, true)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestReport(t *testing.T) {
 	if !strings.Contains(page, "5-D. Prováveis serviços") || !strings.Contains(page, "0xhub") || strings.Contains(page, "0xnamed") {
 		t.Error("unlabelled services: want 0xhub listed, not the named 0xnamed")
 	}
-	if strings.Contains(page, `"hash">0xtagged`) || strings.Contains(page, "0xold") {
+	if strings.Contains(page, `"hash">0xtagged`) || strings.Contains(page, "0xold") || strings.Contains(page, "0xprev") {
 		t.Error("a tagged hub or an out-of-window link is listed")
 	}
 	for _, want := range []string{"5-E. Pendências", "0xnext</td><td>além da profundidade", "0xwait</td><td>encontrado e não expandido", "0xfail</td><td>consulta falhou", "0xstop</td><td>coleta interrompida"} {
@@ -91,13 +91,16 @@ func TestConfirmHop(t *testing.T) {
 	}))
 	defer srv.Close()
 	ctx := context.Background()
-	if got := confirmHop(ctx, srv.URL, "x", "1a", "1b", "good"); got != "confirmado em x" {
+	if got := confirmHop(ctx, nil, srv.URL, "x", "1a", "1b", "good"); got != "confirmado em x" {
 		t.Error(got)
 	}
-	if got := confirmHop(ctx, srv.URL, "x", "1a", "1b", "good\nmissing"); !strings.HasPrefix(got, "NÃO confirmado em x: a transação missing") {
+	if got := confirmHop(ctx, nil, srv.URL, "x", "1a", "1b", "good\nmissing"); !strings.HasPrefix(got, "NÃO confirmado em x: a transação missing") {
 		t.Error(got)
 	}
-	if got := confirmHop(ctx, srv.URL, "x", "1b", "1a", "good"); !strings.HasPrefix(got, "NÃO") {
+	if got := confirmHop(ctx, nil, srv.URL, "x", "1b", "1a", "good"); !strings.HasPrefix(got, "NÃO") {
 		t.Error("a reversed hop was confirmed")
+	}
+	if got := confirmHop(ctx, nil, srv.URL, "x", "1a", "1b", strings.Repeat("good ", 25)); got != "confirmado em x (20 de 25 transações conferidas)" {
+		t.Error(got)
 	}
 }

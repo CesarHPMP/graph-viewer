@@ -19,6 +19,9 @@ import (
 //   - Clustering by common inputs: addresses spent together in one
 //     (non-CoinJoin) transaction may share an owner. A lead only: published
 //     precision is as low as 0.36 (arXiv 2607.07414).
+//   - Public-key reuse: a P2PKH or P2WPKH input reveals its public key, and
+//     the same key gives an EVM and a Tron address. One private key controls
+//     all three; a lead, not proof that one person does.
 //   - Change heuristics beyond the Python crawler's: in a two-output
 //     payment, the output whose script type matches the inputs', or the one
 //     that is not a round amount, is probably change.
@@ -40,6 +43,7 @@ type analysis struct {
 	mergedBy map[string]string            // address -> transaction that merged the group it led into another
 	conflict map[string]string            // cluster id -> the different owners its members are labelled with
 	peel     map[string]string            // address -> peel chain id ("peel:" + its first address), if in no cluster
+	evm      map[string]string            // address -> EVM address of the public key that spent it
 }
 
 type typedOut struct {
@@ -159,7 +163,7 @@ func changeGuess(ins, outs []typedOut) (string, string) {
 }
 
 func (k *crawler) analyze() *analysis {
-	a := &analysis{coinjoin: map[string]bool{}, postmix: map[string]bool{}, change: map[string]map[string]string{}, cluster: map[string]string{}, size: map[string]int{}, members: map[string][]string{}, joinedBy: map[string]string{}, mergedBy: map[string]string{}, peel: map[string]string{}}
+	a := &analysis{coinjoin: map[string]bool{}, postmix: map[string]bool{}, change: map[string]map[string]string{}, cluster: map[string]string{}, size: map[string]int{}, members: map[string][]string{}, joinedBy: map[string]string{}, mergedBy: map[string]string{}, peel: map[string]string{}, evm: map[string]string{}}
 	parent := map[string]string{}
 	var find func(string) string
 	find = func(x string) string {
@@ -188,6 +192,7 @@ func (k *crawler) analyze() *analysis {
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
+		spentKeys(k.c.seen[id], a.evm)
 		ins, outs := scriptOuts(k.c.seen[id])
 		if isCoinJoin(ins, outs) {
 			a.coinjoin[id] = true

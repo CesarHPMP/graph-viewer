@@ -2290,7 +2290,7 @@ async function showCaseLog() {
     save(); const s = stampSettings();
     say(id, '', 'Writing the report…');
     try {
-      const r = await GV.app.MakeReport(path, { Number: s.caseNo, Examiner: s.examiner, Org: s.org, Notes: '' }, true);
+      const r = await GV.app.MakeReport(path, { Number: s.caseNo, Examiner: s.examiner, Org: s.org, Notes: '' }, !offline);
       say(id, r.ok ? 'good' : 'bad', `Report written: ${r.path} (SHA-256 ${r.sha256.slice(0, 16)}…)` + (r.ok ? '' : ` — the log has ${r.problems} problem(s), listed in the report`));
       step('report written', { path: r.path, sha256: r.sha256, log: path });
     } catch (e) { say(id, 'bad', String(e.message || e)); }

@@ -169,6 +169,11 @@ itself is unchanged):
   **Collapse cluster** on an address) draws each cluster as one entity, so
   you see flows between clusters instead of addresses; expand it to get the
   addresses back.
+- **Same key on EVM and Tron.** A spent P2PKH or P2WPKH input reveals its
+  public key, and the same key gives an EVM and a Tron address. Those
+  addresses get `same_key_evm`, and the viewer shows both with a **Crawl
+  it** button. One private key controls all three, which is a lead, not
+  proof that one person does.
 - **Likely change.** In a two-output payment, the output whose script type
   matches the inputs', or whose partner is a round amount, is marked
   `likely_change` with the reason. When the two rules disagree, nothing is
@@ -434,10 +439,12 @@ trace (every hop with its label, amount, date and transaction hashes) is written
 to the case log at that moment, so the chain-of-custody report lists it in a
 section of its own, *Trilhas de fundos salvas pelo examinador*. Saved traces
 are listed in the Export dialog, where **Show** highlights one again.
-With `report --online`, and with **Report** in the app, every Bitcoin
+With `report --online`, and with **Report** in the app when online, every Bitcoin
 hop is checked against a second server: mempool.space, or Blockstream if the
 crawl used mempool.space. Both run the same Esplora software, so this catches
-a wrong or missing transaction, not a shared bug.
+a wrong or missing transaction, not a shared bug. Up to 20 transactions per
+hop are checked, and every answer is kept as evidence in an audit log of its
+own under `segunda-fonte/` in the case log's folder.
 
 ## Following bridges
 

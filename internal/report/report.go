@@ -12,11 +12,13 @@ package report
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"html"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -51,7 +53,7 @@ func Build(ctx context.Context, dir string, c Case, online bool, version string)
 	}
 	var hops map[string]string
 	if online {
-		hops = checkHops(ctx, entries)
+		hops = checkHops(ctx, filepath.Dir(r.Path), entries)
 	}
 	return render(r, entries, c, version, time.Now().UTC(), hops, loadOSINT(dir)), r, nil
 }
@@ -59,18 +61,35 @@ func Build(ctx context.Context, dir string, c Case, online bool, version string)
 // checkHops asks a second Bitcoin server whether each saved-trace hop's
 // transactions really link its two addresses, keyed by sender, receiver and
 // hashes. Blockstream and mempool.space share one API, so the second is the
-// one the crawl did not use.
-func checkHops(ctx context.Context, es []audit.Entry) map[string]string {
-	src := "mempool.space"
-	if gather(es).hosts[src] > 0 {
+// one the crawl did not use. Every answer is kept as evidence in an audit
+// log of its own, in a new folder under dir/segunda-fonte.
+func checkHops(ctx context.Context, dir string, es []audit.Entry) map[string]string {
+	f := gather(es)
+	if f.steps["trace saved"] == 0 {
+		return nil
+	}
+	src, note := "mempool.space", ""
+	if f.hosts[src] > 0 {
 		src = "blockstream.info"
 	}
+	if f.hosts[src] > 0 {
+		note = "; não independente: a coleta também usou este servidor"
+	}
+	now := time.Now().UTC()
+	rel := filepath.Join("segunda-fonte", now.Format("20060102T150405Z"))
+	l, err := audit.Create(filepath.Join(dir, rel), nil, true)
+	if err != nil {
+		return nil
+	}
+	defer l.Close(map[string]any{"status": "finished"})
+	l.Add("start", map[string]any{"tool": "graph-viewer report", "purpose": "second-source check of saved Bitcoin trace hops", "server": src})
+	note += fmt.Sprintf("; %s, respostas em %s", now.Format("02/01/2006 15:04 UTC"), filepath.Join(rel, audit.FileName))
 	out := map[string]string{}
 	for _, e := range es {
 		hops, _ := e.Data["hops"].([]any)
 		for i := 0; e.Kind == "trace saved" && i+1 < len(hops); i++ {
 			if from, to, txs := hopLink(hops[i], hops[i+1]); txs != "" && isBTC(from) {
-				out[from+to+txs] = confirmHop(ctx, "https://"+src+"/api", src, from, to, txs)
+				out[from+to+txs] = confirmHop(ctx, l.Transport(http.DefaultTransport), "https://"+src+"/api", src, from, to, txs) + note
 			}
 		}
 	}
@@ -94,17 +113,22 @@ func isBTC(a string) bool {
 	return strings.HasPrefix(a, "1") || strings.HasPrefix(a, "3") || strings.HasPrefix(a, "bc1")
 }
 
-// confirmHop checks every transaction of one hop at base, stopping at the
-// first that does not link from to to.
-func confirmHop(ctx context.Context, base, src, from, to, txs string) string {
-	for _, tx := range strings.Fields(txs) {
-		ok, err := btc.HopSeen(ctx, base, tx, from, to)
+// confirmHop checks up to 20 transactions of one hop at base, stopping at
+// the first that does not link from to to.
+func confirmHop(ctx context.Context, rt http.RoundTripper, base, src, from, to, txs string) string {
+	const most = 20
+	all := strings.Fields(txs)
+	for _, tx := range all[:min(len(all), most)] {
+		ok, err := btc.HopSeen(ctx, rt, base, tx, from, to)
 		if err != nil {
 			return "não conferido em " + src + ": " + err.Error()
 		}
 		if !ok {
 			return "NÃO confirmado em " + src + ": a transação " + tx + " não liga estes endereços"
 		}
+	}
+	if len(all) > most {
+		return fmt.Sprintf("confirmado em %s (%d de %d transações conferidas)", src, most, len(all))
 	}
 	return "confirmado em " + src
 }
@@ -279,8 +303,11 @@ func unlabelledServices(tables []table, tagged map[string]bool) [][]string {
 // the rule a resumed crawl uses (see btc.unexpandedFrontier): the address a
 // stopped run was in the middle of, addresses found but never expanded
 // (hubs and change outputs are left out by design), and the next hop past
-// the depth limit.
-func openLeads(tables []table) [][]string {
+// the depth limit. The crawlers expand addresses at the maximum depth but
+// record their next hops only as links, so those are the addresses on the
+// crawl's direction side ("forward", "backward" or "both") of a link that
+// no nodes CSV lists.
+func openLeads(tables []table, direction string) [][]string {
 	var out [][]string
 	seen, expanded := map[string]bool{}, map[string]bool{}
 	add := func(a, why string) {
@@ -315,9 +342,14 @@ func openLeads(tables []table) [][]string {
 	for _, t := range tables {
 		for _, r := range t.rows {
 			from, to, node := t.get(r, "from"), t.get(r, "to"), t.get(r, "node_address")
-			if t.role == "edges" && expansion(t, r) && t.get(r, "in_window") == "True" && (from == node || to == node) {
-				add(from, "além da profundidade máxima")
+			if t.role != "edges" || !expansion(t, r) || t.get(r, "in_window") != "True" {
+				continue
+			}
+			if from == node && direction != "backward" {
 				add(to, "além da profundidade máxima")
+			}
+			if to == node && direction != "forward" {
+				add(from, "além da profundidade máxima")
 			}
 		}
 	}
@@ -533,10 +565,11 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	w(`<h2>3. Etapas da cadeia de custódia (CPP, art. 158-B)</h2>
 <p class="small">Correspondência entre as etapas legais e o que este registro documenta. As etapas que dependem de ação humana fora do software ficam para preenchimento do responsável.</p>
 <table><tr><th style="width:20%%">Etapa</th><th>Registro</th></tr>`)
-	seed := ""
+	seed, direction := "", "forward"
 	if f.start != nil {
 		if args, ok := f.start.Data["args"].([]any); ok {
 			seed = argValue(args, "--seed")
+			direction = cmp.Or(argValue(args, "--direction"), direction)
 		}
 	}
 	hosts := hostList(f.hosts)
@@ -694,7 +727,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	}
 
 	// 5-E. Where the crawl stopped short: leads still open.
-	if leads := openLeads(tables); len(leads) > 0 {
+	if leads := openLeads(tables, direction); len(leads) > 0 {
 		const shown = 100
 		w(`<h2>5-E. Pendências da coleta</h2>
 <p class="small">%d endereços onde a coleta parou antes do fim. Ligações a partir deles não foram seguidas; uma nova coleta a partir deles pode completar o caminho.</p>

@@ -167,16 +167,25 @@ async function tagBox(k) {
 }
 // An EVM and a Tron address with the same 20 bytes are one private key.
 // A contract has no private key, so it gets no mirror.
+// Addresses the same private key controls on other chains: EVM and Tron
+// share keys outright, and a spent Bitcoin input reveals its key (same_key_evm).
 async function mirrorBox(k, v) {
-  const to = { eth: 'tron', tron: 'eth' }[chainOf(v)];
-  const contract = graph.getNodeAttribute(k, 'd').props.some((p) => (p[0] === 'is_contract' && /^true$/i.test(p[1])) || (p[0] === 'contract_kind' && p[1]));
-  if (!to || contract || !GV.native) return;
-  const m = await GV.app.SameKey(v).catch(() => '');
-  if (selected !== k || !m || !$('mirrorBox')) return;
-  $('mirrorBox').innerHTML = `<h2>Same key on ${to === 'tron' ? 'Tron' : 'EVM networks'}</h2><div class="val">${esc(m)}</div>`
-    + '<p class="small">If this is a wallet and not a contract, the same private key controls both addresses. That is a lead, not proof that the same person does.</p>'
-    + `<button class="btn sm edit" id="mirrorCrawl">Crawl it</button>`;
-  $('mirrorCrawl').onclick = () => { step('same-key mirror', { of: v, address: m }); openCrawler(to, m); };
+  const prop = (key) => (graph.getNodeAttribute(k, 'd').props.find((p) => p[0] === key) || [])[1];
+  if (/^true$/i.test(prop('is_contract')) || prop('contract_kind') || !GV.native) return;
+  const evm = { eth: v, btc: prop('same_key_evm') }[chainOf(v)];
+  const same = (a) => GV.app.SameKey(a).catch(() => '');
+  let mirrors = [];
+  if (evm) mirrors = [['eth', evm], ['tron', await same(evm)]];
+  else if (chainOf(v) === 'tron') mirrors = [['eth', await same(v)]];
+  const shown = mirrors.filter(([, m]) => m && m !== v);
+  if (selected !== k || !shown.length || !$('mirrorBox')) return;
+  $('mirrorBox').innerHTML = shown.map(([to, m], i) => `<h2>Same key on ${to === 'tron' ? 'Tron' : 'EVM networks'}</h2><div class="val">${esc(m)}</div>`
+    + `<button class="btn sm edit" data-mirror="${i}">Crawl it</button>`).join('')
+    + '<p class="small">If this is a wallet and not a contract, the same private key controls these addresses. That is a lead, not proof that the same person does.</p>';
+  $('mirrorBox').querySelectorAll('[data-mirror]').forEach((b) => {
+    const [to, m] = shown[b.dataset.mirror];
+    b.onclick = () => { step('same-key mirror', { of: v, address: m }); openCrawler(to, m); };
+  });
 }
 function tagStatus(info) {
   const gs = info.graphsense; info.packs = info.packs || [];

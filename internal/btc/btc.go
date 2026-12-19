@@ -290,9 +290,10 @@ func (t Tx) outputs() []pair {
 // HopSeen asks the Esplora server at base whether transaction txid spends
 // from one address and pays the other, so a saved trace can be checked
 // against a second source. A transaction the server does not know is false.
-func HopSeen(ctx context.Context, base, txid, from, to string) (bool, error) {
+// rt carries the request, so it can be logged.
+func HopSeen(ctx context.Context, rt http.RoundTripper, base, txid, from, to string) (bool, error) {
 	quiet := crawl.Log{Out: io.Discard, Err: io.Discard}
-	c := &client{base: base, http: &http.Client{Timeout: 30 * time.Second}, sleep: 0.5, floor: 0.5, log: quiet, ctx: ctx}
+	c := &client{base: base, http: &http.Client{Timeout: 30 * time.Second, Transport: rt}, sleep: 0.5, floor: 0.5, log: quiet, ctx: ctx}
 	d, err := c.get(base + "/tx/" + txid)
 	t, _ := d.(map[string]any)
 	return set(Tx(t).inputs())[from] && set(Tx(t).outputs())[to], err
@@ -1035,7 +1036,7 @@ func (k *crawler) write(interrupted bool) error {
 		nodeFields = append(nodeFields, "label", "category")
 	}
 	if k.an != nil && cfg.Analyze {
-		nodeFields = append(nodeFields, "cluster_id", "cluster_size", "cluster_joined_by")
+		nodeFields = append(nodeFields, "cluster_id", "cluster_size", "cluster_joined_by", "same_key_evm")
 	}
 	if k.an != nil && cfg.LookupLabels {
 		nodeFields = append(nodeFields, "entity_name", "entity_category", "entity_label", "entity_source", "cluster_owner_conflict")
@@ -1061,6 +1062,7 @@ func (k *crawler) write(interrupted bool) error {
 			r.Set("cluster_id", c)
 			r.Set("cluster_size", sz)
 			r.Set("cluster_joined_by", k.an.joinedBy[a])
+			r.Set("same_key_evm", k.an.evm[a])
 		}
 		if k.an != nil && cfg.LookupLabels {
 			e, inferred := k.an.ownerOf(a)
