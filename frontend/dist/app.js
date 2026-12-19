@@ -1463,6 +1463,9 @@ function renderDetails(k, editing) {
     <div class="dhead"><span class="pill"><span class="dot" style="background:${ti.color}"></span>${esc(ti.name)}</span>
       <button class="x" id="closeD" aria-label="Close details">×</button></div>
     ${n.notes ? `<div class="note">${esc(n.notes)}</div>` : ''}
+    ${n.type === 'HUB_TERMINAL' && !n.notes ? `<p class="small">Probable service, owner unknown: the crawler stopped here because it has many counterparties`
+      + ` (${esc(props.filter((p) => /^(hub_reason|distinct_senders|distinct_recipients)$/.test(p[0])).map((p) => p[0].replace(/_/g, ' ') + ' ' + p[1]).join(', '))}).`
+      + ' Funds reaching it should not be attributed to the suspect without other evidence.</p>' : ''}
     ${nodeChange.has(k) ? `<p class="small">${nodeChange.get(k) === 'new' ? 'New in the compared crawl' : 'Not in the compared crawl'}</p>` : ''}
     <div class="val">${esc(n.label)}</div>
     <form class="quick edit" id="qNote"><input id="qNoteIn" value="${esc(n.notes)}"

@@ -32,6 +32,8 @@ account, nothing uploaded anywhere.
   stamped by an RFC 3161 authority, such as an ICP-Brasil ACT.
 - **Chain-of-custody report** in Portuguese, laid out along the stages of
   art. 158-B of the Brazilian Code of Criminal Procedure.
+  Hubs that no label names are listed as "probable service, owner unknown",
+  with the counts that made them hubs, and the viewer says the same on them.
 - **View only** mode for reviewing a case without changing it, either as a
   switch or locked for a whole session with `graph-viewer --view-only FILE`.
 
@@ -139,7 +141,8 @@ itself is unchanged):
   `coinjoin`. Its inputs are not clustered and its outputs can't be told
   apart, so treat the trail through it as broken. A later transaction that
   spends two or more CoinJoin outputs together is marked `postmix_merge`: a
-  lead that the mixed coins came back to one wallet.
+  lead that the mixed coins came back to one wallet. It is found only when
+  the CoinJoin itself is among the transactions the crawl fetched.
 - **Clusters.** Addresses spent together as inputs of one transaction are
   grouped as possibly sharing an owner (the common-input-ownership
   heuristic). It is a lead, not proof of identity: tested against

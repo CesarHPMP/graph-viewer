@@ -13,6 +13,7 @@ package report
 import (
 	"bufio"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -132,6 +133,39 @@ func loadOSINT(dir string) []osintRow {
 			leads = append(leads, fmt.Sprintf("GitHub: citado em %d arquivo(s) de código público", f.GitHub.Total))
 		}
 		out = append(out, osintRow{f.Address, f.Chain, strings.Join(f.Flags, " "), facts, leads, d.Metadata.RunAt})
+	}
+	return out
+}
+
+// unlabelledServices lists the crawl's hubs that no label, known owner or
+// contract name explains, with the metrics that made them hubs.
+func unlabelledServices(outputs []audit.Entry) [][]string {
+	var out [][]string
+	for _, o := range outputs {
+		f, err := os.Open(str(o.Data["path"]))
+		if str(o.Data["role"]) != "nodes" || err != nil {
+			continue
+		}
+		rows, _ := csv.NewReader(f).ReadAll()
+		f.Close()
+		if len(rows) < 2 {
+			continue
+		}
+		col := map[string]int{} // column name -> index + 1, so 0 is a missing column
+		for i, name := range rows[0] {
+			col[name] = i + 1
+		}
+		get := func(r []string, name string) string {
+			if i := col[name]; i > 0 {
+				return r[i-1] // ReadAll checked every row has every column
+			}
+			return ""
+		}
+		for _, r := range rows[1:] {
+			if get(r, "role") == "HUB_TERMINAL" && get(r, "label")+get(r, "entity_name")+get(r, "contract_name") == "" {
+				out = append(out, []string{get(r, "address"), get(r, "hub_reason"), get(r, "distinct_senders"), get(r, "distinct_recipients")})
+			}
+		}
 	}
 	return out
 }
@@ -459,6 +493,17 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 				continue
 			}
 			w(`<tr><td>%d</td><td class="hash">%s</td><td>%s</td><td>%s</td></tr>`, i+1, h(str(m["value"])), h(str(m["label"])), "")
+		}
+		w(`</table>`)
+	}
+
+	// 5-D. Hubs nobody has named: a service is likely, its owner unknown.
+	if svc := unlabelledServices(f.outputs); len(svc) > 0 {
+		w(`<h2>5-D. Prováveis serviços sem rótulo</h2>
+<p class="small">Endereços que se comportam como serviço (exchange, pool, custodiante): muitas contrapartes ou muitas transações, e por isso não expandidos. Nenhum rótulo os identifica. <b>Serviço provável, titular desconhecido:</b> valores que chegam a eles não devem ser atribuídos ao investigado sem outra prova.</p>
+<table><tr><th>Endereço</th><th>Motivo</th><th>Remetentes distintos</th><th>Destinatários distintos</th></tr>`)
+		for _, s := range svc {
+			w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(s[0]), h(s[1]), h(s[2]), h(s[3]))
 		}
 		w(`</table>`)
 	}

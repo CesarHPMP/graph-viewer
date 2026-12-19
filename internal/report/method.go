@@ -15,7 +15,7 @@ var methods = []method{
 	{func(c, a string, _ map[string]int) bool {
 		return isCrawl(c) && !strings.Contains(a, "--no-hub-detection")
 	},
-		`<b>Hub / terminal.</b> Endereços com mais contrapartes que o limite na janela de tempo (ou contratos) não são expandidos. Indicam um provável serviço (exchange, pool), não quem o opera.`},
+		`<b>Hub / terminal.</b> Endereços com mais contrapartes que o limite na janela de tempo (ou contratos) não são expandidos. Indicam um provável serviço (exchange, pool), não quem o opera; os que nenhum rótulo identifica aparecem na seção 5-D.`},
 	{func(c, _ string, _ map[string]int) bool { return c == "btc" },
 		`<b>Provável troco.</b> Num pagamento com duas saídas, a saída com o mesmo tipo de script das entradas, ou de valor não redondo, é marcada como provável troco. É só um rótulo e nunca agrupa endereços. Regras de troco envelhecem com as carteiras; somadas ao agrupamento por entradas comuns, erraram em média 64,7% em dados simulados (Gong, Chow e Yiu, 2025).`},
 	{func(_, a string, _ map[string]int) bool { return strings.Contains(a, "--analyze") },
