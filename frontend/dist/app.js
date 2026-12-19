@@ -21,7 +21,7 @@ let selected = null, selectedEdge = null, hovered = null, focusSet = null, activ
 // linkShown: whether a single link passes the amount and date filters.
 let linkShown = () => true;
 // The crawlers mark tokens that copy an official name from another contract.
-const isFake = (unit) => /NOT THE OFFICIAL/i.test(unit);
+const isFake = (unit) => /NOT THE OFFICIAL|ADDRESS POISONING/i.test(unit);
 const day = (t) => new Date(t).toISOString().slice(0, 10);
 const minByUnit = new Map(); // unit -> the amount filter's minimum for links in it
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };

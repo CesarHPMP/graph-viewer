@@ -103,6 +103,12 @@ graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --network polygon --tok
   look-alikes; with `all` they are listed and marked
   `USDT (NOT the official contract)`. `all` also brings in airdropped spam
   tokens, so naming the tokens you care about gives cleaner graphs.
+- Zero or dust transfers (under one unit) with an address whose first and last
+  four characters match another counterparty's are marked
+  `(possible address poisoning)`: the look-alike is planted in the victim's
+  history to be copied by mistake ([Tsuchiya et al. 2025](https://www.usenix.org/conference/usenixsecurity25/presentation/tsuchiya)).
+  It is a heuristic. The Tron crawler does the same, and the app's
+  "Hide fake tokens" switch hides both.
 - `--internal` follows value moved by contracts (internal transactions).
 - `--network` picks the chain: `ethereum` (default), `bsc`, `polygon`,
   `arbitrum`, `optimism`, `base`, `avalanche`, `linea`, `scroll`, `zksync`, `celo`,

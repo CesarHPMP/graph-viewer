@@ -468,6 +468,18 @@ func (k *crawler) history(addr string, lo, hi int64) ([]Transfer, bool, error) {
 			uniq = append(uniq, t)
 		}
 	}
+	others, small := make([]string, len(uniq)), make([]bool, len(uniq))
+	for i, t := range uniq {
+		others[i], small[i] = t.From, t.Amount < 1
+		if t.From == addr {
+			others[i] = t.To
+		}
+	}
+	for i, p := range crawl.Poisoned(others, small) {
+		if p {
+			uniq[i].Asset += crawl.Poisoning
+		}
+	}
 	k.cache[key] = fetched{uniq, capped}
 	return uniq, capped, nil
 }

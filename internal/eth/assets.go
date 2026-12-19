@@ -227,7 +227,30 @@ func (k *crawler) history(addr string) ([]Tx, error) {
 		}
 		return order[txs[i].s("_type")] < order[txs[j].s("_type")]
 	})
+	markPoisoning(addr, txs)
 	return txs, nil
+}
+
+// markPoisoning tags transfers that look like address poisoning.
+func markPoisoning(addr string, txs []Tx) {
+	others, small := make([]string, len(txs)), make([]bool, len(txs))
+	for i, t := range txs {
+		others[i] = strings.ToLower(t.s("from"))
+		if strings.EqualFold(others[i], addr) {
+			others[i] = strings.ToLower(t.s("to"))
+		}
+		amount := weiToEth(t)
+		if t.s("_type") == "token" {
+			amount = tokenAmount(t.s("value"), t.s("tokenDecimal"))
+		}
+		x, ok := amount.(float64)
+		small[i] = ok && x < 1
+	}
+	for i, p := range crawl.Poisoned(others, small) {
+		if p {
+			txs[i]["_poison"] = "1"
+		}
+	}
 }
 
 var extraFields = []string{"network", "transfer_type", "asset", "amount", "token_contract", "transfer_id"}
@@ -244,6 +267,9 @@ func addExtra(r *pycsv.Row, t Tx, net Network) {
 		asset = tokenAsset(t.s("tokenSymbol"), contract, net)
 		amount = tokenAmount(t.s("value"), t.s("tokenDecimal"))
 		r.Set("value_eth", nil)
+	}
+	if t.s("_poison") != "" {
+		asset += crawl.Poisoning
 	}
 	id := t.s("hash") + ":" + kind
 	if kind != "normal" {

@@ -24,6 +24,10 @@ var methods = []method{
 		`<b>Agrupamento por entradas comuns</b> (Meiklejohn et al., 2013). Endereços gastos juntos numa transação (exceto CoinJoin) podem ter o mesmo dono. Frente a dados de titularidade reportados por exchanges europeias, a precisão sobre agrupamentos completos foi de apenas 0,36 (Müller et al., 2026), e outro estudo mediu 22,7% de falsos positivos (Schnoering, Bresson e Vazirgiannis, 2026). <b>Agrupamentos são pistas de investigação, não prova de identidade.</b>`},
 	{func(_, a string, _ map[string]int) bool { return strings.Contains(a, "--analyze") },
 		`<b>Cadeias de descascamento (peel chains)</b> (Kappos et al., 2022). Três ou mais pagamentos seguidos em que cada um gasta um único endereço em duas saídas, e a maior segue para o pagamento seguinte, recebem o agrupamento <code>peel:</code> e o primeiro endereço. Endereços já agrupados por entradas comuns mantêm esse agrupamento. É uma heurística: <b>uma pista de investigação, não prova de identidade.</b>`},
+	{func(c, a string, _ map[string]int) bool {
+		return c == "tron" || c == "eth" && (strings.Contains(a, "--tokens") || strings.Contains(a, "--internal"))
+	},
+		`<b>Possível envenenamento de endereço</b> (Tsuchiya et al., 2025). Transferência nula ou de poeira (menos de uma unidade) com um endereço cujos quatro primeiros e quatro últimos caracteres coincidem com os de outra contraparte. O sósia é plantado no histórico da vítima para ser copiado por engano. É uma heurística: uma pista de investigação.`},
 	{func(_, a string, s map[string]int) bool {
 		return strings.Contains(a, "--lookup-labels") || strings.Contains(a, "--label-csv") || s["tags applied"]+s["labels applied"] > 0
 	}, `<b>Rótulos de terceiros</b> (CryptoLabel, TagPacks do GraphSense, arquivos de rótulos). Indicam quem a fonte diz estar por trás do endereço, com a fonte e a data de cada rótulo. Mesmo ferramentas comerciais cobriram só de 24,5% a 94,9% dos serviços apreendidos estudados (Lubbertsen, van Eeten e van Wegberg, 2025).`},
@@ -46,6 +50,7 @@ var sources = [][2]string{
 	{"Müller et al., 2026", `MÜLLER, L.; ELSNER, J.; NIEDERMAYER, T.; HASLHOFER, B.; GOGER, T.; KÜHL, N.; RÜCKERT, C. How reliable is the multi-input heuristic for Bitcoin address clustering in law enforcement contexts? arXiv:2607.07414, 2026. Disponível em: https://arxiv.org/abs/2607.07414.`},
 	{"Schnoering, Bresson e Vazirgiannis, 2026", `SCHNOERING, H.; BRESSON, R.; VAZIRGIANNIS, M. Refining heuristic-based Bitcoin address clustering with graph neural networks. arXiv:2609.01942, 2026. Disponível em: https://arxiv.org/abs/2609.01942.`},
 	{"Kappos et al., 2022", `KAPPOS, G.; YOUSAF, H.; STÜTZ, R.; ROLLET, S.; HASLHOFER, B.; MEIKLEJOHN, S. How to peel a million: validating and expanding Bitcoin clusters. In: <i>31st USENIX Security Symposium</i>. Boston: USENIX, 2022. arXiv:2205.13882.`},
+	{"Tsuchiya et al., 2025", `TSUCHIYA, T.; DONG, J.-D.; SOSKA, K.; CHRISTIN, N. Blockchain address poisoning. In: <i>34th USENIX Security Symposium</i>. Seattle: USENIX, 2025. p. 1243–1262.`},
 	{"Lubbertsen, van Eeten e van Wegberg, 2025", `LUBBERTSEN, K.; VAN EETEN, M.; VAN WEGBERG, R. Ghost clusters: evaluating attribution of illicit services through cryptocurrency tracing. In: <i>34th USENIX Security Symposium</i>. Seattle: USENIX, 2025. p. 1357–1374.`},
 }
 

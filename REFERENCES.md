@@ -13,6 +13,7 @@ These are the works behind the heuristics the app uses and the error rates it qu
 - Kappos, G., Yousaf, H., Stütz, R., Rollet, S., Haslhofer, B., & Meiklejohn, S. (2022). How to peel a million: Validating and expanding Bitcoin clusters. In *31st USENIX Security Symposium*. USENIX Association. https://arxiv.org/abs/2205.13882. *Basis of peel-chain detection.*
 - Victor, F. (2020). Address clustering heuristics for Ethereum. In *Financial Cryptography and Data Security (FC 2020)*, Lecture Notes in Computer Science 12059 (pp. 617–633). Springer. https://doi.org/10.1007/978-3-030-51280-4_33. *Basis of deposit-address clustering for EVM addresses.*
 - Lubbertsen, K., van Eeten, M., & van Wegberg, R. (2025). Ghost clusters: Evaluating attribution of illicit services through cryptocurrency tracing. In *34th USENIX Security Symposium* (pp. 1357–1374). USENIX Association. https://www.usenix.org/conference/usenixsecurity25/presentation/lubbertsen. *Why a missing label doesn't mean there is no service behind an address.*
+- Tsuchiya, T., Dong, J.-D., Soska, K., & Christin, N. (2025). Blockchain address poisoning. In *34th USENIX Security Symposium* (pp. 1243–1262). USENIX Association. https://www.usenix.org/conference/usenixsecurity25/presentation/tsuchiya. *Basis of the address-poisoning flag.*
 - Liu, E., Ryan, M., Zhou, L., & Berrang, P. (2025). *Evasion under blockchain sanctions.* arXiv:2507.11721. https://arxiv.org/abs/2507.11721. *Why the dust filter matters: tiny amounts can "taint" huge ones.*
 
 ## Data sources
