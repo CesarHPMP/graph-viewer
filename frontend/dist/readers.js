@@ -405,6 +405,56 @@
     return m;
   }
 
+  // Bank records sent through SIMBA (layout MI-001): TAB-separated files,
+  // dates as DDMMAAAA, amounts with two implied decimals. EXTRATO has the
+  // statement lines, ORIGEM_DESTINO each line's counterparties and TITULARES
+  // the account holders. Returns a links table and an entities table for
+  // readCsvs, with CPF/CNPJ masked in labels and kept in full as properties.
+  const maskDoc = (doc, pessoa) => {
+    const d = String(doc || '').replace(/\D/g, '');
+    if (!+d) return '';
+    if (pessoa === '1' || d.replace(/^0+/, '').length <= 11) { const c = d.slice(-11); return `***.${c.slice(3, 6)}.${c.slice(6, 9)}-**`; }
+    return `**.${d.slice(2, 5)}.${d.slice(5, 8)}/****-**`;
+  };
+  function readSimba(texts) {
+    const table = (t) => (t ? parseCsv(t, '\t') : []).filter((r) => r.length > 1 && /^\d/.test(r[0].trim())); // drops a header row
+    const skipped = {}, skip = (why) => { skipped[why] = (skipped[why] || 0) + 1; };
+    const acct = (b, a, c) => `${+b}/${+a}/${String(c).trim()}`;
+    const holders = new Map();
+    for (const r of table(texts.TITULARES)) {
+      const k = acct(r[0], r[1], r[2]), list = holders.get(k) || [];
+      list.push([r[8] || '', r[7], r[6]]); holders.set(k, list);
+    }
+    const people = (list) => list.map(([name, doc, p]) => `${name.trim()} (${maskDoc(doc, p) || 'sem CPF/CNPJ'})`).join('; ');
+    const entities = [['value', 'label', 'Titulares (CPF/CNPJ completo)']], seen = new Set();
+    const entity = (k, label, full) => {
+      const hs = holders.get(k); // an account in TITULARES is named by its holders, whichever side it shows up on
+      if (!seen.has(k)) { seen.add(k); entities.push([k, hs ? people(hs) : label, hs ? hs.map(([n, d]) => `${n.trim()} ${d}`).join('; ') : full]); }
+      return k;
+    };
+    const lines = new Map();
+    for (const r of table(texts.EXTRATO)) lines.set(r[0].trim(), r);
+    const links = [['from', 'to', 'tx_hash', 'datetime_utc', 'amount', 'asset']];
+    for (const o of table(texts.ORIGEM_DESTINO)) {
+      const x = lines.get((o[1] || '').trim());
+      if (!x) { skip('sem lançamento no EXTRATO'); continue; }
+      const nat = (x[10] || '').trim().toUpperCase(), date = (x[5] || '').trim(), cents = (o[2] || '').trim();
+      if (!/^[CD]$/.test(nat)) { skip('natureza não é C nem D'); continue; }
+      if (!/^\d{8}$/.test(date) || !/^\d+$/.test(cents)) { skip('data ou valor inválido'); continue; }
+      const own = entity(acct(x[1], x[2], x[3]), 'titular não informado', '');
+      const noAcct = !+o[6] || /^9+$/.test((o[6] || '').trim()); // non-account payers: the layout fills with 9s
+      const other = { name: (o[10] || '').trim(), doc: o[9], p: (o[8] || '').trim() };
+      const masked = maskDoc(other.doc, other.p);
+      const label = `${other.name || 'nome não informado'} (${masked || 'sem CPF/CNPJ'})`;
+      const them = entity(noAcct ? `sem conta · ${label}` : acct(o[4], o[5], o[6]), label, `${other.name} ${other.doc || ''}`.trim());
+      const [from, to] = nat === 'C' ? [them, own] : [own, them];
+      const day = `${date.slice(4)}-${date.slice(2, 4)}-${date.slice(0, 2)}`;
+      const doc = (o[3] || '').trim(); // the bank's document number need not be unique, the OD key is
+      links.push([from, to, `OD ${o[0].trim()}${doc ? ' · doc ' + doc : ''}`, day, (+cents / 100).toFixed(2), 'BRL']);
+    }
+    return { links, entities, skipped };
+  }
+
   const short = s => s.length > 22 ? s.slice(0, 8) + '…' + s.slice(-6) : s;
   function fmtNum(v) {
     if (!isFinite(v)) return '';
@@ -560,5 +610,5 @@
     return { nodes, edges, types: {}, format: 'JSON' };
   }
 
-  root.MaltegoReader = { readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, parseCsv, parseNumber, withoutTxs, guessMapping };
+  root.MaltegoReader = { readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, readSimba, maskDoc, parseCsv, parseNumber, withoutTxs, guessMapping };
 })(typeof self !== 'undefined' ? self : globalThis);

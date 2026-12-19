@@ -32,6 +32,12 @@ account, nothing uploaded anywhere.
   Compare with it): new entities and transactions turn green, what the new
   crawl no longer has turns red, links that lost only some transactions turn
   orange, and the rest is dimmed.
+- **SIMBA bank records**: open the EXTRATO, ORIGEM_DESTINO and TITULARES
+  files (layout MI-001) together and each counterparty of a statement line
+  becomes a dated BRL link between bank accounts, next to the crypto trail.
+  Accounts are named by all their holders, with CPF/CNPJ masked in labels
+  and in full only as a property. The case log records each file's SHA-256
+  and how many rows were skipped and why.
 - Build graphs by hand: add entities and links, label them and undo.
 - Exports to CSV, JSON, GraphML or a PNG image of the current view.
 - **Forensic audit trail**: every crawl and every step in the viewer is

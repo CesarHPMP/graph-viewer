@@ -1735,14 +1735,27 @@ let pending = []; // [{name, kind:'csv'|'graph', buf?, rows?, map?}]
 // Where this session's graphs came from, so the cross-case index skips them.
 const loadedFrom = { folders: [], hashes: [] };
 async function readPicked(fileList, logged) {
-  const td = new TextDecoder(), out = [];
+  const td = new TextDecoder(), out = [], simba = {}, simbaLog = [];
   for (const f of fileList) {
     const buf = await f.arrayBuffer(), b = new Uint8Array(buf.slice(0, 4)), n = f.name.toLowerCase();
     const sha256 = await sha256Hex(buf);
     loadedFrom.hashes.push(sha256);
     if (!logged) step('file opened', { name: f.name, bytes: buf.byteLength, sha256, modified: f.lastModified ? new Date(f.lastModified).toISOString() : '' });
+    const part = (n.match(/_(extrato|origem_destino|titulares)\.txt$/) || [])[1];
+    if (part) { // SIMBA bank files; older bank systems write Latin-1
+      try { simba[part.toUpperCase()] = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { simba[part.toUpperCase()] = new TextDecoder('windows-1252').decode(buf); }
+      simbaLog.push({ name: f.name, sha256 }); continue;
+    }
     if ((b[0] === 0x50 && b[1] === 0x4b) || /\.(json|graphml|xml|mtgl|mtgx)$/.test(n)) out.push({ name: f.name, kind: 'graph', buf });
     else { const c = csvItem(f.name, td.decode(buf)); if (c) out.push(c); }
+  }
+  if (simbaLog.length) {
+    if (!simba.EXTRATO || !simba.ORIGEM_DESTINO) throw new Error('SIMBA bank records need both the EXTRATO and the ORIGEM_DESTINO file');
+    const { links, entities, skipped } = R.readSimba(simba);
+    const map = { ...R.guessMapping(links[0]), fromType: 'Conta bancária', toType: 'Conta bancária' };
+    out.push({ name: 'SIMBA: lançamentos', kind: 'csv', rows: links, map },
+      { name: 'SIMBA: contas e titulares', kind: 'csv', rows: entities, map: { ...R.guessMapping(entities[0]), kind: 'entities', typeText: 'Conta bancária' } });
+    step('simba records read', { files: simbaLog, transfers: links.length - 1, accounts: entities.length - 1, skipped_rows: skipped });
   }
   return out;
 }
