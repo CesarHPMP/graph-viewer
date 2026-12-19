@@ -32,6 +32,7 @@ func TestReport(t *testing.T) {
 	l.Add("trace saved", map[string]any{"name": "Vítima até exchange", "direction": "forward", "saved_at": "2026-12-18T05:00:00Z", "hops": []any{
 		map[string]any{"value": "0xvictim", "label": "", "link": map[string]any{"forward": true, "label": "1.5 ETH", "date": "2026-12-01T10:00:00Z", "tx_hashes": "0xh1\n0xh2"}},
 		map[string]any{"value": "0xexch", "label": "Binance <deposit>"}}})
+	l.Attach("resposta.pdf", []byte("exchange reply"), map[string]any{"entity": "0xexch"})
 	l.Add("tags applied", map[string]any{"entities": 1, "values": []any{"0xtagged"}})
 	l.Add("finding rejected", map[string]any{"entity": "0xexch", "finding": "Binance deposit", "basis": "ofício 12/2026"})
 	l.Close(map[string]any{"status": "finished"})
@@ -51,6 +52,9 @@ func TestReport(t *testing.T) {
 	if strings.Contains(page, `"hash">0xtagged`) || strings.Contains(page, "0xold") || strings.Contains(page, "0xprev") {
 		t.Error("a tagged hub or an out-of-window link is listed")
 	}
+	if !strings.Contains(page, "5-F. Anexos") || !strings.Contains(page, "resposta.pdf") || !strings.Contains(page, "dados pessoais") || !r.OK() {
+		t.Errorf("attachment not listed, or the log fails: %v", r.Problems)
+	}
 	for _, want := range []string{"5-E. Pendências", "0xnext</td><td>além da profundidade", "0xwait</td><td>encontrado e não expandido", "0xfail</td><td>consulta falhou", "0xstop</td><td>coleta interrompida"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("open leads lack %q", want)
@@ -64,6 +68,11 @@ func TestReport(t *testing.T) {
 	}
 	if strings.Contains(page, "SECRET") {
 		t.Error("secret in report")
+	}
+	evs, _ := filepath.Glob(filepath.Join(dir, "evidence", "*.gz"))
+	os.WriteFile(evs[0], []byte("tampered"), 0o644)
+	if rep, _ := audit.Verify(dir); rep.OK() {
+		t.Error("a changed attachment passed verification")
 	}
 	os.WriteFile(out, []byte("changed\n"), 0o644)
 	page, _, _ = Build(context.Background(), dir, Case{}, false, "test")

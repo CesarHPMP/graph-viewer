@@ -173,10 +173,11 @@ itself is unchanged):
 - **Deposit clusters (EVM, from the tag library).** When **Apply tags**
   finds a deposit address that a TagPack names, the EVM addresses that paid
   it get `deposit_cluster` (`deposit:<address>`): an exchange gives each
-  customer their own deposit address, so they are likely one customer
+  customer their own deposit address, so they may be one customer
   ([Victor 2020](https://doi.org/10.1007/978-3-030-51280-4_33)). Guessed
-  deposits never count, and these clusters stay apart from common-input
-  ones. Payers whose earliest funder in the graph is the same untagged
+  deposits never count, the crawl's seed is left out, and these clusters
+  stay apart from common-input ones. Anyone can pay a deposit address, the
+  victim included, so confirm with the exchange. Payers whose earliest funder in the graph is the same untagged
   address get `common_first_funder`, a further lead.
 - **Same key on EVM and Tron.** A spent P2PKH or P2WPKH input reveals its
   public key, and the same key gives an EVM and a Tron address. Those
@@ -454,6 +455,14 @@ crawl used mempool.space. Both run the same Esplora software, so this catches
 a wrong or missing transaction, not a shared bug. Up to 20 transactions per
 hop are checked, and every answer is kept as evidence in an audit log of its
 own under `segunda-fonte/` in the case log's folder.
+
+## Evidence attachments
+
+**Attach evidence** on an entity keeps a file, such as an exchange's reply to
+a court order, in the case log: its bytes are stored by SHA-256 next to the
+log (as kept API answers are), `verify` checks them, case packages carry them
+and the report lists them in section 5-F. Attachments can hold personal data,
+so share them only as far as the case allows.
 
 ## Following bridges
 

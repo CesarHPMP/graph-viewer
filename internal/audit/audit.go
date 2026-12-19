@@ -263,6 +263,20 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // keep stores a body as evidence/<sha256>.gz once, whatever its number of uses.
+// Attach keeps a file's bytes as evidence by SHA-256, as kept responses are,
+// and records it as an "attachment" entry: data plus the file's name, hash,
+// size and kept copy. It returns the entry's hash.
+func (l *Log) Attach(name string, body []byte, data map[string]any) (string, error) {
+	sum := sha256.Sum256(body)
+	h := hex.EncodeToString(sum[:])
+	rel, err := l.keep(h, body)
+	if err != nil {
+		return "", err
+	}
+	data["name"], data["sha256"], data["bytes"], data["evidence"] = name, h, len(body), rel
+	return l.Add("attachment", data)
+}
+
 func (l *Log) keep(sum string, body []byte) (string, error) {
 	rel := filepath.Join("evidence", sum+".gz")
 	p := filepath.Join(l.dir, rel)
@@ -424,9 +438,11 @@ func Verify(dir string) (Report, error) {
 		switch e.Kind {
 		case "end":
 			r.Closed = true
-		case "response":
+		case "response", "attachment":
 			if s, ok := e.Data["sha256"].(string); ok {
-				r.Responses++
+				if e.Kind == "response" {
+					r.Responses++
+				}
 				if ev, ok := e.Data["evidence"].(string); ok {
 					r.Evidence++
 					if err := checkEvidence(filepath.Join(base, ev), s); err != nil {

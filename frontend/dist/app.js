@@ -1499,6 +1499,9 @@ function renderDetails(k, editing) {
       <label>Based on <input id="findWhy" placeholder="e.g. Binance reply to court order 123/2026"></label>
       <div class="row nw"><button class="btn sm pri" data-v="confirmed">Confirm</button><button class="btn sm" data-v="rejected">Reject</button></div></form>
     </details>
+    ${GV.native ? `<details class="edit findbox"><summary>Attach evidence</summary>
+      <p class="small">A file such as an exchange's reply is kept in the case log by its SHA-256, goes into case packages and is listed in the report. <b>Attachments can hold personal data</b> (names, ID numbers, home addresses): share them only as far as the case allows.</p>
+      <button class="btn sm" id="attachV">Choose file…</button></details>` : ''}
     ${n.bookmark >= 0 ? `<p class="small">Bookmarked in Maltego (colour ${n.bookmark})</p>` : ''}
     <h2>Incoming links · ${fmt(inc.length)}</h2>${inc.length ? neighborRows(inc) : '<p class="small">None</p>'}
     <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}`;
@@ -1506,6 +1509,15 @@ function renderDetails(k, editing) {
   tagBox(k); mirrorBox(k, n.label);
   if ($('watchV')) $('watchV').onclick = () => toggleWatch(k);
   $('findF').querySelectorAll('button[data-v]').forEach((b) => { b.onclick = (ev) => { ev.preventDefault(); judgeFinding(k, b.dataset.v); }; });
+  if ($('attachV')) $('attachV').onclick = async () => {
+    if (blocked('attach evidence')) return;
+    try {
+      const r = await GV.app.AttachEvidence(n.label);
+      if (!r) return;
+      n.props.push(['attachment', `${r.name} · SHA-256 ${r.sha256}`, 'attachment']);
+      scheduleSave(); renderDetails(k); toast('Attached ' + r.name);
+    } catch (e) { toast(String(e.message || e)); }
+  };
   $('closeD').onclick = close;
   $('qNote').onsubmit = (ev) => { ev.preventDefault(); const v = $('qNoteIn').value.trim(); editNode(k, { ...n, notes: v }); toast(v ? 'Label saved' : 'Label removed'); };
   $('editV').onclick = () => renderDetails(k, true);

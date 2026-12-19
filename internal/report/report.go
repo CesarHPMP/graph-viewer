@@ -749,6 +749,24 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		}
 	}
 
+	// 5-F. Files the examiner attached to entities, kept by hash.
+	first = true
+	for _, e := range es {
+		if e.Kind != "attachment" {
+			continue
+		}
+		if first {
+			w(`<h2>5-F. Anexos de evidência</h2>
+<p class="small">Arquivos anexados pelo examinador a uma entidade (por exemplo, a resposta de uma exchange), guardados na pasta do registro pelo SHA-256 e conferidos na verificação. <b>Anexos podem conter dados pessoais</b> (LGPD, Lei 13.709/2018): compartilhe-os só na medida em que o caso permitir.</p>
+<table><tr><th>Data/hora</th><th>Entidade</th><th>Arquivo</th><th>SHA-256</th><th>Tamanho</th><th>Entrada</th></tr>`)
+			first = false
+		}
+		w(`<tr><td>%s</td><td class="hash">%s</td><td>%s</td><td class="hash">%s</td><td>%s</td><td>%d</td></tr>`, h(fmtTime(e.Time)), h(str(e.Data["entity"])), h(str(e.Data["name"])), h(str(e.Data["sha256"])), h(size(num(e.Data["bytes"]))), e.Seq)
+	}
+	if !first {
+		w(`</table>`)
+	}
+
 	// 6. Carimbos de tempo
 	w(`<h2>6. Carimbos de tempo</h2>`)
 	if len(r.Timestamps) == 0 {
@@ -860,7 +878,7 @@ var kindsPT = map[string]string{
 	"start": "início", "end": "fim", "request": "requisição", "response": "resposta",
 	"input": "arquivo de entrada", "output": "arquivo de saída", "out": "saída", "err": "mensagem",
 	"file opened": "arquivo aberto", "graph loaded": "grafo carregado", "session restored": "sessão restaurada",
-	"export": "exportação", "view only": "somente leitura", "trace path": "caminho traçado",
+	"export": "exportação", "attachment": "anexo", "view only": "somente leitura", "trace path": "caminho traçado",
 	"crawl started": "coleta iniciada", "crawl loaded": "coleta carregada", "labels applied": "rótulos aplicados",
 	"rows pasted": "linhas coladas", "undo": "desfazer", "copied to clipboard": "copiado",
 	"audit log verified": "registro verificado",

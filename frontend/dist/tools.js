@@ -149,7 +149,8 @@ function findDeposits() {
 }
 // Deposit clusters (Victor, 2020): an exchange gives each customer a deposit
 // address of their own, so the EVM addresses that pay one are likely one
-// customer. Only deposits a TagPack names, never guessed ones, and kept apart
+// customer. Anyone can pay one, though, the victim included, so this is a
+// lead; the crawl's seed is left out. Only deposits a TagPack names, never guessed ones, and kept apart
 // from common-input clusters (deposit_cluster, not cluster_id). Each member
 // maps to the deposits it paid and its earliest funder in this graph.
 function findDepositClusters() {
@@ -159,7 +160,7 @@ function findDepositClusters() {
   for (const [v, ts] of tagMatches) {
     if (chainOf(v) !== 'eth' || !byValue.has(v) || !ts.some((t) => /\bdeposit\b/i.test(t.label))) continue;
     graph.forEachInNeighbor(byValue.get(v), (s, a) => {
-      if (chainOf(a.d.label) !== 'eth' || tagMatches.has(a.d.label) || contract(a.d)) return;
+      if (chainOf(a.d.label) !== 'eth' || a.d.type === 'SEED' || tagMatches.has(a.d.label) || contract(a.d)) return;
       const m = out.get(s) || { deposits: [], funder: '' };
       m.deposits.push(v); out.set(s, m);
     });
@@ -234,7 +235,7 @@ async function tagCheckGraph() {
   if (depositGuesses.size === 1) match += ' One more looks like an exchange deposit address: everything it sends';
   else if (depositGuesses.size) match += ` ${fmt(depositGuesses.size)} more look like exchange deposit addresses: everything each sends`;
   if (depositGuesses.size) match += ' goes to one exchange. That is a guess, and is marked as one.';
-  if (depositClusters.size) match += ` ${fmt(depositClusters.size)} addresses paid a deposit address a tag names, so each is likely that exchange customer (a lead).`;
+  if (depositClusters.size) match += ` ${fmt(depositClusters.size)} addresses paid a deposit address a tag names, so each may be that exchange customer. Anyone can pay a deposit address, the victim or someone paying for something included: confirm with the exchange.`;
   $('tMatch').textContent = match;
   $('tApply').disabled = !n && !depositGuesses.size && !depositClusters.size;
 }
@@ -324,8 +325,9 @@ $('tApply').onclick = (ev) => {
   for (const [k, m] of depositClusters) {
     const d = graph.getNodeAttribute(k, 'd');
     before.push([k, JSON.parse(JSON.stringify(d))]);
-    d.props = d.props.filter((p) => !['deposit_cluster', 'common_first_funder'].includes(p[2] || p[0]));
-    d.props.push(['deposit_cluster', m.deposits.map((v) => 'deposit:' + v).join('\n'), 'deposit_cluster']);
+    d.props = d.props.filter((p) => !['deposit_cluster', 'deposit_cluster_note', 'common_first_funder'].includes(p[2] || p[0]));
+    d.props.push(['deposit_cluster', m.deposits.map((v) => 'deposit:' + v).join('\n'), 'deposit_cluster'],
+      ['deposit_cluster_note', 'Paid a deposit address a tag names, so may be that exchange customer. Anyone can pay one, the victim included: confirm with the exchange.', 'deposit_cluster_note']);
     if (funded.get(m.funder) > 1) d.props.push(['common_first_funder', m.funder + ' (earliest funder in this graph, shared with other deposit payers: a lead)', 'common_first_funder']);
     n++;
   }
