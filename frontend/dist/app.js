@@ -27,6 +27,7 @@ const day = (t) => new Date(t).toISOString().slice(0, 10);
 const minByUnit = new Map(); // unit -> the amount filter's minimum for links in it
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
+const pathLabels = new Map(); // trace link -> "#3 · 2024-02-15 · 1.2 BTC"
 let bundles = new Map(), leavesOf = new Map(), expandedHubs = new Set(), forcedHubs = new Set();
 let clusters = new Map(), wallets = new Map(), walletOf = new Map(), flippedClusters = new Set();
 // Shown wherever a common-input cluster is: it is a lead, not an identity.
@@ -639,7 +640,7 @@ function edgeReducer(k, a) {
   }
   const mode = view.mode;
   if (pathEdges) {
-    if (pathEdges.has(k)) return { ...a, color: T.acc, size: 3.5, zIndex: 2, label: mode === 'off' ? '' : a.dlabel === 'link' ? '' : a.dlabel };
+    if (pathEdges.has(k)) return { ...a, color: T.acc, size: 3.5, zIndex: 2, label: mode === 'off' ? '' : pathLabels.get(k) };
     if (graph.size > 3000 || a.pdup) return { ...a, hidden: true };
     return { ...a, color: T.dim, label: '' };
   }
@@ -1280,6 +1281,8 @@ function renderPath(nodes, edges, how) {
       const t = ea.times ? moved : ea.t0;
       const undatedTx = ea.times && isFinite(moved) && !ea.times.includes(moved);
       const when = undatedTx ? 'an undated transaction' : !isNaN(t) && t !== undefined ? day(t) : '';
+      const date = when && !String(lab).includes(when) ? when.replace('an undated transaction', 'undated') : '';
+      pathLabels.set(e, [`#${i + 1}`, date, lab].filter(Boolean).join(' · '));
       hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}</div>`;
     }
     const tag = n.notes ? `<span class="e tag">${esc(n.notes)}</span>` : '';

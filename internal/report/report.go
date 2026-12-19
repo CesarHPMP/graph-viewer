@@ -31,6 +31,8 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/btc"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/osint"
+
+	_ "time/tzdata" // America/Sao_Paulo on systems without zone files
 )
 
 // Case holds the details the examiner gives; all optional.
@@ -371,6 +373,9 @@ func expansion(t table, r []string) bool {
 	return rel == "" || rel == "expansion"
 }
 
+// brasilia is Brazil's official time, with the daylight saving it had until 2019.
+var brasilia, _ = time.LoadLocation("America/Sao_Paulo")
+
 // touchpoints lists the crawl's transfers with an address the viewer tagged as
 // an exchange or guessed to be a deposit, as [exchange, address, tx, UTC,
 // Brasília time, amount], once per transaction and address.
@@ -400,14 +405,14 @@ func touchpoints(tables []table, es []audit.Entry) [][]string {
 		for _, r := range t.rows {
 			for _, side := range []string{"from", "to"} {
 				a, tx := t.get(r, side), t.get(r, "tx_hash")
-				if exchange[a] == "" || seen[tx+a] {
+				if exchange[a] == "" || seen[tx+a] || t.get(r, "poisoning") == "True" {
 					continue
 				}
 				seen[tx+a] = true
 				utc := t.get(r, "datetime_utc")
 				brt := utc
 				if ts, err := time.Parse(time.DateTime, utc); err == nil {
-					brt = ts.Add(-3 * time.Hour).Format(time.DateTime)
+					brt = ts.In(brasilia).Format(time.DateTime)
 				}
 				out = append(out, []string{exchange[a], a, tx, utc, brt, amountOf(t, r, side)})
 			}
@@ -828,12 +833,17 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	// 5-G. Where funds touched an exchange: what to ask the exchange for.
 	if tps := touchpoints(tables, es); len(tps) > 0 {
 		w(`<h2>5-G. Contatos com exchanges</h2>
-<p class="small">Transações da coleta com endereços que etiquetas aplicadas no visualizador atribuem a uma exchange, ou que o visualizador apontou como provável endereço de depósito (um palpite). Base para pedir dados à exchange. Horário de Brasília = UTC−3.</p>
+<p class="small">Transações da coleta com endereços que etiquetas aplicadas no visualizador atribuem a uma exchange, ou que o visualizador apontou como provável endereço de depósito (um palpite). Base para pedir dados à exchange. Horário oficial de Brasília (America/Sao_Paulo), com o horário de verão vigente até 2019.</p>
 <table><tr><th>Exchange</th><th>Endereço</th><th>Transação</th><th>Data/hora (UTC)</th><th>Data/hora (Brasília)</th><th>Valor</th></tr>`)
-		for _, t := range tps {
+		const shown = 100
+		for _, t := range tps[:min(len(tps), shown)] {
 			w(`<tr><td>%s</td><td class="hash">%s</td><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(t[0]), h(t[1]), h(t[2]), h(t[3]), h(t[4]), h(t[5]))
 		}
-		w(`</table><p class="small"><b>Dados a solicitar à exchange, por endereço:</b> titular da conta (nome, CPF ou CNPJ) e dados cadastrais e de KYC; endereços de depósito atribuídos à conta; histórico de depósitos e saques, com hashes, valores e datas; contas bancárias e chaves PIX vinculadas; registros de acesso (IP, porta lógica, data e hora com fuso) e dispositivos usados.</p>`)
+		w(`</table>`)
+		if len(tps) > shown {
+			w(`<p class="small">Mais %d no arquivo de ligações da coleta.</p>`, len(tps)-shown)
+		}
+		w(`<p class="small"><b>Dados a solicitar à exchange, por endereço:</b> titular da conta (nome, CPF ou CNPJ) e dados cadastrais e de KYC; endereços de depósito atribuídos à conta; histórico de depósitos e saques, com hashes, valores e datas; contas bancárias e chaves PIX vinculadas; registros de acesso (IP, porta lógica, data e hora com fuso) e dispositivos usados.</p>`)
 	}
 
 	// 6. Carimbos de tempo
