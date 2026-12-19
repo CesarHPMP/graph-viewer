@@ -63,8 +63,8 @@ func Rates(ctx context.Context, rt http.RoundTripper, days []string) ([]Rate, er
 	var out []Rate
 	for _, day := range days {
 		r := Rate{Day: day}
-		for _, v := range d.Value { // in date order
-			if len(v.When) >= 10 && v.When[:10] <= day {
+		for _, v := range d.Value { // the latest bulletin on or before day
+			if len(v.When) >= 10 && v.When[:10] <= day && v.When > r.Bulletin {
 				r.Bulletin, r.Sell = v.When, v.Sell
 			}
 		}

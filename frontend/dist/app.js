@@ -215,7 +215,7 @@ function merge(g, label, mode) {
   const replace = mode === 'replace' || graph.order === 0;
   if (replace) {
     graph.clear(); undoStack = []; $('undo').disabled = true; typeColors = new Map(); hiddenTypes = new Set();
-    selected = selectedEdge = hovered = null; focusSet = null; flowSet = null; pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); flippedClusters = new Set(); homes.clear(); walletOf.clear(); wallets.clear(); closeDetails();
+    selected = selectedEdge = hovered = null; focusSet = null; flowSet = null; ptaxBRL.clear(); pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); flippedClusters = new Set(); homes.clear(); walletOf.clear(); wallets.clear(); closeDetails();
     nodeChange.clear(); edgeChange.clear();
     meta = { label, format: g.format || '', types: { ...(g.types || {}) } };
     flow.t0 = NaN; // a new graph starts with its own full date range
@@ -360,6 +360,9 @@ function applyLabels(labels, txLabels) {
 // Several links between the same two entities (in the same direction) would draw
 // on top of each other, with their labels stacked into an unreadable smudge.
 // Draw them as one thicker line labelled with the count and, for amounts, the total.
+// Updates every link's attributes. Naming zIndex makes sigma index links it
+// hasn't drawn yet (new or hidden ones) instead of failing with "can't be repaint".
+const updateLinks = (fn, attributes) => graph.updateEachEdgeAttributes(fn, { attributes: [...attributes, 'zIndex'] });
 function groupParallel() {
   const groups = new Map();
   graph.forEachEdge((e, a, s, t) => {
@@ -382,11 +385,11 @@ function groupParallel() {
     lead.set(list[0], { n: list.length, plabel: fmt(list.length) + ' links' + total + (notes ? ' · ' + fmt(notes) + ' labelled' : '') });
     for (let i = 1; i < list.length; i++) lead.set(list[i], { dup: list[0] });
   }
-  graph.updateEachEdgeAttributes((e, a) => {
+  updateLinks((e, a) => {
     const g = lead.get(e);
     a.pn = g && g.n ? g.n : 0; a.plabel = g && g.plabel ? g.plabel : undefined; a.pdup = g && g.dup ? g.dup : undefined;
     return a;
-  }, { attributes: ['pn', 'plabel', 'pdup'] });
+  }, ['pn', 'plabel', 'pdup']);
   // link width from the amount it carries (summed for grouped links), on a log
   // scale within its unit: 10,000 USDT and 5 ETH are not compared.
   // A bundle of parallel links counts the sum of its amounts in the lead's unit.
@@ -407,12 +410,12 @@ function groupParallel() {
     const r = range.get(a.unit) || [Infinity, -Infinity];
     range.set(a.unit, [Math.min(r[0], Math.log(v)), Math.max(r[1], Math.log(v))]);
   });
-  graph.updateEachEdgeAttributes((e, a) => {
+  updateLinks((e, a) => {
     const v = a.pdup ? NaN : amtOf(e, a);
     const [L0, L1] = range.get(a.unit) || [0, 0];
     a.w = v > 0 && L1 > L0 ? 0.7 + 5.3 * ((Math.log(v) - L0) / (L1 - L0)) : v > 0 ? 2 : 0;
     return a;
-  }, { attributes: ['w'] });
+  }, ['w']);
 }
 
 // Amount and date carried by each link, read from its value and properties.
@@ -439,7 +442,7 @@ function parseTime(v) {
 function measureFlow() {
   let amt = false, t0 = Infinity, t1 = -Infinity;
   const units = new Set();
-  graph.updateEachEdgeAttributes((e, a) => {
+  updateLinks((e, a) => {
     // The exact total when the link has one; the label may be rounded.
     if (a.tx && a.tx.hasV) {
       // A crawled link: its transactions hold the exact amounts, and the unit is any token name.
@@ -466,7 +469,7 @@ function measureFlow() {
     a.undated = times.length < all.length; // some transaction has no date
     if (!isNaN(a.t0)) { t0 = Math.min(t0, a.t0); t1 = Math.max(t1, a.t1); }
     return a;
-  }, { attributes: ['amt', 'unit', 't0', 't1', 'times', 'undated'] });
+  }, ['amt', 'unit', 't0', 't1', 'times', 'undated']);
   // Amounts with no unit (often Maltego links) in a graph with just one unit,
   // say BTC, are in that unit: one minimum and one width scale for both.
   const named = [...units].filter(Boolean);
@@ -1247,6 +1250,7 @@ function tracePath(a, b) {
   if (!found) { found = bfs(a, b, 'any'); how = 'mixed'; }
   if (!found) { toast('These two entities are not connected by the links shown'); return; }
   const { nodes, edges } = found;
+  ptaxBRL.clear();
   pathNodes = new Set(nodes); pathEdges = new Set(edges.map((x) => x[0]).filter(Boolean)); pathEnds = [nodes[0], nodes[nodes.length - 1]];
   selected = null; selectedEdge = null; hovered = null; focusSet = null; labelSet = null;
   refresh(); renderPath(nodes, edges, how); fitNodes(nodes);

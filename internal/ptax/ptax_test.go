@@ -12,7 +12,7 @@ func TestRates(t *testing.T) {
 		if r.URL.Query().Get("@dataInicial") != "'02-05-2024'" || r.URL.Query().Get("@dataFinalCotacao") != "'02-17-2024'" {
 			t.Errorf("query %s", r.URL.RawQuery)
 		}
-		w.Write([]byte(`{"value":[{"cotacaoVenda":4.9723,"dataHoraCotacao":"2024-02-14 16:08:18.894"},{"cotacaoVenda":4.9761,"dataHoraCotacao":"2024-02-16 15:17:16.154"}]}`))
+		w.Write([]byte(`{"value":[{"cotacaoVenda":4.9761,"dataHoraCotacao":"2024-02-16 15:17:16.154"},{"cotacaoVenda":4.9723,"dataHoraCotacao":"2024-02-14 16:08:18.894"}]}`))
 	}))
 	defer srv.Close()
 	API = srv.URL

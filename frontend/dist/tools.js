@@ -478,6 +478,7 @@ async function valueInBRL(edges) {
   const rowsOf = (e) => Object.values(graph.getEdgeAttribute(e, 'tx').rows);
   const days = [...new Set(links.flatMap((e) => rowsOf(e).map((x) => parseTime(x[2])).filter((t) => !isNaN(t)).map(brazilDay)))];
   if (!days.length) { toast('No dated USDT or USDC transaction on this path'); return; }
+  if (offline) { toast('Offline: PTAX is an online service of the Banco Central'); return; }
   let r;
   try { r = await GV.app.PTAX(days); } catch (e) { toast('PTAX lookup failed: ' + (e.message || e)); return; }
   const rate = new Map(r.rates.map((x) => [x.day, x]));
