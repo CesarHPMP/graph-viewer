@@ -187,6 +187,17 @@ func loadOSINT(dir string) []osintRow {
 			facts = append(facts, "Congelado pelo emissor da stablecoin, conforme o próprio contrato do token: "+f.FrozenList()+
 				" (leitura em "+fmtTime(f.FrozenAsOf)+"; a situação pode mudar depois)")
 		}
+		if len(f.Blacklist) > 0 {
+			var p []string
+			for _, e := range f.Blacklist {
+				s := e.Event + " em " + fmtTime(e.Time) + " (tx " + e.Tx + ")"
+				if e.Amount > 0 {
+					s += fmt.Sprintf(", %.2f USDT destruídos", e.Amount)
+				}
+				p = append(p, s)
+			}
+			facts = append(facts, "Histórico na lista negra do USDT no Ethereum, conforme os eventos do próprio contrato: "+strings.Join(p, "; "))
+		}
 		if d := f.Delegation; d != nil {
 			t := "Conta delegada (EIP-7702) ao contrato " + d.To + " (leitura em " + fmtTime(d.AsOf) + "; a delegação pode mudar depois)"
 			if d.Unverified {

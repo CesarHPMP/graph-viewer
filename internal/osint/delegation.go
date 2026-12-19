@@ -20,35 +20,44 @@ type Delegation struct {
 	Sweeper    string `json:"possible_sweeper,omitempty"`
 }
 
-// delegation reads an EIP-7702 designator (0xef0100 and an address) from an
-// account's code, or returns nil.
-func (r *runner) delegation(code string) *Delegation {
+// delegation records an EIP-7702 designator (0xef0100 and an address) in an
+// account's code as f.Delegation.
+func (r *runner) delegation(f *Finding, code string) {
 	to, ok := strings.CutPrefix(strings.ToLower(code), "0xef0100")
 	if !ok || len(to) != 40 {
-		return nil
+		return
 	}
-	d := &Delegation{To: "0x" + to, AsOf: time.Now().UTC().Format(time.RFC3339), Unverified: !r.verified(to)}
+	verified, known := r.verified(to)
+	if !known {
+		f.Errors = append(f.Errors, "verificação do código do contrato delegado indisponível")
+	}
+	d := &Delegation{To: "0x" + to, AsOf: time.Now().UTC().Format(time.RFC3339), Unverified: known && !verified}
+	f.Delegation = d
 	if r.lib == nil {
-		return d
+		return
 	}
 	ts := r.lib.Lookup(d.To)
 	flagged := func(t tags.Tag) bool { return t.Abuse != "" || t.Category == "black_list" || t.Category == "sanction" }
 	if slices.ContainsFunc(ts, flagged) {
 		d.Sweeper = tags.Summary(ts)
 	}
-	return d
 }
 
-// verified asks Etherscan, once per contract, whether its source is verified.
-func (r *runner) verified(to string) bool {
+// verified asks Etherscan, once per contract, whether its source is verified;
+// known is false when it couldn't say, which is cached too.
+func (r *runner) verified(to string) (verified, known bool) {
 	if v, ok := r.sources[to]; ok {
-		return v
+		return v == "yes", v != "unknown"
 	}
 	var res struct{ Result []struct{ SourceCode string } }
 	err := r.etherscan(url.Values{"module": {"contract"}, "action": {"getsourcecode"}, "address": {"0x" + to}}, &res)
-	if err != nil {
-		return true // unknown: don't claim it is unverified
+	switch {
+	case err != nil:
+		r.sources[to] = "unknown"
+	case len(res.Result) > 0 && res.Result[0].SourceCode != "":
+		r.sources[to] = "yes"
+	default:
+		r.sources[to] = "no"
 	}
-	r.sources[to] = len(res.Result) > 0 && res.Result[0].SourceCode != ""
-	return r.sources[to]
+	return r.verified(to)
 }

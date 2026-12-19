@@ -76,6 +76,11 @@ func (r *runner) freezes(f *Finding) error {
 		f.Frozen = append(f.Frozen, Frozen{s.token, amount})
 		r.log.Errorf("  [!] FROZEN: %s %s at %s (%.2f held)", f.Chain, s.token, f.Address, amount)
 	}
+	if f.Chain == "eth" {
+		var err error
+		f.Blacklist, err = r.blacklistHistory(f.Address)
+		return err
+	}
 	return nil
 }
 
