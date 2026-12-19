@@ -421,7 +421,8 @@
     const d = String(doc || '').replace(/\D/g, '');
     if (!+d) return '';
     const cpf = pessoa === '1' || pessoa === '2' ? pessoa === '1' : d.length <= 11 || (d.startsWith('000') && !cnpjOk(d.padStart(14, '0')));
-    if (cpf) { const c = d.slice(-11); return `***.${c.slice(3, 6)}.${c.slice(6, 9)}-**`; }
+    // MI-001 numbers drop leading zeros, so a CPF can be shorter than 11 digits.
+    if (cpf) { const c = d.padStart(11, '0').slice(-11); return `***.${c.slice(3, 6)}.${c.slice(6, 9)}-**`; }
     const c = d.padStart(14, '0');
     return `**.${c.slice(2, 5)}.${c.slice(5, 8)}/****-**`;
   };

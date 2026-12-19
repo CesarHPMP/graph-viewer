@@ -1987,12 +1987,13 @@ function graphml() {
   return out.join('\n');
 }
 // Runs fn with CPF/CNPJ masked in every entity's value, label and properties
-// (bare 11/14-digit numbers only in properties named CPF or CNPJ), then puts them back.
+// (bare 9 to 14 digit numbers, as banks drop leading zeros, only in properties
+// named CPF or CNPJ), then puts them back.
 function withMaskedIds(fn) {
   const fmtd = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g;
   const mask = (s, bare) => {
     const t = String(s).replace(fmtd, (m) => R.maskDoc(m, m.length === 14 ? '1' : '2'));
-    return bare ? t.replace(/\b\d{11}(\d{3})?\b/g, (m) => R.maskDoc(m)) : t;
+    return bare ? t.replace(/\b\d{9,14}\b/g, (m) => R.maskDoc(m)) : t;
   };
   const kept = new Map();
   graph.forEachNode((k, a) => {
