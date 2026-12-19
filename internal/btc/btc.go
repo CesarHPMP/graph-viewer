@@ -289,15 +289,24 @@ func (t Tx) outputs() []pair {
 
 // HopSeen asks the Esplora server at base whether transaction txid spends
 // from one address and pays the other, so a saved trace can be checked
-// against a second source. A transaction the server does not know is false.
-// rt carries the request, so it can be logged.
+// against a second source, pausing HopSleep seconds after each answer. A
+// transaction the server does not know is ErrTxNotFound. rt carries the
+// request, so it can be logged.
 func HopSeen(ctx context.Context, rt http.RoundTripper, base, txid, from, to string) (bool, error) {
 	quiet := crawl.Log{Out: io.Discard, Err: io.Discard}
-	c := &client{base: base, http: &http.Client{Timeout: 30 * time.Second, Transport: rt}, sleep: 0.5, floor: 0.5, log: quiet, ctx: ctx}
+	c := &client{base: base, http: &http.Client{Timeout: 30 * time.Second, Transport: rt}, sleep: HopSleep, floor: HopSleep, log: quiet, ctx: ctx}
 	d, err := c.get(base + "/tx/" + txid)
 	t, _ := d.(map[string]any)
+	if err == nil && t == nil {
+		return false, ErrTxNotFound
+	}
 	return set(Tx(t).inputs())[from] && set(Tx(t).outputs())[to], err
 }
+
+// HopSleep is HopSeen's pause between calls, so public servers are not hammered.
+var HopSleep = 0.5
+
+var ErrTxNotFound = errors.New("transaction not found")
 
 func set(ps []pair) map[string]bool {
 	s := make(map[string]bool, len(ps))

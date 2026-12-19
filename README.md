@@ -170,6 +170,14 @@ itself is unchanged):
   **Collapse cluster** on an address) draws each cluster as one entity, so
   you see flows between clusters instead of addresses; expand it to get the
   addresses back.
+- **Deposit clusters (EVM, from the tag library).** When **Apply tags**
+  finds a deposit address that a TagPack names, the EVM addresses that paid
+  it get `deposit_cluster` (`deposit:<address>`): an exchange gives each
+  customer their own deposit address, so they are likely one customer
+  ([Victor 2020](https://doi.org/10.1007/978-3-030-51280-4_33)). Guessed
+  deposits never count, and these clusters stay apart from common-input
+  ones. Payers whose earliest funder in the graph is the same untagged
+  address get `common_first_funder`, a further lead.
 - **Same key on EVM and Tron.** A spent P2PKH or P2WPKH input reveals its
   public key, and the same key gives an EVM and a Tron address. Those
   addresses get `same_key_evm`, and the viewer shows both with a **Crawl

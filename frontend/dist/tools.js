@@ -119,7 +119,7 @@ function applyOsint(rows) {
 // ---------- tag library ----------
 // Who an address belongs to, from the local library of TagPacks. Matching
 // happens in the desktop app; nothing is sent anywhere.
-let tagMatches = new Map(), depositGuesses = new Map();
+let tagMatches = new Map(), depositGuesses = new Map(), depositClusters = new Map();
 // The exchange an entity belongs to, from library tags or OSINT owner data.
 function exchangeOf(k) {
   const d = graph.getNodeAttribute(k, 'd');
@@ -145,6 +145,29 @@ function findDeposits() {
     graph.forEachInNeighbor(k, (s2) => { if (!ex.has(s2)) ins++; });
     if (ok && outs && ins && target) out.set(k, target);
   });
+  return out;
+}
+// Deposit clusters (Victor, 2020): an exchange gives each customer a deposit
+// address of their own, so the EVM addresses that pay one are likely one
+// customer. Only deposits a TagPack names, never guessed ones, and kept apart
+// from common-input clusters (deposit_cluster, not cluster_id). Each member
+// maps to the deposits it paid and its earliest funder in this graph.
+function findDepositClusters() {
+  const byValue = new Map(), out = new Map();
+  graph.forEachNode((k, a) => byValue.set(a.d.label, k));
+  const contract = (d) => d.props.some((p) => (p[0] === 'is_contract' && /^true$/i.test(p[1])) || (p[0] === 'contract_kind' && p[1]));
+  for (const [v, ts] of tagMatches) {
+    if (chainOf(v) !== 'eth' || !byValue.has(v) || !ts.some((t) => /\bdeposit\b/i.test(t.label))) continue;
+    graph.forEachInNeighbor(byValue.get(v), (s, a) => {
+      if (chainOf(a.d.label) !== 'eth' || tagMatches.has(a.d.label) || contract(a.d)) return;
+      const m = out.get(s) || { deposits: [], funder: '' };
+      m.deposits.push(v); out.set(s, m);
+    });
+  }
+  for (const [s, m] of out) {
+    let first = Infinity;
+    graph.forEachInEdge(s, (e, ea, src) => { if (ea.t0 < first) { first = ea.t0; m.funder = graph.getNodeAttribute(src, 'd').label; } });
+  }
   return out;
 }
 const tagCurrency = (v) => ({ eth: 'ETH', tron: 'TRX', btc: 'BTC' })[chainOf(v)] || '';
@@ -204,14 +227,16 @@ async function tagCheckGraph() {
   tagMatches = new Map(Object.entries(m));
   const n = tagMatches.size;
   depositGuesses = findDeposits();
+  depositClusters = findDepositClusters();
   let match = !vals.length ? 'This graph has no addresses.'
     : n ? `${fmt(n)} of ${fmt(vals.length)} addresses are in the library.`
     : `None of the ${fmt(vals.length)} addresses are in the library.`;
   if (depositGuesses.size === 1) match += ' One more looks like an exchange deposit address: everything it sends';
   else if (depositGuesses.size) match += ` ${fmt(depositGuesses.size)} more look like exchange deposit addresses: everything each sends`;
   if (depositGuesses.size) match += ' goes to one exchange. That is a guess, and is marked as one.';
+  if (depositClusters.size) match += ` ${fmt(depositClusters.size)} addresses paid a deposit address a tag names, so each is likely that exchange customer (a lead).`;
   $('tMatch').textContent = match;
-  $('tApply').disabled = !n && !depositGuesses.size;
+  $('tApply').disabled = !n && !depositGuesses.size && !depositClusters.size;
 }
 function tagMineList() {
   const rows = [];
@@ -293,11 +318,23 @@ $('tApply').onclick = (ev) => {
     if (!d.notes) d.notes = 'Likely ' + exn + ' deposit (guess)';
     n++;
   }
+  const funded = new Map(); // earliest funder -> members, for the common-funder lead
+  // A tagged funder (an exchange's hot wallet, say) funds everyone, so it is no lead.
+  for (const m of depositClusters.values()) if (m.funder && !tagMatches.has(m.funder)) funded.set(m.funder, (funded.get(m.funder) || 0) + 1);
+  for (const [k, m] of depositClusters) {
+    const d = graph.getNodeAttribute(k, 'd');
+    before.push([k, JSON.parse(JSON.stringify(d))]);
+    d.props = d.props.filter((p) => !['deposit_cluster', 'common_first_funder'].includes(p[2] || p[0]));
+    d.props.push(['deposit_cluster', m.deposits.map((v) => 'deposit:' + v).join('\n'), 'deposit_cluster']);
+    if (funded.get(m.funder) > 1) d.props.push(['common_first_funder', m.funder + ' (earliest funder in this graph, shared with other deposit payers: a lead)', 'common_first_funder']);
+    n++;
+  }
   searchIndex = null;
-  pushUndo('Tags from the library', () => { for (const [k, d] of before) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
+  pushUndo('Tags from the library', () => { for (const [k, d] of before.reverse()) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
   applyFilters(); refresh(); scheduleSave();
   const deposits = [...depositGuesses].map(([k, e]) => [graph.hasNode(k) ? graph.getNodeAttribute(k, 'd').label : k, e]);
   step('tags applied', { entities: n, values: [...tagMatches.keys()].slice(0, 500), likely_deposits: deposits });
+  if (depositClusters.size) step('deposit clusters', { members: [...depositClusters].slice(0, 500).map(([k, m]) => [graph.getNodeAttribute(k, 'd').label, m.deposits, m.funder]) });
   toast(`Tags added to ${fmt(n)} entities`);
   if (selected) renderDetails(selected);
 };

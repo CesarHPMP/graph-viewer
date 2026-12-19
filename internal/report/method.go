@@ -29,6 +29,8 @@ var methods = []method{
 	}, `<b>Rótulos de terceiros</b> (CryptoLabel, TagPacks do GraphSense, arquivos de rótulos). Indicam quem a fonte diz estar por trás do endereço, com a fonte e a data de cada rótulo. Mesmo ferramentas comerciais cobriram só de 24,5% a 94,9% dos serviços apreendidos estudados (Lubbertsen, van Eeten e van Wegberg, 2025).`},
 	{func(_, _ string, s map[string]int) bool { return s["tags applied"] > 0 },
 		`<b>Provável endereço de depósito.</b> Um endereço cujas saídas vão todas para uma mesma exchange rotulada é marcado como provável depósito, um palpite, até o examinador confirmá-lo com o fundamento (seção 5-B).`},
+	{func(_, _ string, s map[string]int) bool { return s["deposit clusters"] > 0 },
+		`<b>Agrupamento por endereço de depósito</b> (Victor, 2020). A exchange dá a cada cliente um endereço de depósito próprio, então os endereços EVM que pagam um mesmo depósito provavelmente são do mesmo cliente. Só vale para depósitos que um TagPack nomeia, nunca para os prováveis depósitos deduzidos, e fica separado do agrupamento por entradas comuns. Quando vários desses endereços têm o mesmo primeiro financiador no grafo (sem rótulo), isso é anotado como outra pista. É uma heurística: <b>uma pista de investigação, não prova de identidade.</b>`},
 	{func(c, _ string, _ map[string]int) bool { return c == "bridge" },
 		`<b>Travessia de pontes (bridges).</b> O destino vem do registro do próprio explorador da ponte (LayerZero, Wormhole, Across, Circle CCTP, deBridge) para a transação de origem. Quando o explorador não informa o valor, ele é tomado da transação de origem já presente no grafo.`},
 	{func(_, _ string, s map[string]int) bool { return s["trace path"]+s["trace saved"] > 0 },
@@ -38,6 +40,7 @@ var methods = []method{
 // sources are the works the annex cites, listed in full under it when a shown
 // line cites them by the short form.
 var sources = [][2]string{
+	{"Victor, 2020", `VICTOR, F. Address clustering heuristics for Ethereum. In: <i>Financial Cryptography and Data Security (FC 2020)</i>. Lecture Notes in Computer Science, v. 12059. Cham: Springer, 2020. p. 617–633. DOI: 10.1007/978-3-030-51280-4_33.`},
 	{"Meiklejohn et al., 2013", `MEIKLEJOHN, S. et al. A fistful of bitcoins: characterizing payments among men with no names. In: <i>Proceedings of the 2013 Internet Measurement Conference (IMC '13)</i>. Barcelona: ACM, 2013. p. 127–140. DOI: 10.1145/2504730.2504747.`},
 	{"Gong, Chow e Yiu, 2025", `GONG, Y.; CHOW, K. P.; YIU, S. M. Improved Bitcoin simulation model and address heuristic method. <i>Forensic Science International: Digital Investigation</i>, v. 53, art. 301935, 2025 (DFRWS USA 2025). Disponível em: https://dfrws.org/wp-content/uploads/2025/05/Improved-Bitcoin-simulation-model-and-address-heuristic-method.pdf.`},
 	{"Müller et al., 2026", `MÜLLER, L.; ELSNER, J.; NIEDERMAYER, T.; HASLHOFER, B.; GOGER, T.; KÜHL, N.; RÜCKERT, C. How reliable is the multi-input heuristic for Bitcoin address clustering in law enforcement contexts? arXiv:2607.07414, 2026. Disponível em: https://arxiv.org/abs/2607.07414.`},

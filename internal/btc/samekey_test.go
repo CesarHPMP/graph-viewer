@@ -27,7 +27,7 @@ func TestEvmAddress(t *testing.T) {
 		map[string]any{"prevout": map[string]any{"scriptpubkey_type": "p2pkh", "scriptpubkey_address": "1p"}, "scriptsig_asm": "OP_PUSHBYTES_72 30 OP_PUSHBYTES_33 0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"},
 		map[string]any{"prevout": map[string]any{"scriptpubkey_type": "p2sh", "scriptpubkey_address": "3s"}, "witness": []any{"30", "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"}},
 	}}, keys)
-	if len(keys) != 2 || keys["bc1w"] != want || keys["1p"] != want {
+	if len(keys) != 3 || keys["bc1w"] != want || keys["1p"] != want || keys["3s"] != want {
 		t.Errorf("spentKeys: %v", keys)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
+	"github.com/CesarHPMP/graph-viewer/internal/btc"
 )
 
 func TestReport(t *testing.T) {
@@ -91,10 +92,11 @@ func TestConfirmHop(t *testing.T) {
 	}))
 	defer srv.Close()
 	ctx := context.Background()
+	btc.HopSleep = 0
 	if got := confirmHop(ctx, nil, srv.URL, "x", "1a", "1b", "good"); got != "confirmado em x" {
 		t.Error(got)
 	}
-	if got := confirmHop(ctx, nil, srv.URL, "x", "1a", "1b", "good\nmissing"); !strings.HasPrefix(got, "NÃO confirmado em x: a transação missing") {
+	if got := confirmHop(ctx, nil, srv.URL, "x", "1a", "1b", "good\nmissing"); got != "NÃO confirmado: a transação missing não foi encontrada em x" {
 		t.Error(got)
 	}
 	if got := confirmHop(ctx, nil, srv.URL, "x", "1b", "1a", "good"); !strings.HasPrefix(got, "NÃO") {

@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -64,10 +65,19 @@ func Build(ctx context.Context, dir string, c Case, online bool, version string)
 // one the crawl did not use. Every answer is kept as evidence in an audit
 // log of its own, in a new folder under dir/segunda-fonte.
 func checkHops(ctx context.Context, dir string, es []audit.Entry) map[string]string {
-	f := gather(es)
-	if f.steps["trace saved"] == 0 {
+	var links [][3]string // sender, receiver, hashes
+	for _, e := range es {
+		hops, _ := e.Data["hops"].([]any)
+		for i := 0; e.Kind == "trace saved" && i+1 < len(hops); i++ {
+			if from, to, txs := hopLink(hops[i], hops[i+1]); txs != "" && isBTC(from) {
+				links = append(links, [3]string{from, to, txs})
+			}
+		}
+	}
+	if len(links) == 0 {
 		return nil
 	}
+	f := gather(es)
 	src, note := "mempool.space", ""
 	if f.hosts[src] > 0 {
 		src = "blockstream.info"
@@ -85,13 +95,8 @@ func checkHops(ctx context.Context, dir string, es []audit.Entry) map[string]str
 	l.Add("start", map[string]any{"tool": "graph-viewer report", "purpose": "second-source check of saved Bitcoin trace hops", "server": src})
 	note += fmt.Sprintf("; %s, respostas em %s", now.Format("02/01/2006 15:04 UTC"), filepath.Join(rel, audit.FileName))
 	out := map[string]string{}
-	for _, e := range es {
-		hops, _ := e.Data["hops"].([]any)
-		for i := 0; e.Kind == "trace saved" && i+1 < len(hops); i++ {
-			if from, to, txs := hopLink(hops[i], hops[i+1]); txs != "" && isBTC(from) {
-				out[from+to+txs] = confirmHop(ctx, l.Transport(http.DefaultTransport), "https://"+src+"/api", src, from, to, txs) + note
-			}
-		}
+	for _, k := range links {
+		out[k[0]+k[1]+k[2]] = confirmHop(ctx, l.Transport(http.DefaultTransport), "https://"+src+"/api", src, k[0], k[1], k[2]) + note
 	}
 	return out
 }
@@ -120,6 +125,9 @@ func confirmHop(ctx context.Context, rt http.RoundTripper, base, src, from, to, 
 	all := strings.Fields(txs)
 	for _, tx := range all[:min(len(all), most)] {
 		ok, err := btc.HopSeen(ctx, rt, base, tx, from, to)
+		if errors.Is(err, btc.ErrTxNotFound) {
+			return "NÃO confirmado: a transação " + tx + " não foi encontrada em " + src
+		}
 		if err != nil {
 			return "não conferido em " + src + ": " + err.Error()
 		}

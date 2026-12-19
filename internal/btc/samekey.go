@@ -27,9 +27,11 @@ func spentKeys(t Tx, out map[string]string) {
 			if f := strings.Fields(asm); len(f) == 4 {
 				key = f[3]
 			}
-		case "v0_p2wpkh": // witness: [signature, public key]
+		case "v0_p2wpkh", "p2sh": // witness: [signature, compressed public key]; for p2sh, P2SH-P2WPKH
 			if w, _ := m["witness"].([]any); len(w) == 2 {
-				key, _ = w[1].(string)
+				if key, _ = w[1].(string); len(key) != 66 {
+					key = ""
+				}
 			}
 		}
 		if a, _ := p["scriptpubkey_address"].(string); evmAddress(key) != "" {
