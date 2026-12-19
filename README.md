@@ -145,7 +145,11 @@ itself is unchanged):
   0.36 ([Müller et al. 2026](https://arxiv.org/abs/2607.07414)).
   Each node gets `cluster_id` (the cluster's smallest address) and
   `cluster_size`, and `<nodes>_clusters.csv` lists every member, including
-  addresses outside the crawl. In the viewer, **Collapse clusters** (or
+  addresses outside the crawl. Each member also gets the transaction that
+  joined it (`cluster_joined_by`, `joined_by`), so every membership can be
+  checked. With `--lookup-labels`, a cluster whose members are labelled with
+  different owners is reported, marked `cluster_owner_conflict`, and no
+  owner is inferred for it. In the viewer, **Collapse clusters** (or
   **Collapse cluster** on an address) draws each cluster as one entity, so
   you see flows between clusters instead of addresses; expand it to get the
   addresses back.
