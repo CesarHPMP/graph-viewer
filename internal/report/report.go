@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -772,7 +773,12 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		}
 		dir := map[string]string{"forward": "no sentido do fluxo de fundos", "backward": "no sentido inverso (do segundo endereço ao primeiro)", "mixed": "com ligações percorridas nos dois sentidos"}[str(e.Data["direction"])]
 		w(`<h3>%s</h3><p class="small">Salva em %s (entrada %d do registro, hash <code>%s</code>); caminho %s.</p>
-<table><tr><th>#</th><th>Endereço</th><th>Rótulo</th><th>Ligação ao próximo</th></tr>`, h(str(e.Data["name"])), h(fmtTime(str(e.Data["saved_at"]))), e.Seq, h(e.Hash), h(dir))
+`, h(str(e.Data["name"])), h(fmtTime(str(e.Data["saved_at"]))), e.Seq, h(e.Hash), h(dir))
+		if b, ok := e.Data["bottleneck"].(map[string]any); ok {
+			w(`<p class="small"><b>No máximo %s %s</b> percorreram o caminho inteiro: a ligação #%d não leva mais. É um limite superior, não o valor movimentado.</p>`,
+				strconv.FormatFloat(num(b["amount"]), 'f', -1, 64), h(str(b["unit"])), int(num(b["hop"])))
+		}
+		w(`<table><tr><th>#</th><th>Endereço</th><th>Rótulo</th><th>Ligação ao próximo</th></tr>`)
 		hops, _ := e.Data["hops"].([]any)
 		for i, x := range hops {
 			m, _ := x.(map[string]any)

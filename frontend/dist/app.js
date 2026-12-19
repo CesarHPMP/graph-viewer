@@ -1244,6 +1244,14 @@ function bfs(a, b, dir) {
   }
   return { nodes: nodes.reverse(), edges: edges.reverse() };
 }
+// The most that can have gone the whole way along a path: its smallest link,
+// when every link has an amount in one unit.
+function bottleneck(edges) {
+  const as = edges.map(([e]) => (e ? graph.getEdgeAttributes(e) : {}));
+  if (!as.length || as.some((a) => !(a.amt > 0) || !a.unit || a.unit !== as[0].unit)) return null;
+  const i = as.reduce((m, a, j) => (a.amt < as[m].amt ? j : m), 0);
+  return { amount: as[i].amt, unit: as[i].unit, hop: i + 1 };
+}
 function tracePath(a, b) {
   let found = bfs(a, b, 'out'), how = 'forward';
   if (!found) { found = bfs(b, a, 'out'); how = 'backward'; }
@@ -1309,6 +1317,7 @@ function renderPath(nodes, edges, how) {
     else if (undated === edges.length) note += ' No link on this route has a date, so their order in time was not checked.';
     else note += ` ${undated} of the ${edges.length} links have no date; only the dated ones were checked against when the money arrived.`;
   }
+  const neck = bottleneck(edges);
   const steps = nodes.map((k, i) => {
     const a = graph.getNodeAttributes(k), n = a.d;
     let hop = '';
@@ -1332,6 +1341,7 @@ function renderPath(nodes, edges, how) {
   D.innerHTML = `
     <div class="dhead"><span class="pill">Path · ${fmt(hops)} ${hops === 1 ? 'hop' : 'hops'}</span><button class="x" id="closeD" aria-label="Close path">×</button></div>
     <p class="small">${note}</p>
+    ${neck ? `<p class="small"><b>At most ${neck.amount.toLocaleString('en-US', { maximumSignificantDigits: 15 })} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}
     <ol class="path">${steps}</ol>
     <div class="acts"><button class="btn sm" id="pCopy">Copy as text</button><button class="btn sm" id="pClear">Clear path</button>${GV.native && edges.some(([e]) => e && isUSD(graph.getEdgeAttributes(e)))
       ? '<button class="btn sm" id="pBRL" title="USDT and USDC hops in reais at the BCB PTAX rate of each transaction\'s day">Value in BRL (PTAX)</button>' : ''}</div>
