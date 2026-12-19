@@ -2015,12 +2015,19 @@ $('exportBtn').onclick = () => {
   const base = () => (meta.label || 'graph').replace(/\(sample\)/g, '').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'graph';
   if ($('pngDl')) $('pngDl').onclick = async (ev) => {
     const b = ev.currentTarget;
-    try { await downloads.save({ filename: base() + '.png', data: await snapshotPng() }); b.textContent = 'Saved'; }
+    // The UTC time in the name tells views apart; the saved file's SHA-256 goes into the case log.
+    const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-') + 'Z';
+    try { await downloads.save({ filename: base() + '_' + stamp + '.png', data: await snapshotPng() }); b.textContent = 'Saved'; }
     catch (e) { b.textContent = 'Not saved'; }
   };
   $('pngCp').onclick = async (ev) => {
     const b = ev.currentTarget;
-    try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': snapshotPng() })]); b.textContent = 'Copied'; }
+    const png = snapshotPng();
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]); b.textContent = 'Copied';
+      const data = await (await png).arrayBuffer();
+      step('copied to clipboard', { what: 'image of the view (.png)', bytes: data.byteLength, sha256: await sha256Hex(data) });
+    }
     catch { b.textContent = 'Copy blocked'; }
   };
   if (GV.native) showCaseLog();
