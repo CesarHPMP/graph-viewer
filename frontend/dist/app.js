@@ -28,7 +28,7 @@ const minByUnit = new Map(); // unit -> the amount filter's minimum for links in
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
 const pathLabels = new Map(); // trace link -> "#3 · 2024-02-15 UTC · 1.2 BTC"
-let flowSet = null; // focus mode: { from, nodes, edges } upstream and downstream of one entity
+let flowSet = null, flowTimed = true; // focus mode: { from, timed, nodes, edges } upstream and downstream of one entity
 let bundles = new Map(), leavesOf = new Map(), expandedHubs = new Set(), forcedHubs = new Set();
 let clusters = new Map(), wallets = new Map(), walletOf = new Map(), flippedClusters = new Set();
 // Shown wherever a common-input cluster is: it is a lead, not an identity.
@@ -854,6 +854,7 @@ function applyFilters(again) {
   const sig = [...wallets.keys()].join() + walletOf.size;
   if (sig !== walletSig && again !== true) { walletSig = sig; groupParallel(); applyFilters(true); return; }
   if (selected && hiddenNodes.has(selected)) { selected = null; closeDetails(); }
+  if (flowSet) flowSet = graph.hasNode(flowSet.from) ? flowFrom(flowSet.from, flowSet.timed) : null; // follow the filters
   setFocus(); stats();
 }
 ['onlyNotes', 'hideLeaves', 'noFake', 'dFrom', 'dTo', 'bundleAuto', 'changes'].forEach((id) => $(id).addEventListener('change', applyFilters));
@@ -1254,9 +1255,10 @@ function tracePath(a, b) {
 // Focus mode: everything the money of k could have come from or gone to,
 // following links with the arrow; in time order, by Trace to's rules.
 function flowFrom(k, timed) {
-  const nodes = new Set([k]), edges = new Set();
+  const start = wallets.get(k) || [k]; // a collapsed cluster starts from all its members
+  const nodes = new Set([k, ...start]), edges = new Set();
   for (const out of [true, false]) {
-    const at = new Map([[k, out ? -Infinity : Infinity]]), q = [k];
+    const at = new Map(start.map((m) => [m, out ? -Infinity : Infinity])), q = [...start];
     for (let i = 0; i < q.length; i++) {
       const u = q[i];
       (out ? graph.forEachOutEdge : graph.forEachInEdge).call(graph, u, (e, x, s, t) => {
@@ -1264,7 +1266,7 @@ function flowFrom(k, timed) {
         if (!linkShown(x) || hiddenNodes.has(v)) return;
         const tm = !timed ? at.get(u) : out ? leave(x, at.get(u)) : arrive(x, at.get(u));
         if (tm === undefined) return;
-        nodes.add(v); edges.add(e).add(x.pdup || e);
+        nodes.add(v).add(walletOf.get(v) || v); edges.add(e).add(x.pdup || e);
         if (out ? at.get(v) <= tm : at.get(v) >= tm) return; // reached as early (or late) before
         at.set(v, tm); q.push(v);
       });
@@ -1273,8 +1275,8 @@ function flowFrom(k, timed) {
   return { from: k, timed, nodes, edges };
 }
 function setFlow(k) {
-  flowSet = k ? flowFrom(k, $('flowTime').checked) : null;
-  if (flowSet) step('focus', { entity: nodeLabel(k), in_time_order: $('flowTime').checked, entities: flowSet.nodes.size });
+  flowSet = k ? flowFrom(k, flowTimed) : null;
+  if (flowSet) step('focus', { entity: nodeLabel(k), in_time_order: flowTimed, entities: flowSet.nodes.size });
   refresh();
 }
 function clearPath() { pathNodes = pathEdges = null; pathEnds = []; closeDetails(); setFocus(); }
@@ -1315,7 +1317,9 @@ function renderPath(nodes, edges, how) {
       const when = undatedTx ? 'an undated transaction' : !isNaN(t) && t !== undefined ? day(t) : '';
       const date = when && !String(lab).includes(when) ? (undatedTx ? 'undated' : when + ' UTC') : '';
       pathLabels.set(e, [`#${i + 1}`, date, lab].filter(Boolean).join(' · '));
-      hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}</div>`;
+      const b = ptaxBRL.get(e);
+      const brl = b ? ` · ≈ ${b.brl}${b.missing ? ` (${b.missing} undated not valued)` : ''}` : '';
+      hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}${esc(brl)}</div>`;
     }
     const tag = n.notes ? `<span class="e tag">${esc(n.notes)}</span>` : '';
     return `<li><button class="nb" data-k="${esc(k)}"><span class="dot" style="background:${a.color}"></span>`
@@ -1325,11 +1329,13 @@ function renderPath(nodes, edges, how) {
     <div class="dhead"><span class="pill">Path · ${fmt(hops)} ${hops === 1 ? 'hop' : 'hops'}</span><button class="x" id="closeD" aria-label="Close path">×</button></div>
     <p class="small">${note}</p>
     <ol class="path">${steps}</ol>
-    <div class="acts"><button class="btn sm" id="pCopy">Copy as text</button><button class="btn sm" id="pClear">Clear path</button></div>
+    <div class="acts"><button class="btn sm" id="pCopy">Copy as text</button><button class="btn sm" id="pClear">Clear path</button>${GV.native && edges.some(([e]) => e && isUSD(graph.getEdgeAttributes(e)))
+      ? '<button class="btn sm" id="pBRL" title="USDT and USDC hops in reais at the BCB PTAX rate of each transaction\'s day">Value in BRL (PTAX)</button>' : ''}</div>
     <form class="quick" id="pSaveF"><input id="pName" placeholder="Name this trace, e.g. Victim to exchange" aria-label="Trace name"><button class="btn sm pri">Save trace</button></form>
     <p class="small" id="pSaved">Saved traces go into the case log and the chain-of-custody report.</p>`;
   D.classList.add('on'); D.scrollTop = 0;
   $('closeD').onclick = clearPath; $('pClear').onclick = clearPath;
+  if ($('pBRL')) $('pBRL').onclick = async () => { $('pBRL').disabled = true; await valueInBRL(edges); renderPath(nodes, edges, how); };
   $('pSaveF').onsubmit = (ev) => { ev.preventDefault(); saveTrace($('pName').value.trim(), nodes, edges, how); };
   $('pCopy').onclick = async (ev) => {
     const lines = nodes.map((k, i) => {
@@ -1510,7 +1516,7 @@ function renderDetails(k, editing) {
       <button class="btn sm edit" id="editV">Edit</button>
       <button class="btn sm" id="pathV" title="Find the shortest money trail to another entity">Trace to…</button>
       <button class="btn sm" id="flowV" aria-pressed="${flowSet?.from === k}" title="Grey out everything that isn't upstream or downstream of this entity">${flowSet?.from === k ? 'Clear focus' : 'Focus'}</button>
-      <label class="check small" title="Only links in time order, as Trace to follows them"><input type="checkbox" id="flowTime" ${!flowSet || flowSet.timed !== false ? 'checked' : ''}> in time order</label>
+      <label class="check small" title="Only links in time order, as Trace to follows them"><input type="checkbox" id="flowTime" ${flowTimed ? 'checked' : ''}> in time order</label>
       <button class="btn sm edit" id="linkV">Link to…</button>
       <button class="btn sm" id="copyV">Copy</button>
       <button class="btn sm" id="zoomV">Zoom to</button>
@@ -1562,7 +1568,7 @@ function renderDetails(k, editing) {
   $('linkV').onclick = () => startLinkMode(k);
   $('pathV').onclick = () => startPathMode(k);
   $('flowV').onclick = () => { setFlow(flowSet?.from === k ? null : k); renderDetails(k); };
-  $('flowTime').onchange = () => { if (flowSet?.from === k) setFlow(k); };
+  $('flowTime').onchange = () => { flowTimed = $('flowTime').checked; if (flowSet?.from === k) setFlow(k); };
   $('zoomV').onclick = () => goTo(k);
   $('pinV').onclick = () => { setPinned(k, !graph.getNodeAttribute(k, 'fixed')); renderDetails(k); };
   if ($('bundleV')) $('bundleV').onclick = () => {

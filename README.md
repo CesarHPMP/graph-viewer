@@ -16,6 +16,11 @@ account, nothing uploaded anywhere.
 - **Trace to…**: the shortest money trail between two entities, hop by hop,
   with amounts and dates, numbered on the graph (#1, #2…). You can copy it as
   text for a report.
+- **Value in BRL (PTAX)** on a traced path gives each USDT or USDC hop its
+  value in reais: every transaction times the Banco Central's PTAX selling
+  rate for its day in Brasília (the last bulletin before it on weekends and
+  holidays). The BCB answer is kept as evidence in its own audited run, and
+  saved traces carry the value into the report.
 - **Focus** on an entity greys out everything that isn't upstream or
   downstream of it, by default only through links in time order, as Trace to
   follows them. Esc clears it.

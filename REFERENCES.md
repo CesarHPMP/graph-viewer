@@ -32,6 +32,7 @@ The app reads these services. It keeps each raw response as evidence with its SH
 | [ninjastic.space](https://ninjastic.space) (BitcoinTalk archive), [Hacker News Search by Algolia](https://hn.algolia.com/api), [Reddit](https://www.reddit.com/dev/api/), [GitHub code search](https://docs.github.com/rest/search), [Brave Search API](https://brave.com/search/api/), [Tavily](https://tavily.com) | Public mentions of addresses and transactions |
 | [LayerZero Scan](https://layerzeroscan.com), [Wormholescan](https://wormholescan.io), [Across](https://across.to), [Circle CCTP (Iris API)](https://developers.circle.com/stablecoins/cctp-apis), [deBridge](https://debridge.finance) | Following funds across bridges |
 | [Transfero (BRZ)](https://transfero.com/brz-stablecoin), [Avenia terms of use (BRLA)](https://app.avenia.io/Avenia-TC.pdf), [Bitso developer docs (BRL1)](https://docs.bitso.com/juno/docs/brl1-on-polygon) | Official contracts of the Brazilian real stablecoins |
+| [Banco Central do Brasil, PTAX](https://dadosabertos.bcb.gov.br/dataset/dolar-americano-usd-todos-os-boletins-diarios) (open data API, olinda.bcb.gov.br) | USDT and USDC values in reais at the time |
 | [OpenTimestamps](https://opentimestamps.org) public calendars | Anchoring audit logs in Bitcoin |
 | [FreeTSA](https://freetsa.org), or any RFC 3161 authority such as an ICP-Brasil ACT | Trusted timestamps |
 | [ntfy](https://ntfy.sh), [Telegram Bot API](https://core.telegram.org/bots/api) | Watch-list alerts, only when the user sets them up |

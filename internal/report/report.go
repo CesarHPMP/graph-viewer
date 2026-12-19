@@ -765,6 +765,12 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 				if d := str(l["date"]); d != "" {
 					link += " · " + fmtTime(d)
 				}
+				if brl := str(l["brl"]); brl != "" {
+					link += " · ≈ " + brl + " pela PTAX de venda " + str(l["ptax"])
+					if n := str(l["brl_missing"]); n != "" && n != "0" {
+						link += " (" + n + " transação(ões) sem data não convertida(s))"
+					}
+				}
 				link = h(link)
 				if tx := str(l["tx_hashes"]); tx != "" {
 					link += `<br><span class="hash">` + h(strings.ReplaceAll(tx, "\n", " ")) + `</span>`

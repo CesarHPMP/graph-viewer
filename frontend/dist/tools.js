@@ -467,6 +467,29 @@ async function toggleWatch(k) {
 // ---------- saved traces ----------
 // A trace worth keeping: its hops, amounts, dates and transaction hashes go
 // into the case log (and so into the report) and can be shown again later.
+// Value in reais at the time: each USDT or USDC transaction of a link times
+// the BCB PTAX selling rate of its day in Brasília (the last bulletin before
+// it on weekends and holidays). The PTAX answer is kept as evidence.
+const ptaxBRL = new Map(); // link -> { brl: "R$ 1.234,56", ptax: "4,9710 (bulletin 2024-02-15 15:48:58)…", missing }
+const brazilDay = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+const isUSD = (ea) => ea.tx && /^(USDT|USDC)$/.test(ea.unit);
+async function valueInBRL(edges) {
+  const links = edges.map(([e]) => e).filter((e) => e && isUSD(graph.getEdgeAttributes(e)));
+  const rowsOf = (e) => Object.values(graph.getEdgeAttribute(e, 'tx').rows);
+  const days = [...new Set(links.flatMap((e) => rowsOf(e).map((x) => parseTime(x[2])).filter((t) => !isNaN(t)).map(brazilDay)))];
+  if (!days.length) { toast('No dated USDT or USDC transaction on this path'); return; }
+  let r;
+  try { r = await GV.app.PTAX(days); } catch (e) { toast('PTAX lookup failed: ' + (e.message || e)); return; }
+  const rate = new Map(r.rates.map((x) => [x.day, x]));
+  for (const e of links) {
+    let brl = 0, missing = 0; const used = new Set();
+    for (const [, v, d] of rowsOf(e)) {
+      const x = rate.get(brazilDay(parseTime(d)));
+      if (x) { brl += v * x.sell; used.add(`${x.sell.toFixed(4).replace('.', ',')} (boletim ${x.bulletin.slice(0, 19)})`); } else missing++;
+    }
+    ptaxBRL.set(e, { brl: brl.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), ptax: [...used].join('; '), missing });
+  }
+}
 function traceRecord(name, nodes, edges, how) {
   const prop = (ea, key, name) => ((ea.p || []).find((x) => x[2] === key || x[0] === name) || [])[1] || '';
   return {
@@ -483,6 +506,8 @@ function traceRecord(name, nodes, edges, how) {
           // Every hash the link holds; the property lists only the first 25.
           tx_hashes: ea.tx ? Object.keys(ea.tx.rows).filter((h) => h[0] !== '\u0000').join('\n') : prop(ea, 'hashes', 'Transaction hashes'),
         };
+        const b = ptaxBRL.get(edges[i][0]);
+        if (b) Object.assign(h.link, { brl: b.brl, ptax: b.ptax, brl_missing: String(b.missing) });
       }
       return h;
     }),

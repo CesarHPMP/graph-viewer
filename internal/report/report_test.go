@@ -30,9 +30,10 @@ func TestReport(t *testing.T) {
 	os.WriteFile(nodes+".unfinished", []byte("0xstop\n"), 0o644)
 	l.File("output", "nodes", nodes)
 	l.Add("trace saved", map[string]any{"name": "Vítima até exchange", "direction": "forward", "saved_at": "2026-12-18T05:00:00Z", "hops": []any{
-		map[string]any{"value": "0xvictim", "label": "", "link": map[string]any{"forward": true, "label": "1.5 ETH", "date": "2026-12-01T10:00:00Z", "tx_hashes": "0xh1\n0xh2"}},
+		map[string]any{"value": "0xvictim", "label": "", "link": map[string]any{"forward": true, "label": "1.5 ETH", "date": "2026-12-01T10:00:00Z", "tx_hashes": "0xh1\n0xh2", "brl": "R$ 7,46", "ptax": "4,9710 (boletim 2024-02-15 15:48:58)", "brl_missing": "0"}},
 		map[string]any{"value": "0xexch", "label": "Binance <deposit>"}}})
 	l.Attach("resposta.pdf", []byte("exchange reply"), map[string]any{"entity": "0xexch"})
+	l.Add("ptax lookup", map[string]any{"run_folder": "x", "days": 1, "rates": 1})
 	l.Add("tags applied", map[string]any{"entities": 1, "values": []any{"0xtagged"}, "exchanges": []any{[]any{"0xnext", "binance"}}})
 	l.Add("finding rejected", map[string]any{"entity": "0xexch", "finding": "Binance deposit", "basis": "ofício 12/2026"})
 	l.Close(map[string]any{"status": "finished"})
@@ -41,7 +42,7 @@ func TestReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-C. Trilhas", "5-B. Conclusões", "Descartado:", "ofício 12/2026", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;"} {
+	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-C. Trilhas", "5-B. Conclusões", "Descartado:", "ofício 12/2026", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;", "≈ R$ 7,46 pela PTAX de venda 4,9710", "Valor em reais na data"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("report lacks %q", want)
 		}
