@@ -21,7 +21,8 @@ let selected = null, selectedEdge = null, hovered = null, focusSet = null, activ
 // linkShown: whether a single link passes the amount and date filters.
 let linkShown = () => true;
 // The crawlers mark tokens that copy an official name from another contract.
-const isFake = (unit) => /NOT THE OFFICIAL|ADDRESS POISONING/i.test(unit);
+// A link of fake tokens, or one whose every transfer looks like address poisoning.
+const isFake = (a) => /NOT THE OFFICIAL/i.test(a.unit) || !!(a.tx && a.tx.poison);
 const day = (t) => new Date(t).toISOString().slice(0, 10);
 const minByUnit = new Map(); // unit -> the amount filter's minimum for links in it
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
@@ -471,7 +472,7 @@ function measureFlow() {
     graph.forEachEdge((e, a) => { if (a.amt > 0 && !a.unit) a.unit = named[0]; });
     units.delete('');
   }
-  $('noFakeL').hidden = ![...units].some(isFake);
+  $('noFakeL').hidden = !graph.someEdge((e, a) => isFake(a));
   const hadDates = !isNaN(flow.t0);
   flow = { amt, t0: t0 === Infinity ? NaN : t0, t1: t1 === -Infinity ? NaN : t1 };
   $('amtFilter').hidden = !amt; $('widthAmtL').hidden = !amt;
@@ -806,7 +807,7 @@ function applyFilters(again) {
   const dates = !isNaN(flow.t0) && ((!isNaN(day0) && day0 > dayStart(flow.t0)) || (!isNaN(day1) && day1 < dayStart(flow.t1) + 864e5));
   const noFake = $('noFake').checked;
   if (anyMin || dates || noFake) {
-    const ok = (a) => !(noFake && isFake(a.unit)) && (isNaN(a.amt) || a.amt >= minOf(a)) && (!dates || isNaN(a.t0) || ((isNaN(day1) || a.t0 < day1) && (isNaN(day0) || a.t1 >= day0)));
+    const ok = (a) => !(noFake && isFake(a)) && (isNaN(a.amt) || a.amt >= minOf(a)) && (!dates || isNaN(a.t0) || ((isNaN(day1) || a.t0 < day1) && (isNaN(day0) || a.t1 >= day0)));
     linkShown = ok;
     graph.forEachEdge((e, a) => { if (a.pdup) return; const list = parallel.get(e) || [e]; if (!list.some((x) => ok(graph.getEdgeAttributes(x)))) hiddenEdges.add(e); });
     // Hide entities left with no visible link (never the selected one).

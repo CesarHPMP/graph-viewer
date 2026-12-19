@@ -244,7 +244,7 @@ func markPoisoning(addr string, txs []Tx) {
 			amount = tokenAmount(t.s("value"), t.s("tokenDecimal"))
 		}
 		x, ok := amount.(float64)
-		small[i] = ok && x < 1
+		small[i] = ok && x < 0.001 || ok && t.s("_type") == "token" && x < 1 // dust: a real payment of 0.5 ETH is common
 	}
 	for i, p := range crawl.Poisoned(others, small) {
 		if p {
@@ -253,7 +253,7 @@ func markPoisoning(addr string, txs []Tx) {
 	}
 }
 
-var extraFields = []string{"network", "transfer_type", "asset", "amount", "token_contract", "transfer_id"}
+var extraFields = []string{"network", "transfer_type", "asset", "amount", "token_contract", "transfer_id", "poisoning"}
 
 // addExtra fills the extra columns of an edge row for extended crawls.
 func addExtra(r *pycsv.Row, t Tx, net Network) {
@@ -268,9 +268,6 @@ func addExtra(r *pycsv.Row, t Tx, net Network) {
 		amount = tokenAmount(t.s("value"), t.s("tokenDecimal"))
 		r.Set("value_eth", nil)
 	}
-	if t.s("_poison") != "" {
-		asset += crawl.Poisoning
-	}
 	id := t.s("hash") + ":" + kind
 	if kind != "normal" {
 		id += ":" + strings.ToLower(t.s("from")) + ":" + strings.ToLower(t.s("to")) + ":" + t.s("value")
@@ -281,7 +278,7 @@ func addExtra(r *pycsv.Row, t Tx, net Network) {
 			id += ":" + ti
 		}
 	}
-	for i, v := range []pycsv.Value{net.Name, kind, asset, amount, contract, id} {
+	for i, v := range []pycsv.Value{net.Name, kind, asset, amount, contract, id, t.s("_poison") != ""} {
 		r.Set(extraFields[i], v)
 	}
 }

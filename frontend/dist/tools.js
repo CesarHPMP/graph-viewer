@@ -356,7 +356,9 @@ $('tApply').onclick = (ev) => {
   pushUndo('Tags from the library', () => { for (const [k, d] of before.reverse()) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
   applyFilters(); refresh(); scheduleSave();
   const deposits = [...depositGuesses].map(([k, e]) => [graph.hasNode(k) ? graph.getNodeAttribute(k, 'd').label : k, e]);
-  step('tags applied', { entities: n, values: [...tagMatches.keys()].slice(0, 500), likely_deposits: deposits });
+  const exchanges = [];
+  graph.forEachNode((k, a) => { const e = exchangeOf(k); if (e) exchanges.push([a.d.label, e]); });
+  step('tags applied', { entities: n, values: [...tagMatches.keys()].slice(0, 500), likely_deposits: deposits, exchanges: exchanges.slice(0, 500) });
   if (depositClusters.size) step('deposit clusters', { members: [...depositClusters].slice(0, 500).map(([k, m]) => [graph.getNodeAttribute(k, 'd').label, m.deposits, m.funder]) });
   toast(`Tags added to ${fmt(n)} entities`);
   if (selected) renderDetails(selected);

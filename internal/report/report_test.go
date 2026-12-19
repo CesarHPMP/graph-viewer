@@ -16,7 +16,7 @@ import (
 func TestReport(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "e.csv")
-	os.WriteFile(out, []byte("from,to,node_address,in_window\n0xpath,0xnext,0xpath,True\n0xpath,0xold,0xpath,False\n0xprev,0xpath,0xpath,True\n"), 0o644)
+	os.WriteFile(out, []byte("tx_hash,datetime_utc,from,to,node_address,in_window,amount,asset\n0xt1,2026-12-01 02:00:00,0xpath,0xnext,0xpath,True,5,USDT\n0xt2,,0xpath,0xold,0xpath,False,,\n0xt3,,0xprev,0xpath,0xpath,True,,\n"), 0o644)
 	l, err := audit.Create(dir, []string{"SECRET"}, true)
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +33,7 @@ func TestReport(t *testing.T) {
 		map[string]any{"value": "0xvictim", "label": "", "link": map[string]any{"forward": true, "label": "1.5 ETH", "date": "2026-12-01T10:00:00Z", "tx_hashes": "0xh1\n0xh2"}},
 		map[string]any{"value": "0xexch", "label": "Binance <deposit>"}}})
 	l.Attach("resposta.pdf", []byte("exchange reply"), map[string]any{"entity": "0xexch"})
-	l.Add("tags applied", map[string]any{"entities": 1, "values": []any{"0xtagged"}})
+	l.Add("tags applied", map[string]any{"entities": 1, "values": []any{"0xtagged"}, "exchanges": []any{[]any{"0xnext", "binance"}}})
 	l.Add("finding rejected", map[string]any{"entity": "0xexch", "finding": "Binance deposit", "basis": "ofício 12/2026"})
 	l.Close(map[string]any{"status": "finished"})
 
@@ -54,6 +54,9 @@ func TestReport(t *testing.T) {
 	}
 	if !strings.Contains(page, "5-F. Anexos") || !strings.Contains(page, "resposta.pdf") || !strings.Contains(page, "dados pessoais") || !r.OK() {
 		t.Errorf("attachment not listed, or the log fails: %v", r.Problems)
+	}
+	if !strings.Contains(page, "5-G. Contatos com exchanges") || !strings.Contains(page, "<td>binance</td><td class=\"hash\">0xnext</td><td class=\"hash\">0xt1</td><td>2026-12-01 02:00:00</td><td>2026-11-30 23:00:00</td><td>5 USDT</td>") {
+		t.Error("exchange touchpoint missing or wrong")
 	}
 	for _, want := range []string{"5-E. Pendências", "0xnext</td><td>além da profundidade", "0xwait</td><td>encontrado e não expandido", "0xfail</td><td>consulta falhou", "0xstop</td><td>coleta interrompida"} {
 		if !strings.Contains(page, want) {
@@ -79,7 +82,7 @@ func TestReport(t *testing.T) {
 	if !strings.Contains(page, "FALHA") {
 		t.Error("changed output not reported")
 	}
-	if !strings.Contains(page, "e.csv: SHA-256 diferente") || strings.Contains(page, "0xnext") {
+	if !strings.Contains(page, "e.csv: SHA-256 diferente") || strings.Contains(page, "0xnext</td><td>além") || strings.Contains(page, "5-G.") {
 		t.Error("a changed edges CSV was still used")
 	}
 	// A proof that doesn't belong to the log is a problem.

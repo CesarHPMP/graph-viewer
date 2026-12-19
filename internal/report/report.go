@@ -371,6 +371,64 @@ func expansion(t table, r []string) bool {
 	return rel == "" || rel == "expansion"
 }
 
+// touchpoints lists the crawl's transfers with an address the viewer tagged as
+// an exchange or guessed to be a deposit, as [exchange, address, tx, UTC,
+// Brasília time, amount], once per transaction and address.
+func touchpoints(tables []table, es []audit.Entry) [][]string {
+	exchange := map[string]string{}
+	for _, e := range es {
+		if e.Kind != "tags applied" {
+			continue
+		}
+		pairs := func(key, suffix string) {
+			ps, _ := e.Data[key].([]any)
+			for _, p := range ps {
+				if p, _ := p.([]any); len(p) == 2 {
+					exchange[str(p[0])] = str(p[1]) + suffix
+				}
+			}
+		}
+		pairs("exchanges", "")
+		pairs("likely_deposits", " (provável depósito)")
+	}
+	var out [][]string
+	seen := map[string]bool{}
+	for _, t := range tables {
+		if t.role != "edges" {
+			continue
+		}
+		for _, r := range t.rows {
+			for _, side := range []string{"from", "to"} {
+				a, tx := t.get(r, side), t.get(r, "tx_hash")
+				if exchange[a] == "" || seen[tx+a] {
+					continue
+				}
+				seen[tx+a] = true
+				utc := t.get(r, "datetime_utc")
+				brt := utc
+				if ts, err := time.Parse(time.DateTime, utc); err == nil {
+					brt = ts.Add(-3 * time.Hour).Format(time.DateTime)
+				}
+				out = append(out, []string{exchange[a], a, tx, utc, brt, amountOf(t, r, side)})
+			}
+		}
+	}
+	return out
+}
+
+// amountOf is an edges row's amount with its unit, whatever the chain.
+func amountOf(t table, r []string, side string) string {
+	switch {
+	case t.get(r, "amount") != "":
+		return t.get(r, "amount") + " " + t.get(r, "asset")
+	case t.get(r, "value_eth") != "":
+		return t.get(r, "value_eth") + " ETH"
+	case t.get(r, side+"_value_btc") != "":
+		return t.get(r, side+"_value_btc") + " BTC"
+	}
+	return ""
+}
+
 // taggedValues collects the addresses tags matched in the viewer, as logged.
 func taggedValues(es []audit.Entry) map[string]bool {
 	out := map[string]bool{}
@@ -722,7 +780,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	// 5-D. Hubs nobody has named: a service is likely, its owner unknown.
 	tables, skipped := crawlTables(filepath.Dir(r.Path), f.outputs)
 	if len(skipped) > 0 {
-		w(`<p class="small"><b>Arquivos da coleta não usados nas seções 5-D e 5-E:</b> %s</p>`, h(strings.Join(skipped, "; ")))
+		w(`<p class="small"><b>Arquivos da coleta não usados nas seções 5-D, 5-E e 5-G:</b> %s</p>`, h(strings.Join(skipped, "; ")))
 	}
 	if svc := unlabelledServices(tables, taggedValues(es)); len(svc) > 0 {
 		w(`<h2>5-D. Prováveis serviços sem rótulo</h2>
@@ -765,6 +823,17 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	}
 	if !first {
 		w(`</table>`)
+	}
+
+	// 5-G. Where funds touched an exchange: what to ask the exchange for.
+	if tps := touchpoints(tables, es); len(tps) > 0 {
+		w(`<h2>5-G. Contatos com exchanges</h2>
+<p class="small">Transações da coleta com endereços que etiquetas aplicadas no visualizador atribuem a uma exchange, ou que o visualizador apontou como provável endereço de depósito (um palpite). Base para pedir dados à exchange. Horário de Brasília = UTC−3.</p>
+<table><tr><th>Exchange</th><th>Endereço</th><th>Transação</th><th>Data/hora (UTC)</th><th>Data/hora (Brasília)</th><th>Valor</th></tr>`)
+		for _, t := range tps {
+			w(`<tr><td>%s</td><td class="hash">%s</td><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(t[0]), h(t[1]), h(t[2]), h(t[3]), h(t[4]), h(t[5]))
+		}
+		w(`</table><p class="small"><b>Dados a solicitar à exchange, por endereço:</b> titular da conta (nome, CPF ou CNPJ) e dados cadastrais e de KYC; endereços de depósito atribuídos à conta; histórico de depósitos e saques, com hashes, valores e datas; contas bancárias e chaves PIX vinculadas; registros de acesso (IP, porta lógica, data e hora com fuso) e dispositivos usados.</p>`)
 	}
 
 	// 6. Carimbos de tempo

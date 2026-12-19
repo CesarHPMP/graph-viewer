@@ -27,7 +27,7 @@ var methods = []method{
 	{func(c, a string, _ map[string]int) bool {
 		return c == "tron" || c == "eth" && (strings.Contains(a, "--tokens") || strings.Contains(a, "--internal"))
 	},
-		`<b>Possível envenenamento de endereço</b> (Tsuchiya et al., 2025). Transferência nula ou de poeira (menos de uma unidade) com um endereço cujos quatro primeiros e quatro últimos caracteres coincidem com os de outra contraparte. O sósia é plantado no histórico da vítima para ser copiado por engano. É uma heurística: uma pista de investigação.`},
+		`<b>Possível envenenamento de endereço</b> (Tsuchiya et al., 2025). Transferência nula ou de poeira (menos de 1 token, de 1 TRX ou de 0,001 da moeda nativa EVM) com um endereço cujos quatro primeiros e quatro últimos caracteres coincidem com os de outra contraparte. O sósia é plantado no histórico da vítima para ser copiado por engano. É uma heurística: uma pista de investigação.`},
 	{func(_, a string, s map[string]int) bool {
 		return strings.Contains(a, "--lookup-labels") || strings.Contains(a, "--label-csv") || s["tags applied"]+s["labels applied"] > 0
 	}, `<b>Rótulos de terceiros</b> (CryptoLabel, TagPacks do GraphSense, arquivos de rótulos). Indicam quem a fonte diz estar por trás do endereço, com a fonte e a data de cada rótulo. Mesmo ferramentas comerciais cobriram só de 24,5% a 94,9% dos serviços apreendidos estudados (Lubbertsen, van Eeten e van Wegberg, 2025).`},

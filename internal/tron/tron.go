@@ -258,6 +258,7 @@ type Transfer struct {
 	Raw      string // integer amount as given
 	Contract string
 	Status   string
+	Poisoned bool // looks like address poisoning (crawl.Poisoned)
 }
 
 func (t Transfer) id() string {
@@ -470,14 +471,14 @@ func (k *crawler) history(addr string, lo, hi int64) ([]Transfer, bool, error) {
 	}
 	others, small := make([]string, len(uniq)), make([]bool, len(uniq))
 	for i, t := range uniq {
-		others[i], small[i] = t.From, t.Amount < 1
+		others[i], small[i] = t.From, t.Amount < 1 // 1 TRX or 1 USDT is dust
 		if t.From == addr {
 			others[i] = t.To
 		}
 	}
 	for i, p := range crawl.Poisoned(others, small) {
 		if p {
-			uniq[i].Asset += crawl.Poisoning
+			uniq[i].Poisoned = true
 		}
 	}
 	k.cache[key] = fetched{uniq, capped}
@@ -540,7 +541,7 @@ func (k *crawler) record(addr, role string, depth, recv int64, reason string, ds
 }
 
 var edgeFields = []string{"tx_hash", "block", "timestamp", "datetime_utc", "from", "to", "network", "transfer_type", "asset", "amount", "token_contract", "status", "transfer_id",
-	"node_address", "node_received_at", "node_window_low", "node_window_high", "discovered_from_node_depth", "in_window", "edge_relation", "target_is_hub", "target_hub_reason"}
+	"node_address", "node_received_at", "node_window_low", "node_window_high", "discovered_from_node_depth", "in_window", "edge_relation", "target_is_hub", "target_hub_reason", "poisoning"}
 
 func row(t Transfer, nodeAddr string, recv, lo, hi int64, depth int64, inWin bool) *pycsv.Row {
 	r := pycsv.NewRow()
@@ -549,7 +550,7 @@ func row(t Transfer, nodeAddr string, recv, lo, hi int64, depth int64, inWin boo
 		block = t.Block
 	}
 	vals := []pycsv.Value{t.Hash, block, t.TS, crawl.UTC(t.TS), t.From, t.To, "tron", t.Kind, t.Asset, t.Amount, t.Contract, t.Status, t.id(),
-		nodeAddr, recv, lo, hi, depth, inWin, "expansion", false, ""}
+		nodeAddr, recv, lo, hi, depth, inWin, "expansion", false, "", t.Poisoned}
 	for i, f := range edgeFields {
 		r.Set(f, vals[i])
 	}
