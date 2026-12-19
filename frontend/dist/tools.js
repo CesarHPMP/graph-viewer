@@ -165,6 +165,17 @@ async function tagBox(k) {
   if (selected !== k || !ts.length) return;
   box.innerHTML = `<h2>Tag library · ${fmt(ts.length)}</h2>` + ts.slice(0, 8).map(tagLine).join('') + (ts.length > 8 ? `<p class="small">and ${fmt(ts.length - 8)} more</p>` : '');
 }
+// An EVM and a Tron address with the same 20 bytes are one private key.
+async function mirrorBox(k, v) {
+  const to = { eth: 'tron', tron: 'eth' }[chainOf(v)];
+  if (!to || !GV.native) return;
+  const m = await GV.app.SameKey(v).catch(() => '');
+  if (selected !== k || !m || !$('mirrorBox')) return;
+  $('mirrorBox').innerHTML = `<h2>Same key on ${to === 'tron' ? 'Tron' : 'EVM networks'}</h2><div class="val">${esc(m)}</div>`
+    + '<p class="small">The same private key controls both addresses. That is a lead, not proof that the same person does.</p>'
+    + `<button class="btn sm edit" id="mirrorCrawl">Crawl it</button>`;
+  $('mirrorCrawl').onclick = () => openCrawler(to, m);
+}
 function tagStatus(info) {
   const gs = info.graphsense; info.packs = info.packs || [];
   $('tStatus').textContent = info.addresses

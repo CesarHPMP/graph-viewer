@@ -50,6 +50,14 @@ func TestAnalyze(t *testing.T) {
 	for i, from := range []string{"P1", "P2", "P3", "P4"} {
 		k.c.seen[fmt.Sprintf("p%d", i+1)] = tx(fmt.Sprintf("p%d", i+1), []typedOut{{from, w, 1000}}, []typedOut{{fmt.Sprintf("P%d", i+2), w, 900}, {"shop", w, 90}})
 	}
+	// m1..m3: a chain of three payments that pays into P3, already on P1's chain.
+	for i, from := range []string{"M1", "M2", "M3"} {
+		to := fmt.Sprintf("M%d", i+2)
+		if from == "M3" {
+			to = "P3"
+		}
+		k.c.seen[fmt.Sprintf("m%d", i+1)] = tx(fmt.Sprintf("m%d", i+1), []typedOut{{from, w, 1000}}, []typedOut{{to, w, 900}, {"shop", w, 90}})
+	}
 	for i, from := range []string{"S1", "S2"} {
 		k.c.seen[fmt.Sprintf("s%d", i+1)] = tx(fmt.Sprintf("s%d", i+1), []typedOut{{from, w, 1000}}, []typedOut{{fmt.Sprintf("S%d", i+2), w, 900}, {"shop", w, 90}})
 	}
@@ -82,8 +90,9 @@ func TestAnalyze(t *testing.T) {
 	if sort.Strings(merges); strings.Join(merges, " ") != "t5 t6 t7" {
 		t.Fatalf("merges of cluster W: %v", merges)
 	}
-	if a.groupOf("P3") != "peel:P1" || a.size["peel:P1"] != 5 || a.joinedBy["P5"] != "p4" || a.groupOf("S2") != "" || a.groupOf("A") != "A" {
-		t.Fatalf("peel: P3=%q size %d P5 by %q S2=%q", a.groupOf("P3"), a.size["peel:P1"], a.joinedBy["P5"], a.groupOf("S2"))
+	// M1..M3 run into P3 first (sorted), taking P3..P5; P1, P2 then join them once each.
+	if a.groupOf("P1") != "peel:M1" || a.groupOf("P3") != "peel:M1" || a.size["peel:M1"] != 8 || a.joinedBy["P5"] != "p4" || a.groupOf("S2") != "" || a.groupOf("A") != "A" {
+		t.Fatalf("peel: P1=%q P3=%q size %d P5 by %q S2=%q", a.groupOf("P1"), a.groupOf("P3"), a.size["peel:M1"], a.joinedBy["P5"], a.groupOf("S2"))
 	}
 	a.entity = map[string]labels.Entity{"A": {Name: "Binance"}, "B": {Name: "Kraken"}, "C": {Name: "Kraken"}, "D": {Name: " kraken"}}
 	a.propagate()

@@ -143,25 +143,39 @@ func FromHex(h string) string {
 }
 
 // Valid checks a T… address's checksum.
-func Valid(a string) bool {
+func Valid(a string) bool { return decode(a) != nil }
+
+// ToHex turns a T… address into the 0x address the same key has on EVM
+// networks, or "" if it isn't a valid Tron address.
+func ToHex(a string) string {
+	if b := decode(a); b != nil {
+		return "0x" + hex.EncodeToString(b[1:])
+	}
+	return ""
+}
+
+// decode returns the 0x41 byte and key hash of a valid T… address, or nil.
+func decode(a string) []byte {
 	if len(a) != 34 || a[0] != 'T' {
-		return false
+		return nil
 	}
 	n := new(big.Int)
 	for _, c := range []byte(a) {
 		i := strings.IndexByte(b58, c)
 		if i < 0 {
-			return false
+			return nil
 		}
 		n.Mul(n, big.NewInt(58)).Add(n, big.NewInt(int64(i)))
 	}
 	b := n.Bytes()
 	if len(b) != 25 || b[0] != 0x41 {
-		return false
+		return nil
 	}
 	s1 := sha256.Sum256(b[:21])
-	s2 := sha256.Sum256(s1[:])
-	return string(s2[:4]) == string(b[21:])
+	if s2 := sha256.Sum256(s1[:]); string(s2[:4]) != string(b[21:]) {
+		return nil
+	}
+	return b[:21]
 }
 
 // ---- API ---------------------------------------------------------------------

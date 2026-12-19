@@ -19,6 +19,9 @@ import (
 
 func TestAddresses(t *testing.T) {
 	// Known pair: the USDT contract.
+	if got := ToHex(USDT); got != "0xa614f803b6fd780986a42c78ec9c7f77e6ded13c" || ToHex(USDT[:33]+"x") != "" {
+		t.Fatalf("ToHex = %s", got)
+	}
 	if got := FromHex("41a614f803b6fd780986a42c78ec9c7f77e6ded13c"); got != USDT {
 		t.Fatalf("FromHex = %s, want %s", got, USDT)
 	}

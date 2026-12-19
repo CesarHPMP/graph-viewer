@@ -152,10 +152,11 @@ itself is unchanged):
   owner is inferred for it. `merged_by` names, for every member but the
   cluster id, the transaction that merged its group into the cluster, so
   together they show why the whole cluster is linked.
-- **Peel chains.** Four or more payments in a row that each spend one
+- **Peel chains.** Three or more payments in a row that each spend one
   address into two outputs, the larger going on to be spent the same way,
   get a cluster id `peel:<first address>`. An address already in a
   common-input cluster keeps that cluster, so the heuristics are not stacked.
+  A chain that pays into another chain joins it.
   In the viewer, **Collapse clusters** (or
   **Collapse cluster** on an address) draws each cluster as one entity, so
   you see flows between clusters instead of addresses; expand it to get the

@@ -19,6 +19,7 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/casepkg"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/job"
+	"github.com/CesarHPMP/graph-viewer/internal/tron"
 )
 
 // App holds what the page can call through the Wails bindings.
@@ -283,6 +284,15 @@ func (a *App) StopCrawl() {
 
 // Version is the app version.
 func (a *App) Version() string { return Version }
+
+// SameKey returns the address the same private key has on the other side:
+// Tron for an EVM address, EVM for a Tron one, or "" for anything else.
+func (a *App) SameKey(addr string) string {
+	if strings.HasPrefix(addr, "0x") && len(addr) == 42 {
+		return tron.FromHex(addr)
+	}
+	return tron.ToHex(addr)
+}
 
 // selfTest (GV_SELFTEST=1) checks that the page, its libraries and the Go
 // bindings load in the real window, prints a JSON report and quits.

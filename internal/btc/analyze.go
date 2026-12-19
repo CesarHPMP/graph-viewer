@@ -255,14 +255,15 @@ func (a *analysis) findPeelChains(seen map[string]Tx, ids []string) {
 	}
 	sort.Strings(starts)
 	for _, start := range starts {
-		chain := []string{start}
-		for x := next[start]; x != "" && len(chain) <= len(next); x = next[x] {
+		chain, x := []string{start}, next[start]
+		for ; x != "" && a.peel[x] == "" && len(chain) <= len(next); x = next[x] {
 			chain = append(chain, x)
 		}
-		if len(chain) <= peelMin {
+		id := a.peel[x] // a chain this one pays into joins it, however short
+		if id == "" && len(chain) <= peelMin {
 			continue
 		}
-		id := "peel:" + start
+		id = cmp.Or(id, "peel:"+start)
 		for i, x := range chain {
 			if a.clusterOf(x) != "" {
 				continue

@@ -1489,7 +1489,7 @@ function renderDetails(k, editing) {
       <button class="btn sm danger edit" id="delV">Delete</button>
     </div>
     ${props.length ? `<h2>Properties</h2><dl>${props.map((p) => `<dt>${esc(p[0])}</dt><dd>${linkify(p[1])}</dd>`).join('')}</dl>` : ''}
-    <div id="tagBox"></div>
+    <div id="tagBox"></div><div id="mirrorBox"></div>
     <details class="edit findbox"><summary>Confirm or reject a finding</summary>
       <p class="small">Guesses (likely deposits, owner labels, tags, mentions) stay leads in the report until you confirm them here, with what you based it on.</p>
       <form id="findF"><label>Finding <input id="findWhat" value="${esc((n.notes || '').replace(/\s*\(guess\)\s*/i, ' ').trim())}" placeholder="e.g. Binance deposit address of the suspect"></label>
@@ -1500,7 +1500,7 @@ function renderDetails(k, editing) {
     <h2>Incoming links · ${fmt(inc.length)}</h2>${inc.length ? neighborRows(inc) : '<p class="small">None</p>'}
     <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}`;
   D.classList.add('on'); D.scrollTop = 0;
-  tagBox(k);
+  tagBox(k); mirrorBox(k, n.label);
   if ($('watchV')) $('watchV').onclick = () => toggleWatch(k);
   $('findF').querySelectorAll('button[data-v]').forEach((b) => { b.onclick = (ev) => { ev.preventDefault(); judgeFinding(k, b.dataset.v); }; });
   $('closeD').onclick = close;
