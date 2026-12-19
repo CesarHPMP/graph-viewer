@@ -187,6 +187,16 @@ func loadOSINT(dir string) []osintRow {
 			facts = append(facts, "Congelado pelo emissor da stablecoin, conforme o próprio contrato do token: "+f.FrozenList()+
 				" (leitura em "+fmtTime(f.FrozenAsOf)+"; a situação pode mudar depois)")
 		}
+		if d := f.Delegation; d != nil {
+			t := "Conta delegada (EIP-7702) ao contrato " + d.To + " (leitura em " + fmtTime(d.AsOf) + "; a delegação pode mudar depois)"
+			if d.Unverified {
+				t += "; contrato delegado sem código verificado no Etherscan"
+			}
+			facts = append(facts, t)
+			if d.Sweeper != "" {
+				leads = append(leads, "Possível sweeper: o contrato delegado tem etiqueta de abuso ("+d.Sweeper+")")
+			}
+		}
 		if b := f.Balance; b != nil {
 			t := fmt.Sprintf("Saldo: %g %s", b.Amount, b.Unit)
 			if b.USDT != 0 {

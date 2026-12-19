@@ -154,6 +154,7 @@ type Finding struct {
 	LocalTags  []tags.Tag     `json:"tags,omitempty"`
 	Frozen     []Frozen       `json:"frozen,omitempty"`
 	FrozenAsOf string         `json:"frozen_checked_at,omitempty"` // UTC time the freeze check read the contracts
+	Delegation *Delegation    `json:"eip7702,omitempty"`
 	Errors     []string       `json:"errors,omitempty"`
 }
 
@@ -215,11 +216,12 @@ type runner struct {
 	// Etherscan blocks scraping at times; stop asking after the first refusal.
 	tagsRefused bool
 	lib         *tags.Library
+	sources     map[string]bool // contract (hex, no 0x) -> source verified on Etherscan
 }
 
 // Run looks up every address and writes the CSV and JSON.
 func Run(ctx context.Context, cfg Config, log crawl.Log) error {
-	r := &runner{cfg: cfg, log: log, ctx: ctx, hc: &http.Client{Timeout: 60 * time.Second, Transport: cfg.Transport}}
+	r := &runner{sources: map[string]bool{}, cfg: cfg, log: log, ctx: ctx, hc: &http.Client{Timeout: 60 * time.Second, Transport: cfg.Transport}}
 	items, err := r.addresses()
 	if err != nil {
 		return err
@@ -578,7 +580,8 @@ func (r *runner) ethBalance(f *Finding) error {
 	f.Balance = &Balance{Amount: eth, Unit: "ETH"}
 	var c struct{ Result string }
 	if err := r.etherscan(url.Values{"module": {"proxy"}, "action": {"eth_getCode"}, "address": {f.Address}, "tag": {"latest"}}, &c); err == nil {
-		f.Balance.IsContract = c.Result != "" && c.Result != "0x" && c.Result != "0x0"
+		f.Delegation = r.delegation(c.Result)
+		f.Balance.IsContract = f.Delegation == nil && c.Result != "" && c.Result != "0x" && c.Result != "0x0"
 	}
 	var n struct{ Result string }
 	if err := r.etherscan(url.Values{"module": {"proxy"}, "action": {"eth_getTransactionCount"}, "address": {f.Address}, "tag": {"latest"}}, &n); err == nil && strings.HasPrefix(n.Result, "0x") {
@@ -804,6 +807,9 @@ func (r *runner) flag(f *Finding) {
 	if len(f.Frozen) > 0 {
 		add("FROZEN")
 	}
+	if f.Delegation != nil {
+		add("DELEGATED")
+	}
 	if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
 		add("SCAM_REPORTS")
 	}
@@ -856,7 +862,7 @@ func (r *runner) flag(f *Finding) {
 func (f *Finding) Notable() bool {
 	for _, fl := range f.Flags {
 		switch fl {
-		case "SANCTIONED", "FROZEN", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "MENTIONED", "HIGH_BALANCE":
+		case "SANCTIONED", "FROZEN", "DELEGATED", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "MENTIONED", "HIGH_BALANCE":
 			return true
 		}
 	}
@@ -871,6 +877,16 @@ func (f *Finding) Summary() string {
 	}
 	if len(f.Frozen) > 0 {
 		p = append(p, "FROZEN: "+f.FrozenList())
+	}
+	if d := f.Delegation; d != nil {
+		s := "EIP-7702: delegated to " + d.To
+		if d.Unverified {
+			s += " (unverified code)"
+		}
+		p = append(p, s)
+		if d.Sweeper != "" {
+			p = append(p, "possible sweeper: "+d.Sweeper)
+		}
 	}
 	if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
 		p = append(p, fmt.Sprintf("%d scam report(s)", f.Chainabuse.Count))
@@ -890,7 +906,7 @@ func (f *Finding) Summary() string {
 	return strings.Join(p, " · ")
 }
 
-var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_errors"}
+var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_errors"}
 
 func (r *runner) write(items []*Finding) error {
 	var rows []*pycsv.Row
@@ -908,6 +924,14 @@ func (r *runner) write(items []*Finding) error {
 		set("ofac_sanctioned", len(f.Sanctions) > 0)
 		set("frozen", f.FrozenList())
 		set("frozen_checked_at", f.FrozenAsOf)
+		d := f.Delegation
+		if d == nil {
+			d = &Delegation{}
+		}
+		set("delegated_to", d.To)
+		set("delegated_checked_at", d.AsOf)
+		set("delegate_unverified", d.Unverified)
+		set("possible_sweeper", d.Sweeper)
 		var names, progs []string
 		for _, s := range f.Sanctions {
 			names = append(names, s.Name+" (SDN "+s.UID+")")
@@ -1028,7 +1052,7 @@ func (r *runner) write(items []*Finding) error {
 		}
 	}
 	var parts []string
-	for _, k := range []string{"SANCTIONED", "FROZEN", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "MENTIONED", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE", "EMPTIED", "CONTRACT", "HUB"} {
+	for _, k := range []string{"SANCTIONED", "FROZEN", "DELEGATED", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "MENTIONED", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE", "EMPTIED", "CONTRACT", "HUB"} {
 		if counts[k] > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d", k, counts[k]))
 		}
