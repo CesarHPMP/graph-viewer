@@ -14,7 +14,7 @@ go build -trimpath -tags desktop,production,webkit2_41 \
 # The crawlers alone, as a static binary with no system libraries needed.
 CGO_ENABLED=0 go build -trimpath -ldflags "-w -s -X main.Version=${VERSION}" -o "${OUT}/gv-crawl" ./cmd/gv-crawl
 cp build/appicon.png "${OUT}/graph-viewer.png"
-cp scripts/install.sh README.md LICENSE THIRD_PARTY_NOTICES.txt "${OUT}/"
+cp scripts/install.sh README.md LICENSE THIRD_PARTY_NOTICES.txt GO_NOTICES.txt "${OUT}/"
 tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
 (cd dist && sha256sum "${NAME}.tar.gz" > "${NAME}.tar.gz.sha256")
 echo "dist/${NAME}.tar.gz"

@@ -26,6 +26,11 @@ func TestRun(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		switch {
+		case p == "/wallet/triggerconstantcontract":
+			var q struct{ Data string }
+			json.NewDecoder(r.Body).Decode(&q)
+			answer := map[string]string{"e47d6060": "1", "fe575a87": "0", "70a08231": "17d7840"}[q.Data[:8]] // USDT frozen, 25 held
+			w.Write([]byte(`{"result":{"result":true},"constant_result":["` + strings.Repeat("0", 64-len(answer)) + answer + `"]}`))
 		case p == "/sdn.xml":
 			w.Write([]byte(sdn))
 		case strings.HasPrefix(p, "/esplora/address/"):
@@ -85,7 +90,8 @@ func TestRun(t *testing.T) {
 		!strings.Contains(strings.Join(f.Flags, " "), "ABUSE") || !strings.Contains(f.Summary(), "Fake exchange (user)") {
 		t.Fatalf("eth (case-insensitive match): %+v", f)
 	}
-	if f := got["TJRabPrwbZy45sbavfcjinPJC18kjpRTv8"]; f.Balance == nil || f.Balance.USDT != 25000 || strings.Join(f.Flags, " ") != "EXCHANGE HIGH_BALANCE HUB" || f.Summary() != "Binance" {
+	if f := got["TJRabPrwbZy45sbavfcjinPJC18kjpRTv8"]; f.Balance == nil || f.Balance.USDT != 25000 || strings.Join(f.Flags, " ") != "FROZEN EXCHANGE HIGH_BALANCE HUB" ||
+		f.Summary() != "FROZEN: USDT 25.00 · Binance" || f.FrozenAsOf == "" {
 		t.Fatalf("tron: %+v %v", f, f.Balance)
 	}
 	if f := got[strings.Repeat("ab", 32)]; f.Chain != "tx" || f.Mentions == nil || f.Balance != nil {

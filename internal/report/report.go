@@ -90,6 +90,10 @@ func loadOSINT(dir string) []osintRow {
 			}
 			facts = append(facts, l+": "+s.Name+" (programas "+strings.Join(s.Programs, ", ")+")")
 		}
+		if len(f.Frozen) > 0 {
+			facts = append(facts, "Congelado pelo emissor da stablecoin, conforme o próprio contrato do token: "+f.FrozenList()+
+				" (leitura em "+fmtTime(f.FrozenAsOf)+"; a situação pode mudar depois)")
+		}
 		if b := f.Balance; b != nil {
 			t := fmt.Sprintf("Saldo: %g %s", b.Amount, b.Unit)
 			if b.USDT != 0 {

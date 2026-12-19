@@ -17,6 +17,7 @@
 package osint
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -39,11 +40,12 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/labels"
 	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
+	"github.com/CesarHPMP/graph-viewer/internal/tron"
 )
 
 // Endpoints; tests point them at a mock.
 var (
-	OFACURL       = "https://www.treasury.gov/ofac/downloads/sdn.xml"
+	OFACURL       = "https://sanctionslistservice.ofac.treas.gov/api/publicationpreview/exports/sdn.xml"
 	EtherscanAPI  = "https://api.etherscan.io/v2/api"
 	EtherscanPage = "https://etherscan.io/address/"
 	TronGridAPI   = "https://api.trongrid.io"
@@ -51,7 +53,7 @@ var (
 	ChainabuseAPI = "https://api.chainabuse.com/v0"
 )
 
-const usdtTron = "TR7NHqjeKQxGTCi8q8ZYpBPZvTswYBfq1x"
+const usdtTron = tron.USDT
 
 // Options is the osint command's option list.
 var Options = []crawl.Opt{
@@ -150,6 +152,8 @@ type Finding struct {
 	Chainabuse *AbuseReports  `json:"chainabuse,omitempty"`
 	Mentions   *Mentions      `json:"mentions,omitempty"`
 	LocalTags  []tags.Tag     `json:"tags,omitempty"`
+	Frozen     []Frozen       `json:"frozen,omitempty"`
+	FrozenAsOf string         `json:"frozen_checked_at,omitempty"` // UTC time the freeze check read the contracts
 	Errors     []string       `json:"errors,omitempty"`
 }
 
@@ -349,9 +353,14 @@ func (r *runner) addresses() ([]*Finding, error) {
 // ---- HTTP --------------------------------------------------------------------
 
 func (r *runner) get(u string, hdr map[string]string) ([]byte, int, error) {
+	return r.send("GET", u, nil, hdr)
+}
+
+// send makes a request with retries on network errors, 429 and 5xx.
+func (r *runner) send(method, u string, body []byte, hdr map[string]string) ([]byte, int, error) {
 	var lastErr error
 	for attempt := 0; attempt < 4; attempt++ {
-		req, err := http.NewRequestWithContext(r.ctx, "GET", u, nil)
+		req, err := http.NewRequestWithContext(r.ctx, method, u, bytes.NewReader(body))
 		if err != nil {
 			return nil, 0, err
 		}
@@ -501,6 +510,9 @@ func (r *runner) basic(f *Finding) {
 		}
 		if err != nil {
 			f.Errors = append(f.Errors, "balance: "+err.Error())
+		}
+		if err := r.freezes(f); err != nil {
+			f.Errors = append(f.Errors, "freeze check: "+err.Error())
 		}
 	}
 	if f.Chain == "eth" && !r.cfg.Skip["tags"] && !r.tagsRefused {
@@ -789,6 +801,9 @@ func (r *runner) flag(f *Finding) {
 	if len(f.Sanctions) > 0 {
 		add("SANCTIONED")
 	}
+	if len(f.Frozen) > 0 {
+		add("FROZEN")
+	}
 	if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
 		add("SCAM_REPORTS")
 	}
@@ -841,7 +856,7 @@ func (r *runner) flag(f *Finding) {
 func (f *Finding) Notable() bool {
 	for _, fl := range f.Flags {
 		switch fl {
-		case "SANCTIONED", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "MENTIONED", "HIGH_BALANCE":
+		case "SANCTIONED", "FROZEN", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "MENTIONED", "HIGH_BALANCE":
 			return true
 		}
 	}
@@ -853,6 +868,9 @@ func (f *Finding) Summary() string {
 	var p []string
 	if len(f.Sanctions) > 0 {
 		p = append(p, "OFAC SANCTIONED: "+f.Sanctions[0].Name)
+	}
+	if len(f.Frozen) > 0 {
+		p = append(p, "FROZEN: "+f.FrozenList())
 	}
 	if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
 		p = append(p, fmt.Sprintf("%d scam report(s)", f.Chainabuse.Count))
@@ -872,7 +890,7 @@ func (f *Finding) Summary() string {
 	return strings.Join(p, " · ")
 }
 
-var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_errors"}
+var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_errors"}
 
 func (r *runner) write(items []*Finding) error {
 	var rows []*pycsv.Row
@@ -888,6 +906,8 @@ func (r *runner) write(items []*Finding) error {
 		set("label", f.Summary())
 		set("osint_flags", strings.Join(f.Flags, " "))
 		set("ofac_sanctioned", len(f.Sanctions) > 0)
+		set("frozen", f.FrozenList())
+		set("frozen_checked_at", f.FrozenAsOf)
 		var names, progs []string
 		for _, s := range f.Sanctions {
 			names = append(names, s.Name+" (SDN "+s.UID+")")
@@ -1008,7 +1028,7 @@ func (r *runner) write(items []*Finding) error {
 		}
 	}
 	var parts []string
-	for _, k := range []string{"SANCTIONED", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "MENTIONED", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE", "EMPTIED", "CONTRACT", "HUB"} {
+	for _, k := range []string{"SANCTIONED", "FROZEN", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "MENTIONED", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE", "EMPTIED", "CONTRACT", "HUB"} {
 		if counts[k] > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d", k, counts[k]))
 		}

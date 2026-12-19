@@ -300,13 +300,14 @@ about Bitcoin, Ethereum and Tron addresses:
 | --- | --- | --- |
 | OFAC SDN list | Exact match against every "Digital Currency Address" on the US Treasury's sanctions list (downloaded once per run; `--ofac-file` to use a saved copy) | nothing |
 | Balances | Current balance and activity: Esplora (Bitcoin), Etherscan (Ethereum), TronGrid (Tron, TRX and USDT) | Etherscan key for Ethereum |
+| Stablecoin freezes | Asks the USDT and USDC contracts on Ethereum and Tron whether their issuer froze the address (`isBlackListed`, `isBlacklisted`) and, if so, what it still holds. A snapshot: the read time is kept as `frozen_checked_at`. Flag: `FROZEN` | Etherscan key for Ethereum |
 | Etherscan name tags | The public name tag shown on the address page (best effort: Etherscan often refuses automated page requests, then the run stops asking) | nothing |
 | CryptoLabel | Known owners (exchanges, services) | nothing (1,000 a day) |
 | GitHub | The address in public code (`--github-token`; about 10 searches a minute) | token |
 | Mentions | Where the address or transaction hash appears: BitcoinTalk (ninjastic.space archive) and Hacker News free; Reddit with a free app (`--reddit-id`, `--reddit-secret`); the whole web with a Brave Search or Tavily key (`--web-search-key`, `--web-search`). `--txs EDGES.csv` adds a crawl's transaction hashes. Flag: `MENTIONED` | nothing for BitcoinTalk and Hacker News |
 | Chainabuse | Scam reports (`--chainabuse-key`; the free key allows 10 calls a month, so `--chainabuse-limit` picks sanctioned and seed addresses first) | key |
 
-Each address gets flags: `SANCTIONED`, `SCAM_REPORTS`, `EXCHANGE`, `NAMED`,
+Each address gets flags: `SANCTIONED`, `FROZEN`, `SCAM_REPORTS`, `EXCHANGE`, `NAMED`,
 `GITHUB_MENTIONS` and `HIGH_BALANCE` mark it as worth a look; `EMPTIED`,
 `CONTRACT` and `HUB` are context. Results go to `osint.csv` (one row per
 address, which the viewer adds to the entities as properties and a label such
@@ -606,4 +607,6 @@ are cited in full in [REFERENCES.md](REFERENCES.md).
 
 MIT. Bundled libraries are listed in
 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt): graphology, sigma.js,
-graphology-library and fflate (MIT), plus the Manrope font (OFL).
+graphology-library and fflate (MIT), plus the Manrope font (OFL). The Go
+modules built into the binary, Wails among them, are listed with their
+licences in [GO_NOTICES.txt](GO_NOTICES.txt).
