@@ -105,7 +105,7 @@ graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --network polygon --tok
   tokens, so naming the tokens you care about gives cleaner graphs.
 - `--internal` follows value moved by contracts (internal transactions).
 - `--network` picks the chain: `ethereum` (default), `bsc`, `polygon`,
-  `arbitrum`, `optimism`, `base`, `avalanche`, `linea`, `scroll`, `zksync`,
+  `arbitrum`, `optimism`, `base`, `avalanche`, `linea`, `scroll`, `zksync`, `celo`,
   or a chain id. One Etherscan key covers them all, though the free tier
   may not include every network.
 

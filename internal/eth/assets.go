@@ -37,6 +37,7 @@ var Networks = []Network{
 	{"linea", "59144", "ETH"},
 	{"scroll", "534352", "ETH"},
 	{"zksync", "324", "ETH"},
+	{"celo", "42220", "CELO"},
 }
 
 // FindNetwork accepts a name ("polygon") or a chain id ("137").
@@ -64,7 +65,8 @@ func FindNetwork(s string) (Network, error) {
 // matter most in fraud cases. Anyone can deploy a token called "USDT", so
 // tokens are chosen by contract, never by name. The Brazilian real tokens are
 // only those whose issuer publishes the contract: BRZ (transfero.com), BRLA
-// (Avenia's terms of use) and BRL1 (Bitso's developer docs).
+// (Avenia's terms of use, full addresses) and BRL1 (Bitso's developer docs). BRZ matches the
+// shortened addresses Transfero shows and the token's on-chain symbol.
 var officialTokens = map[string]map[string]string{
 	"1": {
 		"BRZ":  "0x01d33fd36ec67c6ada32cf36b31e88ee190b1839",
@@ -84,9 +86,7 @@ var officialTokens = map[string]map[string]string{
 		"BRLA": "0xe6a537a407488807f0bbeb0038b79004f19dddfb",
 		"BRL1": "0x5c067c80c00ecd2345b05e83a3e758ef799c40b5",
 	},
-	"42220": {"BRLA": "0xfecb3f7c54e2caae9dc6ac9060a822d47e053760"}, // Celo
-	"100":   {"BRLA": "0xfecb3f7c54e2caae9dc6ac9060a822d47e053760"}, // Gnosis
-	"1284":  {"BRLA": "0xfeb25f3fddad13f82c4d6dbc1481516f62236429"}, // Moonbeam
+	"42220": {"BRLA": "0xfecb3f7c54e2caae9dc6ac9060a822d47e053760"},
 	"42161": {
 		"USDT": "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9",
 		"USDC": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
