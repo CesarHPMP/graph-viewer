@@ -34,6 +34,8 @@ account, nothing uploaded anywhere.
   art. 158-B of the Brazilian Code of Criminal Procedure.
   Hubs that no label names are listed as "probable service, owner unknown",
   with the counts that made them hubs, and the viewer says the same on them.
+  Open leads list where the crawl stopped short: addresses it failed to
+  fetch, found but never expanded, or one hop past the depth limit.
 - **View only** mode for reviewing a case without changing it, either as a
   switch or locked for a whole session with `graph-viewer --view-only FILE`.
 
@@ -432,6 +434,10 @@ trace (every hop with its label, amount, date and transaction hashes) is written
 to the case log at that moment, so the chain-of-custody report lists it in a
 section of its own, *Trilhas de fundos salvas pelo examinador*. Saved traces
 are listed in the Export dialog, where **Show** highlights one again.
+With `report --online`, and with **Report** in the app, every Bitcoin
+hop is checked against a second server: mempool.space, or Blockstream if the
+crawl used mempool.space. Both run the same Esplora software, so this catches
+a wrong or missing transaction, not a shared bug.
 
 ## Following bridges
 

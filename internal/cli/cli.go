@@ -243,7 +243,7 @@ func Report(prog string, args []string, stdout, stderr io.Writer) int {
 	var c report.Case
 	online, out, dir := false, "", ""
 	usage := func() int {
-		fmt.Fprintf(stderr, "usage: %s report [--online] [--case N] [--examiner NAME] [--org ORG] [--notes TEXT] [--out FILE] FOLDER\n\nWrites a chain-of-custody report in Portuguese (relatório de cadeia de custódia,\nCPP art. 158-B) for an audit log, as an HTML page to print or save as PDF.\nWithout --out it goes to FOLDER/relatorio-cadeia-de-custodia.html.\nWith --online, pending OpenTimestamps proofs are completed first.\n", prog)
+		fmt.Fprintf(stderr, "usage: %s report [--online] [--case N] [--examiner NAME] [--org ORG] [--notes TEXT] [--out FILE] FOLDER\n\nWrites a chain-of-custody report in Portuguese (relatório de cadeia de custódia,\nCPP art. 158-B) for an audit log, as an HTML page to print or save as PDF.\nWithout --out it goes to FOLDER/relatorio-cadeia-de-custodia.html.\nWith --online, pending OpenTimestamps proofs are completed first, and each\nsaved Bitcoin trace hop is checked against a second server.\n", prog)
 		return 2
 	}
 	val := func(i *int) (string, bool) {

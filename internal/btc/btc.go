@@ -287,6 +287,17 @@ func (t Tx) outputs() []pair {
 	return out
 }
 
+// HopSeen asks the Esplora server at base whether transaction txid spends
+// from one address and pays the other, so a saved trace can be checked
+// against a second source. A transaction the server does not know is false.
+func HopSeen(ctx context.Context, base, txid, from, to string) (bool, error) {
+	quiet := crawl.Log{Out: io.Discard, Err: io.Discard}
+	c := &client{base: base, http: &http.Client{Timeout: 30 * time.Second}, sleep: 0.5, floor: 0.5, log: quiet, ctx: ctx}
+	d, err := c.get(base + "/tx/" + txid)
+	t, _ := d.(map[string]any)
+	return set(Tx(t).inputs())[from] && set(Tx(t).outputs())[to], err
+}
+
 func set(ps []pair) map[string]bool {
 	s := make(map[string]bool, len(ps))
 	for _, p := range ps {

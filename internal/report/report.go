@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
+	"github.com/CesarHPMP/graph-viewer/internal/btc"
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/osint"
 )
 
@@ -47,7 +49,64 @@ func Build(ctx context.Context, dir string, c Case, online bool, version string)
 	if err != nil {
 		return "", r, err
 	}
-	return render(r, entries, c, version, time.Now().UTC(), loadOSINT(dir)), r, nil
+	var hops map[string]string
+	if online {
+		hops = checkHops(ctx, entries)
+	}
+	return render(r, entries, c, version, time.Now().UTC(), hops, loadOSINT(dir)), r, nil
+}
+
+// checkHops asks a second Bitcoin server whether each saved-trace hop's
+// transactions really link its two addresses, keyed by sender, receiver and
+// hashes. Blockstream and mempool.space share one API, so the second is the
+// one the crawl did not use.
+func checkHops(ctx context.Context, es []audit.Entry) map[string]string {
+	src := "mempool.space"
+	if gather(es).hosts[src] > 0 {
+		src = "blockstream.info"
+	}
+	out := map[string]string{}
+	for _, e := range es {
+		hops, _ := e.Data["hops"].([]any)
+		for i := 0; e.Kind == "trace saved" && i+1 < len(hops); i++ {
+			if from, to, txs := hopLink(hops[i], hops[i+1]); txs != "" && isBTC(from) {
+				out[from+to+txs] = confirmHop(ctx, "https://"+src+"/api", src, from, to, txs)
+			}
+		}
+	}
+	return out
+}
+
+// hopLink returns the sender, receiver and transaction hashes of the link
+// from one saved hop to the next.
+func hopLink(hop, next any) (from, to, txs string) {
+	m, _ := hop.(map[string]any)
+	n, _ := next.(map[string]any)
+	l, _ := m["link"].(map[string]any)
+	from, to = str(m["value"]), str(n["value"])
+	if f, _ := l["forward"].(bool); !f {
+		from, to = to, from
+	}
+	return from, to, str(l["tx_hashes"])
+}
+
+func isBTC(a string) bool {
+	return strings.HasPrefix(a, "1") || strings.HasPrefix(a, "3") || strings.HasPrefix(a, "bc1")
+}
+
+// confirmHop checks every transaction of one hop at base, stopping at the
+// first that does not link from to to.
+func confirmHop(ctx context.Context, base, src, from, to, txs string) string {
+	for _, tx := range strings.Fields(txs) {
+		ok, err := btc.HopSeen(ctx, base, tx, from, to)
+		if err != nil {
+			return "não conferido em " + src + ": " + err.Error()
+		}
+		if !ok {
+			return "NÃO confirmado em " + src + ": a transação " + tx + " não liga estes endereços"
+		}
+	}
+	return "confirmado em " + src
 }
 
 // osintRow is one notable OSINT finding for the report.
@@ -141,34 +200,147 @@ func loadOSINT(dir string) []osintRow {
 	return out
 }
 
-// unlabelledServices lists the crawl's hubs that no label, known owner or
-// contract name explains, with the metrics that made them hubs.
-func unlabelledServices(outputs []audit.Entry) [][]string {
-	var out [][]string
+// table is a nodes or edges CSV the crawl wrote.
+type table struct {
+	role, path string
+	rows       [][]string // without the header
+	col        map[string]int
+}
+
+func (t table) get(r []string, name string) string {
+	if i, ok := t.col[name]; ok {
+		return r[i] // ReadAll checked every row has every column
+	}
+	return ""
+}
+
+// crawlTables reads the nodes and edges CSVs the log records, relative paths
+// against the log's folder. A file that no longer has its logged SHA-256
+// proves nothing, so it is left out and named in skipped with the reason.
+func crawlTables(dir string, outputs []audit.Entry) (tables []table, skipped []string) {
 	for _, o := range outputs {
-		f, err := os.Open(str(o.Data["path"]))
-		if str(o.Data["role"]) != "nodes" || err != nil {
+		t := table{role: str(o.Data["role"]), path: str(o.Data["path"])}
+		if t.role != "nodes" && t.role != "edges" {
 			continue
 		}
-		rows, _ := csv.NewReader(f).ReadAll()
-		f.Close()
-		if len(rows) < 2 {
+		if !filepath.IsAbs(t.path) {
+			t.path = filepath.Join(dir, t.path)
+		}
+		sum, _, err := audit.HashFile(t.path)
+		if err == nil && sum != str(o.Data["sha256"]) {
+			err = fmt.Errorf("SHA-256 diferente do registrado; o arquivo mudou depois da coleta")
+		}
+		if err == nil {
+			t.rows, t.col, err = readCSV(t.path)
+		}
+		if err != nil {
+			skipped = append(skipped, filepath.Base(t.path)+": "+err.Error())
 			continue
 		}
-		col := map[string]int{} // column name -> index + 1, so 0 is a missing column
-		for i, name := range rows[0] {
-			col[name] = i + 1
-		}
-		get := func(r []string, name string) string {
-			if i := col[name]; i > 0 {
-				return r[i-1] // ReadAll checked every row has every column
+		tables = append(tables, t)
+	}
+	return tables, skipped
+}
+
+func readCSV(path string) ([][]string, map[string]int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	rows, err := csv.NewReader(f).ReadAll()
+	if err != nil || len(rows) == 0 {
+		return nil, nil, err
+	}
+	col := map[string]int{}
+	for i, name := range rows[0] {
+		col[name] = i
+	}
+	return rows[1:], col, nil
+}
+
+// unlabelledServices lists the crawl's hubs that no label, known owner,
+// contract name or tag applied in the viewer explains, with the metrics that
+// made them hubs.
+func unlabelledServices(tables []table, tagged map[string]bool) [][]string {
+	var out [][]string
+	for _, t := range tables {
+		for _, r := range t.rows {
+			a := t.get(r, "address")
+			if t.role == "nodes" && t.get(r, "role") == "HUB_TERMINAL" && !tagged[a] && t.get(r, "label")+t.get(r, "entity_name")+t.get(r, "contract_name") == "" {
+				out = append(out, []string{a, t.get(r, "hub_reason"), t.get(r, "distinct_senders"), t.get(r, "distinct_recipients")})
 			}
-			return ""
 		}
-		for _, r := range rows[1:] {
-			if get(r, "role") == "HUB_TERMINAL" && get(r, "label")+get(r, "entity_name")+get(r, "contract_name") == "" {
-				out = append(out, []string{get(r, "address"), get(r, "hub_reason"), get(r, "distinct_senders"), get(r, "distinct_recipients")})
+	}
+	return out
+}
+
+// openLeads lists where the crawl stopped short, as [address, reason], by
+// the rule a resumed crawl uses (see btc.unexpandedFrontier): the address a
+// stopped run was in the middle of, addresses found but never expanded
+// (hubs and change outputs are left out by design), and the next hop past
+// the depth limit.
+func openLeads(tables []table) [][]string {
+	var out [][]string
+	seen, expanded := map[string]bool{}, map[string]bool{}
+	add := func(a, why string) {
+		if a != "" && !seen[a] {
+			seen[a] = true
+			out = append(out, []string{a, why})
+		}
+	}
+	for _, t := range tables {
+		for _, r := range t.rows {
+			if t.role == "edges" && expansion(t, r) {
+				expanded[t.get(r, "node_address")] = true
 			}
+		}
+	}
+	for _, t := range tables {
+		if t.role != "nodes" {
+			continue
+		}
+		add(crawl.ReadUnfinished(t.path), "coleta interrompida neste endereço")
+		for _, r := range t.rows {
+			a, role := t.get(r, "address"), t.get(r, "role")
+			switch {
+			case role == "FETCH_FAILED":
+				add(a, "consulta falhou")
+			case !expanded[a] && role != "HUB_TERMINAL" && t.get(r, "change_candidate") != "True":
+				add(a, "encontrado e não expandido: limite de endereços")
+			}
+			seen[a] = true
+		}
+	}
+	for _, t := range tables {
+		for _, r := range t.rows {
+			from, to, node := t.get(r, "from"), t.get(r, "to"), t.get(r, "node_address")
+			if t.role == "edges" && expansion(t, r) && t.get(r, "in_window") == "True" && (from == node || to == node) {
+				add(from, "além da profundidade máxima")
+				add(to, "além da profundidade máxima")
+			}
+		}
+	}
+	return out
+}
+
+// expansion says whether an edges row came from expanding its node_address:
+// Bitcoin rows all do, EVM and Tron rows say so in edge_relation.
+func expansion(t table, r []string) bool {
+	rel := t.get(r, "edge_relation")
+	return rel == "" || rel == "expansion"
+}
+
+// taggedValues collects the addresses tags matched in the viewer, as logged.
+func taggedValues(es []audit.Entry) map[string]bool {
+	out := map[string]bool{}
+	for _, e := range es {
+		if e.Kind != "tags applied" {
+			continue
+		}
+		vs, _ := e.Data["values"].([]any)
+		for _, v := range vs {
+			out[str(v)] = true
 		}
 	}
 	return out
@@ -286,7 +458,7 @@ func str(v any) string {
 
 var h = html.EscapeString
 
-func render(r audit.Report, es []audit.Entry, c Case, version string, now time.Time, osintRows ...[]osintRow) string {
+func render(r audit.Report, es []audit.Entry, c Case, version string, now time.Time, hopChecks map[string]string, osintRows ...[]osintRow) string {
 	f := gather(es)
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
@@ -493,6 +665,11 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 				if tx := str(l["tx_hashes"]); tx != "" {
 					link += `<br><span class="hash">` + h(strings.ReplaceAll(tx, "\n", " ")) + `</span>`
 				}
+				if i+1 < len(hops) {
+					if from, to, txs := hopLink(x, hops[i+1]); hopChecks[from+to+txs] != "" {
+						link += "<br>Segunda fonte: " + h(hopChecks[from+to+txs])
+					}
+				}
 				w(`<tr><td>%d</td><td class="hash">%s</td><td>%s</td><td>%s</td></tr>`, i+1, h(str(m["value"])), h(str(m["label"])), link)
 				continue
 			}
@@ -502,14 +679,33 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	}
 
 	// 5-D. Hubs nobody has named: a service is likely, its owner unknown.
-	if svc := unlabelledServices(f.outputs); len(svc) > 0 {
+	tables, skipped := crawlTables(filepath.Dir(r.Path), f.outputs)
+	if len(skipped) > 0 {
+		w(`<p class="small"><b>Arquivos da coleta não usados nas seções 5-D e 5-E:</b> %s</p>`, h(strings.Join(skipped, "; ")))
+	}
+	if svc := unlabelledServices(tables, taggedValues(es)); len(svc) > 0 {
 		w(`<h2>5-D. Prováveis serviços sem rótulo</h2>
-<p class="small">Endereços que se comportam como serviço (exchange, pool, custodiante): muitas contrapartes ou muitas transações, e por isso não expandidos. Nenhum rótulo os identifica. <b>Serviço provável, titular desconhecido:</b> valores que chegam a eles não devem ser atribuídos ao investigado sem outra prova.</p>
+<p class="small">Endereços que se comportam como serviço (exchange, pool, custodiante): muitas contrapartes ou muitas transações, e por isso não expandidos. Nenhum rótulo da coleta nem etiqueta aplicada no visualizador e registrada neste log os identifica. <b>Serviço provável, titular desconhecido:</b> valores que chegam a eles não devem ser atribuídos ao investigado sem outra prova.</p>
 <table><tr><th>Endereço</th><th>Motivo</th><th>Remetentes distintos</th><th>Destinatários distintos</th></tr>`)
 		for _, s := range svc {
 			w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(s[0]), h(s[1]), h(s[2]), h(s[3]))
 		}
 		w(`</table>`)
+	}
+
+	// 5-E. Where the crawl stopped short: leads still open.
+	if leads := openLeads(tables); len(leads) > 0 {
+		const shown = 100
+		w(`<h2>5-E. Pendências da coleta</h2>
+<p class="small">%d endereços onde a coleta parou antes do fim. Ligações a partir deles não foram seguidas; uma nova coleta a partir deles pode completar o caminho.</p>
+<table><tr><th>Endereço</th><th>Motivo</th></tr>`, len(leads))
+		for _, l := range leads[:min(len(leads), shown)] {
+			w(`<tr><td class="hash">%s</td><td>%s</td></tr>`, h(l[0]), h(l[1]))
+		}
+		w(`</table>`)
+		if len(leads) > shown {
+			w(`<p class="small">Mais %d no arquivo de ligações da coleta.</p>`, len(leads)-shown)
+		}
 	}
 
 	// 6. Carimbos de tempo
