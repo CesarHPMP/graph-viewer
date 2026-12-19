@@ -49,11 +49,17 @@ func (r *runner) blacklistHistory(f *Finding) ([]BlackEvent, error) {
 	}
 	if _, done := r.black[f.Chain]; !done {
 		bl, err := fetch()
+		total := map[string]int{}
 		for _, es := range bl {
 			sort.Slice(es, func(i, j int) bool {
 				return es[i].Block < es[j].Block || es[i].Block == es[j].Block && es[i].Index < es[j].Index
 			})
+			for _, e := range es {
+				total[e.Event]++
+			}
 		}
+		r.log.Printf("[osint] USDT blacklist events on %s: AddedBlackList %d, RemovedBlackList %d, DestroyedBlackFunds %d",
+			f.Chain, total["AddedBlackList"], total["RemovedBlackList"], total["DestroyedBlackFunds"])
 		r.black[f.Chain], r.blackErr[f.Chain] = bl, err
 	}
 	return r.black[f.Chain][strings.ToLower(f.Address)], r.blackErr[f.Chain]
@@ -136,7 +142,7 @@ func (r *runner) tronBlacklist() (map[string][]BlackEvent, error) {
 				}
 				out[strings.ToLower(who)] = append(out[strings.ToLower(who)], e)
 			}
-			if d.Meta.Fingerprint == "" || len(d.Data) == 0 {
+			if d.Meta.Fingerprint == "" || len(d.Data) == 0 || d.Meta.Fingerprint == q.Get("fingerprint") {
 				break
 			}
 			q.Set("fingerprint", d.Meta.Fingerprint)

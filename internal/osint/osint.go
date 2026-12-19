@@ -155,7 +155,8 @@ type Finding struct {
 	Frozen     []Frozen       `json:"frozen,omitempty"`
 	FrozenAsOf string         `json:"frozen_checked_at,omitempty"` // UTC time the freeze check read the contracts
 	Delegation *Delegation    `json:"eip7702,omitempty"`
-	Blacklist  []BlackEvent   `json:"usdt_blacklist_history,omitempty"` // Ethereum USDT only
+	Blacklist  []BlackEvent   `json:"usdt_blacklist_history,omitempty"`
+	Activator  *Activator     `json:"tron_activator,omitempty"`
 	Errors     []string       `json:"errors,omitempty"`
 }
 
@@ -220,16 +221,21 @@ type runner struct {
 	sources     map[string]string                  // contract (hex, no 0x) -> "yes", "no" or "unknown": source verified on Etherscan
 	black       map[string]map[string][]BlackEvent // chain -> address (lower case) -> USDT blacklist events
 	blackErr    map[string]error
+	busyFunders map[string]bool // Tron funder -> sent busyFunder or more transactions
+	hubs        map[string]bool // addresses the crawl marked as hubs
 }
 
 // Run looks up every address and writes the CSV and JSON.
 func Run(ctx context.Context, cfg Config, log crawl.Log) error {
-	r := &runner{black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{}, sources: map[string]string{}, cfg: cfg, log: log, ctx: ctx, hc: &http.Client{Timeout: 60 * time.Second, Transport: cfg.Transport}}
+	r := &runner{busyFunders: map[string]bool{}, hubs: map[string]bool{}, black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{}, sources: map[string]string{}, cfg: cfg, log: log, ctx: ctx, hc: &http.Client{Timeout: 60 * time.Second, Transport: cfg.Transport}}
 	items, err := r.addresses()
 	if err != nil {
 		return err
 	}
 	log.Printf("[osint] %d address(es) to look up", len(items))
+	for _, f := range items {
+		r.hubs[f.Address] = f.Role == "HUB_TERMINAL"
+	}
 	if !cfg.Skip["ofac"] {
 		if err := r.loadOFAC(); err != nil {
 			if ctx.Err() != nil {
@@ -511,7 +517,11 @@ func (r *runner) basic(f *Finding) {
 				err = r.ethBalance(f)
 			}
 		case "tron":
-			err = r.tronBalance(f)
+			if err = r.tronBalance(f); err == nil {
+				if err := r.activator(f); err != nil {
+					f.Errors = append(f.Errors, "activator: "+err.Error())
+				}
+			}
 		}
 		if err != nil {
 			f.Errors = append(f.Errors, "balance: "+err.Error())
@@ -921,7 +931,7 @@ func (f *Finding) Summary() string {
 	return strings.Join(p, " · ")
 }
 
-var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_errors"}
+var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "tron_activator", "tron_activated_at", "tron_activation_tx", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_errors"}
 
 func (r *runner) write(items []*Finding) error {
 	var rows []*pycsv.Row
@@ -940,6 +950,11 @@ func (r *runner) write(items []*Finding) error {
 		set("frozen", f.FrozenList())
 		set("frozen_checked_at", f.FrozenAsOf)
 		set("usdt_blacklist_history", f.BlacklistText())
+		if a := f.Activator; a != nil {
+			set("tron_activator", a.Address)
+			set("tron_activated_at", a.Time)
+			set("tron_activation_tx", a.Tx)
+		}
 		if d := f.Delegation; d != nil {
 			set("delegated_to", d.To)
 			set("delegated_checked_at", d.AsOf)

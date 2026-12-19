@@ -1256,8 +1256,9 @@ function bfs(a, b, dir) {
   return { nodes: nodes.reverse(), edges: edges.reverse() };
 }
 // The most that can have gone the whole way along a path: its smallest link,
-// when every link has an amount in one unit.
-function bottleneck(edges) {
+// when every link has an amount in one unit. A mixed route is not a flow.
+function bottleneck(edges, how) {
+  if (how === 'mixed') return null;
   const as = edges.map(([e]) => (e ? graph.getEdgeAttributes(e) : {}));
   if (!as.length || as.some((a) => !(a.amt > 0) || !a.unit || a.unit !== as[0].unit)) return null;
   const i = as.reduce((m, a, j) => (a.amt < as[m].amt ? j : m), 0);
@@ -1328,7 +1329,7 @@ function renderPath(nodes, edges, how) {
     else if (undated === edges.length) note += ' No link on this route has a date, so their order in time was not checked.';
     else note += ` ${undated} of the ${edges.length} links have no date; only the dated ones were checked against when the money arrived.`;
   }
-  const neck = bottleneck(edges);
+  const neck = bottleneck(edges, how);
   const steps = nodes.map((k, i) => {
     const a = graph.getNodeAttributes(k), n = a.d;
     let hop = '';

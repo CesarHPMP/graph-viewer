@@ -86,7 +86,7 @@ function applyOsint(rows) {
   const byValue = new Map();
   graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
   const keep = [
-    'osint_flags', 'ofac_entity', 'ofac_programs', 'frozen', 'frozen_checked_at', 'usdt_blacklist_history', 'delegated_to', 'delegated_checked_at', 'delegate_unverified', 'possible_sweeper', 'balance', 'balance_unit', 'usdt_balance', 'tx_count', 'is_contract',
+    'osint_flags', 'ofac_entity', 'ofac_programs', 'frozen', 'frozen_checked_at', 'usdt_blacklist_history', 'tron_activator', 'tron_activated_at', 'tron_activation_tx', 'delegated_to', 'delegated_checked_at', 'delegate_unverified', 'possible_sweeper', 'balance', 'balance_unit', 'usdt_balance', 'tx_count', 'is_contract',
     'etherscan_tag', 'owner_name', 'owner_category', 'owner_label', 'github_mentions', 'github_urls',
     'chainabuse_reports', 'chainabuse_categories', 'mentions', 'mention_sources', 'mention_links',
     'tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod', 'osint_errors',
@@ -494,7 +494,7 @@ async function valueInBRL(edges) {
 function traceRecord(name, nodes, edges, how) {
   const prop = (ea, key, name) => ((ea.p || []).find((x) => x[2] === key || x[0] === name) || [])[1] || '';
   return {
-    name, direction: how, saved_at: new Date().toISOString(), graph: meta.label || '', bottleneck: bottleneck(edges),
+    name, direction: how, saved_at: new Date().toISOString(), graph: meta.label || '', bottleneck: bottleneck(edges, how),
     hops: nodes.map((k, i) => {
       const d = graph.getNodeAttribute(k, 'd');
       const h = { value: d.label, label: d.notes || '', type: d.type };

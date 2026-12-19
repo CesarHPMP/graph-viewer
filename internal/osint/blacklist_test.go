@@ -3,11 +3,13 @@ package osint
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/tron"
 )
 
@@ -31,7 +33,7 @@ func TestBlacklistHistory(t *testing.T) {
 	old := EtherscanAPI
 	EtherscanAPI = srv.URL
 	defer func() { EtherscanAPI = old }()
-	r := &runner{black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{}, ctx: context.Background(), hc: srv.Client()}
+	r := &runner{log: crawl.Log{Out: io.Discard, Err: io.Discard}, black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{}, ctx: context.Background(), hc: srv.Client()}
 	got, err := r.blacklistHistory(&Finding{Chain: "eth", Address: "0xAB" + strings.Repeat("0", 38)})
 	if err != nil || len(got) != 2 || got[0].Event != "AddedBlackList" || got[1].Amount != 2.5 || got[1].Tx != "0xd1" {
 		t.Fatalf("got %+v, %v", got, err)
@@ -65,7 +67,7 @@ func TestTronBlacklistHistory(t *testing.T) {
 	old := TronGridAPI
 	TronGridAPI = srv.URL
 	defer func() { TronGridAPI = old }()
-	r := &runner{black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{}, ctx: context.Background(), hc: srv.Client()}
+	r := &runner{log: crawl.Log{Out: io.Discard, Err: io.Discard}, black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{}, ctx: context.Background(), hc: srv.Client()}
 	got, err := r.blacklistHistory(&Finding{Chain: "tron", Address: tron.FromHex(user)})
 	if err != nil || len(got) != 3 || got[0].Tx != "t1" || got[1].Event != "RemovedBlackList" || got[2].Tx != "t3" {
 		t.Fatalf("got %+v, %v", got, err)

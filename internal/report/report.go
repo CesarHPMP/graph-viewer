@@ -199,6 +199,9 @@ func loadOSINT(dir string) []osintRow {
 			}
 			facts = append(facts, "Histórico na lista negra do USDT ("+map[string]string{"eth": "Ethereum", "tron": "Tron"}[f.Chain]+"), conforme os eventos do próprio contrato: "+strings.Join(p, "; "))
 		}
+		if a := f.Activator; a != nil {
+			leads = append(leads, "Conta Tron ativada por "+a.Address+" (primeiro envio de TRX, em "+fmtTime(a.Time)+", tx "+a.Tx+"): pista de quem a criou; serviços e grandes remetentes ficam de fora")
+		}
 		if d := f.Delegation; d != nil {
 			t := "Conta delegada (EIP-7702) ao contrato " + d.To + " (leitura em " + fmtTime(d.AsOf) + "; a delegação pode mudar depois)"
 			if d.Unverified {
@@ -776,7 +779,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 `, h(str(e.Data["name"])), h(fmtTime(str(e.Data["saved_at"]))), e.Seq, h(e.Hash), h(dir))
 		if b, ok := e.Data["bottleneck"].(map[string]any); ok {
 			w(`<p class="small"><b>No máximo %s %s</b> percorreram o caminho inteiro: a ligação #%d não leva mais. É um limite superior, não o valor movimentado.</p>`,
-				strconv.FormatFloat(num(b["amount"]), 'f', -1, 64), h(str(b["unit"])), int(num(b["hop"])))
+				strings.Replace(strconv.FormatFloat(num(b["amount"]), 'f', -1, 64), ".", ",", 1), h(str(b["unit"])), int(num(b["hop"])))
 		}
 		w(`<table><tr><th>#</th><th>Endereço</th><th>Rótulo</th><th>Ligação ao próximo</th></tr>`)
 		hops, _ := e.Data["hops"].([]any)
