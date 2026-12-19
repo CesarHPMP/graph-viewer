@@ -190,13 +190,13 @@ func loadOSINT(dir string) []osintRow {
 		if len(f.Blacklist) > 0 {
 			var p []string
 			for _, e := range f.Blacklist {
-				s := e.Event + " em " + fmtTime(e.Time) + " (tx " + e.Tx + ")"
+				s := ptBlackEvent[e.Event] + " em " + fmtTime(e.Time) + " (tx " + e.Tx + ")"
 				if e.Amount > 0 {
 					s += fmt.Sprintf(", %.2f USDT destruídos", e.Amount)
 				}
 				p = append(p, s)
 			}
-			facts = append(facts, "Histórico na lista negra do USDT no Ethereum, conforme os eventos do próprio contrato: "+strings.Join(p, "; "))
+			facts = append(facts, "Histórico na lista negra do USDT ("+map[string]string{"eth": "Ethereum", "tron": "Tron"}[f.Chain]+"), conforme os eventos do próprio contrato: "+strings.Join(p, "; "))
 		}
 		if d := f.Delegation; d != nil {
 			t := "Conta delegada (EIP-7702) ao contrato " + d.To + " (leitura em " + fmtTime(d.AsOf) + "; a delegação pode mudar depois)"
@@ -989,6 +989,8 @@ var kindsPT = map[string]string{
 	"rows pasted": "linhas coladas", "undo": "desfazer", "copied to clipboard": "copiado",
 	"audit log verified": "registro verificado",
 }
+
+var ptBlackEvent = map[string]string{"AddedBlackList": "incluído", "RemovedBlackList": "removido", "DestroyedBlackFunds": "fundos destruídos"}
 
 func ptKind(k string) string {
 	if v, ok := kindsPT[k]; ok {

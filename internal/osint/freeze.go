@@ -59,29 +59,26 @@ func (r *runner) freezes(f *Finding) error {
 		return nil
 	}
 	word = strings.Repeat("0", 24) + word // the address as one ABI word
+	var history error
+	f.Blacklist, history = r.blacklistHistory(f)
 	f.FrozenAsOf = time.Now().UTC().Format(time.RFC3339)
 	for _, s := range freezable[f.Chain] {
 		frozen, err := call(s.contract, s.isFrozen+word)
 		if err != nil {
-			return fmt.Errorf("%s: %w", s.token, err)
+			return errors.Join(fmt.Errorf("%s: %w", s.token, err), history)
 		}
 		if frozen.Sign() == 0 {
 			continue
 		}
 		held, err := call(s.contract, balanceOf+word)
 		if err != nil {
-			return fmt.Errorf("%s balance: %w", s.token, err)
+			return errors.Join(fmt.Errorf("%s balance: %w", s.token, err), history)
 		}
 		amount, _ := new(big.Float).Quo(new(big.Float).SetInt(held), big.NewFloat(1e6)).Float64()
 		f.Frozen = append(f.Frozen, Frozen{s.token, amount})
 		r.log.Errorf("  [!] FROZEN: %s %s at %s (%.2f held)", f.Chain, s.token, f.Address, amount)
 	}
-	if f.Chain == "eth" {
-		var err error
-		f.Blacklist, err = r.blacklistHistory(f.Address)
-		return err
-	}
-	return nil
+	return history
 }
 
 // ethCall runs a read-only contract call through Etherscan.
@@ -97,10 +94,8 @@ func (r *runner) ethCall(contract, data string) (*big.Int, error) {
 func (r *runner) tronCall(contract, data string) (*big.Int, error) {
 	body, _ := json.Marshal(map[string]any{"owner_address": contract, "contract_address": contract,
 		"data": data, "visible": true})
-	hdr := map[string]string{"Content-Type": "application/json"}
-	if r.cfg.TronGridKey != "" {
-		hdr["TRON-PRO-API-KEY"] = r.cfg.TronGridKey
-	}
+	hdr := r.tronHeader()
+	hdr["Content-Type"] = "application/json"
 	b, code, err := r.send("POST", TronGridAPI+"/wallet/triggerconstantcontract", body, hdr)
 	r.pause()
 	if err != nil {

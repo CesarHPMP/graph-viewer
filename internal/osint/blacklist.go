@@ -1,6 +1,7 @@
 package osint
 
 import (
+	"cmp"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -11,15 +12,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CesarHPMP/graph-viewer/internal/tron"
 	"golang.org/x/crypto/sha3"
 )
 
-// BlackEvent is one change to Tether's USDT blacklist on Ethereum.
+// BlackEvent is one change to Tether's USDT blacklist.
 type BlackEvent struct {
 	Event  string  `json:"event"` // AddedBlackList, RemovedBlackList or DestroyedBlackFunds
 	Time   string  `json:"time"`
 	Tx     string  `json:"tx"`
 	Amount float64 `json:"amount,omitempty"` // USDT destroyed
+	Block  int64   `json:"block"`
+	Index  int64   `json:"log_index"` // the event's place in its block
 }
 
 // blackTopics maps each blacklist event's topic0 to its name.
@@ -33,18 +37,29 @@ func init() {
 	}
 }
 
-// blacklistHistory returns an Ethereum address's USDT blacklist events, oldest
-// first. The address is in each event's data, not an indexed topic, so every
-// event is fetched once per run (a few thousand, kept as evidence by the
-// audit transport) and matched here.
-func (r *runner) blacklistHistory(addr string) ([]BlackEvent, error) {
-	if r.black == nil && r.blackErr == nil {
-		r.black, r.blackErr = r.fetchBlacklist()
+// blacklistHistory returns an Ethereum or Tron address's USDT blacklist
+// events, oldest first. The address is in each event's data, not an indexed
+// topic, so a chain's events are all fetched once per run, when its first
+// address comes up (a few thousand, kept as evidence by the audit
+// transport), and matched here.
+func (r *runner) blacklistHistory(f *Finding) ([]BlackEvent, error) {
+	fetch := map[string]func() (map[string][]BlackEvent, error){"eth": r.ethBlacklist, "tron": r.tronBlacklist}[f.Chain]
+	if fetch == nil {
+		return nil, nil
 	}
-	return r.black[strings.ToLower(addr)], r.blackErr
+	if _, done := r.black[f.Chain]; !done {
+		bl, err := fetch()
+		for _, es := range bl {
+			sort.Slice(es, func(i, j int) bool {
+				return es[i].Block < es[j].Block || es[i].Block == es[j].Block && es[i].Index < es[j].Index
+			})
+		}
+		r.black[f.Chain], r.blackErr[f.Chain] = bl, err
+	}
+	return r.black[f.Chain][strings.ToLower(f.Address)], r.blackErr[f.Chain]
 }
 
-func (r *runner) fetchBlacklist() (map[string][]BlackEvent, error) {
+func (r *runner) ethBlacklist() (map[string][]BlackEvent, error) {
 	const page = 1000
 	out := map[string][]BlackEvent{}
 	for topic, name := range blackTopics {
@@ -70,7 +85,7 @@ func (r *runner) fetchBlacklist() (map[string][]BlackEvent, error) {
 				if len(l.Data) < 66 {
 					continue
 				}
-				e := BlackEvent{name, time.Unix(hexInt(l.TimeStamp), 0).UTC().Format(time.RFC3339), l.TransactionHash, 0}
+				e := BlackEvent{name, time.Unix(hexInt(l.TimeStamp), 0).UTC().Format(time.RFC3339), l.TransactionHash, 0, hexInt(l.BlockNumber), hexInt(l.LogIndex)}
 				if amount, err := word(l.Data[min(len(l.Data), 66):min(len(l.Data), 130)]); err == nil && name == "DestroyedBlackFunds" {
 					e.Amount, _ = new(big.Float).Quo(new(big.Float).SetInt(amount), big.NewFloat(1e6)).Float64() // 6 decimals
 				}
@@ -83,13 +98,52 @@ func (r *runner) fetchBlacklist() (map[string][]BlackEvent, error) {
 			from = next
 		}
 	}
-	for _, es := range out {
-		sort.SliceStable(es, func(i, j int) bool { return es[i].Time < es[j].Time })
-	}
 	return out, nil
 }
 
-type usdtLog struct{ Data, BlockNumber, TimeStamp, TransactionHash string }
+type usdtLog struct{ Data, BlockNumber, TimeStamp, TransactionHash, LogIndex string }
+
+// tronBlacklist reads USDT's blacklist events on Tron from TronGrid, 200 a
+// page, following fingerprints. Addresses are keyed in base58, lower case.
+func (r *runner) tronBlacklist() (map[string][]BlackEvent, error) {
+	out := map[string][]BlackEvent{}
+	for _, name := range blackTopics {
+		q := url.Values{"event_name": {name}, "limit": {"200"}, "only_confirmed": {"true"}, "order_by": {"block_timestamp,asc"}}
+		for {
+			var d struct {
+				Data []struct {
+					BlockNumber    int64             `json:"block_number"`
+					BlockTimestamp int64             `json:"block_timestamp"`
+					TransactionID  string            `json:"transaction_id"`
+					EventIndex     int64             `json:"event_index"`
+					Result         map[string]string `json:"result"`
+				}
+				Meta struct{ Fingerprint string }
+			}
+			err := r.getJSON(TronGridAPI+"/v1/contracts/"+tron.USDT+"/events?"+q.Encode(), r.tronHeader(), &d)
+			r.pause()
+			if err != nil {
+				return nil, fmt.Errorf("USDT blacklist history (Tron): %w", err)
+			}
+			for _, x := range d.Data {
+				who := cmp.Or(x.Result["_user"], x.Result["_blackListedUser"])
+				if !strings.HasPrefix(who, "T") {
+					who = tron.FromHex(who)
+				}
+				e := BlackEvent{name, time.UnixMilli(x.BlockTimestamp).UTC().Format(time.RFC3339), x.TransactionID, 0, x.BlockNumber, x.EventIndex}
+				if v, ok := new(big.Float).SetString(x.Result["_balance"]); ok {
+					e.Amount, _ = v.Quo(v, big.NewFloat(1e6)).Float64() // 6 decimals
+				}
+				out[strings.ToLower(who)] = append(out[strings.ToLower(who)], e)
+			}
+			if d.Meta.Fingerprint == "" || len(d.Data) == 0 {
+				break
+			}
+			q.Set("fingerprint", d.Meta.Fingerprint)
+		}
+	}
+	return out, nil
+}
 
 // usdtLogs fetches up to n USDT events with topic0 from block from onwards.
 func (r *runner) usdtLogs(topic string, from int64, n int) ([]usdtLog, error) {

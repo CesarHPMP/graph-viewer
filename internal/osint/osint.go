@@ -217,14 +217,14 @@ type runner struct {
 	// Etherscan blocks scraping at times; stop asking after the first refusal.
 	tagsRefused bool
 	lib         *tags.Library
-	sources     map[string]string // contract (hex, no 0x) -> "yes", "no" or "unknown": source verified on Etherscan
-	black       map[string][]BlackEvent
-	blackErr    error
+	sources     map[string]string                  // contract (hex, no 0x) -> "yes", "no" or "unknown": source verified on Etherscan
+	black       map[string]map[string][]BlackEvent // chain -> address (lower case) -> USDT blacklist events
+	blackErr    map[string]error
 }
 
 // Run looks up every address and writes the CSV and JSON.
 func Run(ctx context.Context, cfg Config, log crawl.Log) error {
-	r := &runner{sources: map[string]string{}, cfg: cfg, log: log, ctx: ctx, hc: &http.Client{Timeout: 60 * time.Second, Transport: cfg.Transport}}
+	r := &runner{black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{}, sources: map[string]string{}, cfg: cfg, log: log, ctx: ctx, hc: &http.Client{Timeout: 60 * time.Second, Transport: cfg.Transport}}
 	items, err := r.addresses()
 	if err != nil {
 		return err
@@ -621,11 +621,17 @@ func (r *runner) ethTag(f *Finding) error {
 	return nil
 }
 
-func (r *runner) tronBalance(f *Finding) error {
+// tronHeader is TronGrid's request header, with the key when there is one.
+func (r *runner) tronHeader() map[string]string {
 	hdr := map[string]string{"Accept": "application/json"}
 	if r.cfg.TronGridKey != "" {
 		hdr["TRON-PRO-API-KEY"] = r.cfg.TronGridKey
 	}
+	return hdr
+}
+
+func (r *runner) tronBalance(f *Finding) error {
+	hdr := r.tronHeader()
 	var d struct {
 		Data []struct {
 			Balance int64               `json:"balance"`
