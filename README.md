@@ -456,6 +456,15 @@ a wrong or missing transaction, not a shared bug. Up to 20 transactions per
 hop are checked, and every answer is kept as evidence in an audit log of its
 own under `segunda-fonte/` in the case log's folder.
 
+## Other cases (off by default)
+
+In the **Tags** dialog, **Add a case folder** puts another case's folder in a
+cross-case index, and **Look up this graph** lists this graph's addresses that
+a crawl's nodes CSV in those folders names (hubs left out). Nothing happens
+until you add a folder, nothing leaves this computer, and every added or
+removed folder and every lookup is recorded in the case log. Because of case
+secrecy (segredo de justiça), add only cases you may cross-reference.
+
 ## Evidence attachments
 
 **Attach evidence** on an entity keeps a file, such as an exchange's reply to

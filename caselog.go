@@ -75,10 +75,17 @@ func (a *App) LogStep(kind string, data map[string]any) (string, error) {
 // AttachEvidence asks for a file, such as an exchange's reply, and keeps it in
 // the case log as evidence attached to entity. It returns the attachment
 // entry's data, or nil if no file was picked.
+// Files over 500 MB are refused: they are read whole into memory.
 func (a *App) AttachEvidence(entity string) (map[string]any, error) {
+	if a.viewOnly {
+		return nil, errors.New("view-only session")
+	}
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Attach evidence to " + entity})
 	if err != nil || path == "" {
 		return nil, err
+	}
+	if st, err := os.Stat(path); err == nil && st.Size() > 500<<20 {
+		return nil, errors.New("files over 500 MB can't be attached")
 	}
 	body, err := os.ReadFile(path)
 	if err != nil {
@@ -88,7 +95,7 @@ func (a *App) AttachEvidence(entity string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := map[string]any{"entity": entity, "source_path": path}
+	d := map[string]any{"entity": entity} // not the full path: folder names can name people
 	if _, err := l.Attach(filepath.Base(path), body, d); err != nil {
 		return nil, err
 	}

@@ -259,8 +259,28 @@ async function openTags() {
   $('dTags').showModal();
   try { tagStatus(await GV.app.TagsStatus()); } catch (e) { $('tStatus').textContent = String(e.message || e); }
   if (graph.order) tagCheckGraph(); else $('tMatch').textContent = 'Open a graph to check it.';
+  $('xResult').textContent = '';
+  crossFolders(await GV.app.CrossCaseFolders().catch(() => []));
 }
 $('tagsBtn').onclick = openTags;
+// ---------- cross-case index ----------
+function crossFolders(fs) {
+  fs = fs || [];
+  $('xFolders').innerHTML = fs.map((f, i) => `<div><code>${esc(f)}</code> <button class="btn sm" data-x="${i}">Remove</button></div>`).join('');
+  $('xFolders').querySelectorAll('[data-x]').forEach((b) => {
+    b.onclick = async (ev) => { ev.preventDefault(); crossFolders(await GV.app.CrossCaseRemove(fs[b.dataset.x])); };
+  });
+  $('xLook').disabled = !fs.length;
+}
+$('xAdd').onclick = async (ev) => { ev.preventDefault(); try { crossFolders(await GV.app.CrossCaseAdd()); } catch (e) { toast(String(e.message || e)); } };
+$('xLook').onclick = async (ev) => {
+  ev.preventDefault();
+  const vals = [];
+  graph.forEachNode((k, a) => { if (chainOf(a.d.label)) vals.push(a.d.label); });
+  const hits = Object.entries(await GV.app.CrossCaseLookup(vals));
+  $('xResult').innerHTML = !hits.length ? 'None of this graph\'s addresses are in those cases.'
+    : hits.slice(0, 200).map(([v, hs]) => `<div><code>${esc(v)}</code> in ${hs.map((h) => esc(h.file)).join(', ')}</div>`).join('');
+};
 $('tClose').onclick = (ev) => { ev.preventDefault(); $('dTags').close(); };
 GV.on('tags-progress', (line) => { const l = $('tLog'); l.style.display = ''; l.textContent += line + '\n'; l.scrollTop = l.scrollHeight; });
 $('tUpdate').onclick = async (ev) => {
