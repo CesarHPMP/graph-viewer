@@ -410,11 +410,20 @@
   // statement lines, ORIGEM_DESTINO each line's counterparties and TITULARES
   // the account holders. Returns a links table and an entities table for
   // readCsvs, with CPF/CNPJ masked in labels and kept in full as properties.
+  // Without the person type (1 = CPF, 2 = CNPJ), a 14-digit number starting with
+  // 000 is a CPF padded with zeros unless its CNPJ check digits hold.
+  const cnpjOk = (d) => [12, 13].every((n) => {
+    const w = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2].slice(13 - n);
+    const r = w.reduce((s, x, i) => s + x * +d[i], 0) % 11;
+    return +d[n] === (r < 2 ? 0 : 11 - r);
+  });
   const maskDoc = (doc, pessoa) => {
     const d = String(doc || '').replace(/\D/g, '');
     if (!+d) return '';
-    if (pessoa === '1' || d.replace(/^0+/, '').length <= 11) { const c = d.slice(-11); return `***.${c.slice(3, 6)}.${c.slice(6, 9)}-**`; }
-    return `**.${d.slice(2, 5)}.${d.slice(5, 8)}/****-**`;
+    const cpf = pessoa === '1' || pessoa === '2' ? pessoa === '1' : d.length <= 11 || (d.startsWith('000') && !cnpjOk(d.padStart(14, '0')));
+    if (cpf) { const c = d.slice(-11); return `***.${c.slice(3, 6)}.${c.slice(6, 9)}-**`; }
+    const c = d.padStart(14, '0');
+    return `**.${c.slice(2, 5)}.${c.slice(5, 8)}/****-**`;
   };
   function readSimba(texts) {
     const table = (t) => (t ? parseCsv(t, '\t') : []).filter((r) => r.length > 1 && /^\d/.test(r[0].trim())); // drops a header row
@@ -426,10 +435,11 @@
       list.push([r[8] || '', r[7], r[6]]); holders.set(k, list);
     }
     const people = (list) => list.map(([name, doc, p]) => `${name.trim()} (${maskDoc(doc, p) || 'sem CPF/CNPJ'})`).join('; ');
-    const entities = [['value', 'label', 'Titulares (CPF/CNPJ completo)']], seen = new Set();
+    const entities = [['value', 'label', 'Titulares (CPF/CNPJ completo)']], seen = new Map();
     const entity = (k, label, full) => {
-      const hs = holders.get(k); // an account in TITULARES is named by its holders, whichever side it shows up on
-      if (!seen.has(k)) { seen.add(k); entities.push([k, hs ? people(hs) : label, hs ? hs.map(([n, d]) => `${n.trim()} ${d}`).join('; ') : full]); }
+      const hs = holders.get(k), row = seen.get(k); // an account in TITULARES is named by its holders, whichever side it shows up on
+      if (!row) seen.set(k, entities[entities.push([k, hs ? people(hs) : label, hs ? hs.map(([n, d]) => `${n.trim()} ${d}`).join('; ') : full]) - 1]);
+      else if (!hs && !row[1].split(' · também informado como ').includes(label)) { row[1] += ' · também informado como ' + label; row[2] += '; ' + full; }
       return k;
     };
     const lines = new Map();
@@ -442,7 +452,7 @@
       if (!/^[CD]$/.test(nat)) { skip('natureza não é C nem D'); continue; }
       if (!/^\d{8}$/.test(date) || !/^\d+$/.test(cents)) { skip('data ou valor inválido'); continue; }
       const own = entity(acct(x[1], x[2], x[3]), 'titular não informado', '');
-      const noAcct = !+o[6] || /^9+$/.test((o[6] || '').trim()); // non-account payers: the layout fills with 9s
+      const noAcct = !/[1-8]/.test(o[6] || ''); // non-account payers: the layout fills with 9s (some banks with 0s)
       const other = { name: (o[10] || '').trim(), doc: o[9], p: (o[8] || '').trim() };
       const masked = maskDoc(other.doc, other.p);
       const label = `${other.name || 'nome não informado'} (${masked || 'sem CPF/CNPJ'})`;

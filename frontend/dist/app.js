@@ -467,9 +467,10 @@ function measureFlow() {
     const times = all.filter((t) => !isNaN(t));
     a.times = times.length ? times.sort((x, y) => x - y) : null;
     a.undated = times.length < all.length; // some transaction has no date
+    a.dayOnly = !!a.tx && times.length > 0 && Object.values(a.tx.rows).every((x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x[2]).trim()));
     if (!isNaN(a.t0)) { t0 = Math.min(t0, a.t0); t1 = Math.max(t1, a.t1); }
     return a;
-  }, ['amt', 'unit', 't0', 't1', 'times', 'undated']);
+  }, ['amt', 'unit', 't0', 't1', 'times', 'undated', 'dayOnly']);
   // Amounts with no unit (often Maltego links) in a graph with just one unit,
   // say BTC, are in that unit: one minimum and one width scale for both.
   const named = [...units].filter(Boolean);
@@ -1214,8 +1215,18 @@ function endPathMode() { pathFrom = null; $('modeBar').classList.remove('on'); }
 // On a link with several transactions, money that reached its sender at t
 // moves on the first one dated at or after t, else on an undated one, which
 // could be any time. arrive is the same backwards: the last one by t.
-const leave = (x, t) => (x.times && x.times.find((d) => d >= t)) ?? (!x.times || x.undated ? t : undefined);
-const arrive = (x, t) => (x.times && x.times.findLast((d) => d <= t)) ?? (!x.times || x.undated ? t : undefined);
+// When money moved on link x, given it reached (leave) or left (arrive) the entity at t.
+// Date-only links (bank statements) hold Brasília days at midnight UTC, so they
+// are compared by day: a same-day bank line fits either side of a crypto transfer.
+const byDay = (x, t) => (x.dayOnly && isFinite(t) ? Date.parse(brazilDay(t)) : t);
+const leave = (x, t) => {
+  const from = byDay(x, t), d = x.times && x.times.find((d) => d >= from);
+  return d !== undefined ? Math.max(d, t) : !x.times || x.undated ? t : undefined;
+};
+const arrive = (x, t) => {
+  const to = byDay(x, t), d = x.times && x.times.findLast((d) => d <= to);
+  return d !== undefined ? Math.min(x.dayOnly ? d + 864e5 - 1 : d, t) : !x.times || x.undated ? t : undefined;
+};
 function bfs(a, b, dir) {
   // Forward search never takes a link dated before the money reached u.
   // An entity is visited again when money reaches it earlier, since that
@@ -1326,9 +1337,9 @@ function renderPath(nodes, edges, how) {
       const lab = ea.dlabel && ea.dlabel !== 'link' ? ea.dlabel : '';
       // The date the money moved on this hop: its own transaction's, else the link's first.
       const t = ea.times ? moved : ea.t0;
-      const undatedTx = ea.times && isFinite(moved) && !ea.times.includes(moved);
-      const when = undatedTx ? 'an undated transaction' : !isNaN(t) && t !== undefined ? day(t) : '';
-      const date = when && !String(lab).includes(when) ? (undatedTx ? 'undated' : when + ' UTC') : '';
+      const undatedTx = ea.times && !ea.dayOnly && isFinite(moved) && !ea.times.includes(moved);
+      const when = undatedTx ? 'an undated transaction' : !isFinite(t) ? '' : ea.dayOnly ? brazilDay(t) : day(t);
+      const date = when && !String(lab).includes(when) ? (undatedTx ? 'undated' : when + (ea.dayOnly ? ' (Brasília)' : ' UTC')) : '';
       pathLabels.set(e, [`#${i + 1}`, date, lab].filter(Boolean).join(' · '));
       const b = ptaxBRL.get(e);
       const brl = b ? ` · ≈ ${b.brl}${b.missing ? ` (${b.missing} undated not valued)` : ''}` : '';
@@ -1751,21 +1762,22 @@ async function readPicked(fileList, logged) {
     const sha256 = await sha256Hex(buf);
     loadedFrom.hashes.push(sha256);
     if (!logged) step('file opened', { name: f.name, bytes: buf.byteLength, sha256, modified: f.lastModified ? new Date(f.lastModified).toISOString() : '' });
-    const part = (n.match(/_(extrato|origem_destino|titulares)\.txt$/) || [])[1];
-    if (part) { // SIMBA bank files; older bank systems write Latin-1
-      try { simba[part.toUpperCase()] = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { simba[part.toUpperCase()] = new TextDecoder('windows-1252').decode(buf); }
+    const [, prefix, part] = f.name.match(/^(.*)_(extrato|origem_destino|titulares)\.txt$/i) || [];
+    if (part) { // SIMBA bank files, grouped by request and bank; older bank systems write Latin-1
+      let text; try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('windows-1252').decode(buf); }
+      (simba[prefix] ||= {})[part.toUpperCase()] = text;
       simbaLog.push({ name: f.name, sha256 }); continue;
     }
     if ((b[0] === 0x50 && b[1] === 0x4b) || /\.(json|graphml|xml|mtgl|mtgx)$/.test(n)) out.push({ name: f.name, kind: 'graph', buf });
     else { const c = csvItem(f.name, td.decode(buf)); if (c) out.push(c); }
   }
-  if (simbaLog.length) {
-    if (!simba.EXTRATO || !simba.ORIGEM_DESTINO) throw new Error('SIMBA bank records need both the EXTRATO and the ORIGEM_DESTINO file');
-    const { links, entities, skipped } = R.readSimba(simba);
+  for (const [prefix, files] of Object.entries(simba)) {
+    if (!files.EXTRATO || !files.ORIGEM_DESTINO) throw new Error(`SIMBA bank records ${prefix} need both the EXTRATO and the ORIGEM_DESTINO file`);
+    const { links, entities, skipped } = R.readSimba(files);
     const map = { ...R.guessMapping(links[0]), fromType: 'Conta bancária', toType: 'Conta bancária' };
-    out.push({ name: 'SIMBA: lançamentos', kind: 'csv', rows: links, map },
-      { name: 'SIMBA: contas e titulares', kind: 'csv', rows: entities, map: { ...R.guessMapping(entities[0]), kind: 'entities', typeText: 'Conta bancária' } });
-    step('simba records read', { files: simbaLog, transfers: links.length - 1, accounts: entities.length - 1, skipped_rows: skipped });
+    out.push({ name: `SIMBA ${prefix}: lançamentos`, kind: 'csv', rows: links, map },
+      { name: `SIMBA ${prefix}: contas e titulares`, kind: 'csv', rows: entities, map: { ...R.guessMapping(entities[0]), kind: 'entities', typeText: 'Conta bancária' } });
+    step('simba records read', { files: simbaLog.filter((x) => x.name.startsWith(prefix + '_')), transfers: links.length - 1, accounts: entities.length - 1, skipped_rows: skipped });
   }
   return out;
 }
@@ -1978,7 +1990,7 @@ function graphml() {
 function withMaskedIds(fn) {
   const fmtd = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g;
   const mask = (s, bare) => {
-    const t = String(s).replace(fmtd, (m) => R.maskDoc(m));
+    const t = String(s).replace(fmtd, (m) => R.maskDoc(m, m.length === 14 ? '1' : '2'));
     return bare ? t.replace(/\b\d{11}(\d{3})?\b/g, (m) => R.maskDoc(m)) : t;
   };
   const kept = new Map();
