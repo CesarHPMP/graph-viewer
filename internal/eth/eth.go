@@ -990,7 +990,7 @@ var Options = []crawl.Opt{
 	{Name: "--reexpand-hubs", Kind: "flag"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
 	{Name: "--network", Kind: "str", Default: "ethereum", Help: "EVM network to crawl through Etherscan: ethereum, bsc, polygon, arbitrum, optimism, base, avalanche, linea, scroll, zksync, or a chain id (a free API key may not cover every network)"},
-	{Name: "--tokens", Kind: "list", Help: "Also follow ERC-20 transfers: 'all', or tokens by symbol (USDT USDC DAI WETH, official contracts only) or contract address"},
+	{Name: "--tokens", Kind: "list", Help: "Also follow ERC-20 transfers: 'all', or tokens by symbol (USDT USDC DAI WETH, BRZ BRLA BRL1; official contracts only) or contract address"},
 	{Name: "--internal", Kind: "flag", Help: "Also follow internal transfers (value moved by contracts)"},
 	{Name: "--identify-contracts", Kind: "flag", Help: "After the crawl, ask Etherscan for the verified name of every contract found and classify it as SWAP (router, DEX), BRIDGE (funds leave for another chain), MIXER, TOKEN or CONTRACT; adds contract_name and contract_kind to the nodes file"},
 	{Name: "--lookup-labels", Kind: "flag", Help: "After the crawl, look the addresses up in CryptoLabel's free database of known owners (exchanges, services…). This sends the addresses to cryptolabel.io; 1,000 lookups a day without a key (GV_CRYPTOLABEL_KEY)"},

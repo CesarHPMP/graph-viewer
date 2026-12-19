@@ -62,9 +62,12 @@ func FindNetwork(s string) (Network, error) {
 
 // officialTokens are the issuers' own contracts for the stablecoins that
 // matter most in fraud cases. Anyone can deploy a token called "USDT", so
-// tokens are chosen by contract, never by name.
+// tokens are chosen by contract, never by name. The Brazilian real tokens are
+// only those whose issuer publishes the contract: BRZ (transfero.com), BRLA
+// (Avenia's terms of use) and BRL1 (Bitso's developer docs).
 var officialTokens = map[string]map[string]string{
 	"1": {
+		"BRZ":  "0x01d33fd36ec67c6ada32cf36b31e88ee190b1839",
 		"USDT": "0xdac17f958d2ee523a2206206994597c13d831ec7",
 		"USDC": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 		"DAI":  "0x6b175474e89094c44da98b954eedeac495271d0f",
@@ -77,7 +80,13 @@ var officialTokens = map[string]map[string]string{
 	"137": {
 		"USDT": "0xc2132d05d31c914a87c6611c10748aeb04b58e8f",
 		"USDC": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
+		"BRZ":  "0x4ed141110f6eeeaba9a1df36d8c26f684d2475dc",
+		"BRLA": "0xe6a537a407488807f0bbeb0038b79004f19dddfb",
+		"BRL1": "0x5c067c80c00ecd2345b05e83a3e758ef799c40b5",
 	},
+	"42220": {"BRLA": "0xfecb3f7c54e2caae9dc6ac9060a822d47e053760"}, // Celo
+	"100":   {"BRLA": "0xfecb3f7c54e2caae9dc6ac9060a822d47e053760"}, // Gnosis
+	"1284":  {"BRLA": "0xfeb25f3fddad13f82c4d6dbc1481516f62236429"}, // Moonbeam
 	"42161": {
 		"USDT": "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9",
 		"USDC": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",

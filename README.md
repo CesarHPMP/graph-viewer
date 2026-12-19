@@ -96,8 +96,9 @@ graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --tokens USDT USDC --in
 graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --network polygon --tokens USDT
 ```
 
-- `--tokens` follows ERC-20 transfers: `USDT`, `USDC`, `DAI`, `WETH` by
-  symbol (each network's official contract only), any contract address, or
+- `--tokens` follows ERC-20 transfers: `USDT`, `USDC`, `DAI`, `WETH`, and the
+  Brazilian real tokens `BRZ`, `BRLA` and `BRL1`, by symbol (each network's
+  official contract only, as its issuer publishes it; mostly `--network polygon`), any contract address, or
   `all`. Anyone can deploy a token called "USDT", so symbols never match
   look-alikes; with `all` they are listed and marked
   `USDT (NOT the official contract)`. `all` also brings in airdropped spam
