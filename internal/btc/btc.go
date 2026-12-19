@@ -964,13 +964,15 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 			for range k.an.coinjoin {
 				cj++
 			}
-			big := 0
-			for _, n := range k.an.size {
-				if n > 1 {
+			big, peels := 0, 0
+			for c, n := range k.an.size {
+				if strings.HasPrefix(c, "peel:") {
+					peels++
+				} else if n > 1 {
 					big++
 				}
 			}
-			log.Printf("\n[analyze] %d transaction(s) look like CoinJoins (not clustered); %d multi-address cluster(s) from common inputs", cj, big)
+			log.Printf("\n[analyze] %d transaction(s) look like CoinJoins (not clustered); %d multi-address cluster(s) from common inputs; %d peel chain(s)", cj, big, peels)
 		}
 		if cfg.LookupLabels {
 			lctx := ctx
@@ -1044,7 +1046,7 @@ func (k *crawler) write(interrupted bool) error {
 			r.Set("category", labels[a].Category)
 		}
 		if k.an != nil && cfg.Analyze {
-			c := k.an.clusterOf(a)
+			c := k.an.groupOf(a)
 			var sz pycsv.Value
 			if c != "" {
 				sz = int64(k.an.size[c])
@@ -1056,8 +1058,8 @@ func (k *crawler) write(interrupted bool) error {
 		if k.an != nil && cfg.LookupLabels {
 			e, inferred := k.an.ownerOf(a)
 			src := e.Source
-			if inferred && src != "" {
-				src += " via cluster " + k.an.clusterOf(a)
+			if inferred {
+				src = strings.TrimSpace(src + " via cluster " + k.an.clusterOf(a) + " (common-input heuristic, lead)")
 			}
 			r.Set("entity_name", e.Name)
 			r.Set("entity_category", e.Category)
@@ -1161,7 +1163,7 @@ func ClustersPath(nodesOut string) string {
 func (k *crawler) writeClusters() error {
 	keep := map[string]bool{}
 	for _, a := range k.nodeOrder {
-		if c := k.an.clusterOf(a); c != "" {
+		if c := k.an.groupOf(a); c != "" {
 			keep[c] = true
 		}
 	}
@@ -1180,10 +1182,11 @@ func (k *crawler) writeClusters() error {
 			r.Set("cluster_size", int64(k.an.size[c]))
 			r.Set("in_crawl", inCrawl)
 			r.Set("joined_by", k.an.joinedBy[m])
+			r.Set("merged_by", k.an.mergedBy[m])
 			rows = append(rows, r)
 		}
 	}
-	return pycsv.WriteFile(ClustersPath(k.cfg.NodesOut), []string{"cluster_id", "address", "cluster_size", "in_crawl", "joined_by"}, rows)
+	return pycsv.WriteFile(ClustersPath(k.cfg.NodesOut), []string{"cluster_id", "address", "cluster_size", "in_crawl", "joined_by", "merged_by"}, rows)
 }
 
 // ConfigFrom converts parsed arguments into a Config.

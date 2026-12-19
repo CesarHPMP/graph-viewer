@@ -1,6 +1,9 @@
 package btc
 
 import (
+	"fmt"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
@@ -39,6 +42,18 @@ func TestAnalyze(t *testing.T) {
 	// t4: heuristics disagree (round output has the inputs' type) -> no guess.
 	k.c.seen["t4"] = tx("t4", []typedOut{{"J", w, 3_000_000}}, []typedOut{{"K", w, 1_000_000}, {"L", "p2pkh", 1_990_000}})
 
+	// t5..t7: t7 joins the groups of t5 and t6, so it must be recorded too.
+	k.c.seen["t5"] = tx("t5", []typedOut{{"X", w, 5}, {"Y", w, 5}}, []typedOut{{"Q", w, 1}})
+	k.c.seen["t6"] = tx("t6", []typedOut{{"Z", w, 5}, {"W", w, 5}}, []typedOut{{"Q", w, 1}})
+	k.c.seen["t7"] = tx("t7", []typedOut{{"Y", w, 5}, {"Z", w, 5}}, []typedOut{{"Q", w, 1}})
+	// p1..p4: a peel chain of four payments; s1..s2 a run too short to be one.
+	for i, from := range []string{"P1", "P2", "P3", "P4"} {
+		k.c.seen[fmt.Sprintf("p%d", i+1)] = tx(fmt.Sprintf("p%d", i+1), []typedOut{{from, w, 1000}}, []typedOut{{fmt.Sprintf("P%d", i+2), w, 900}, {"shop", w, 90}})
+	}
+	for i, from := range []string{"S1", "S2"} {
+		k.c.seen[fmt.Sprintf("s%d", i+1)] = tx(fmt.Sprintf("s%d", i+1), []typedOut{{from, w, 1000}}, []typedOut{{fmt.Sprintf("S%d", i+2), w, 900}, {"shop", w, 90}})
+	}
+
 	a := k.analyze()
 	if !a.coinjoin["t3"] || a.coinjoin["t1"] {
 		t.Fatalf("coinjoin: %v", a.coinjoin)
@@ -58,13 +73,25 @@ func TestAnalyze(t *testing.T) {
 	if a.joinedBy["B"] != "t1" || a.joinedBy["A"] != "t1" || a.joinedBy["D"] != "t2" || a.joinedBy["J"] != "" {
 		t.Fatalf("joinedBy: %v", a.joinedBy)
 	}
-	a.entity = map[string]labels.Entity{"A": {Name: "Binance"}, "B": {Name: "Kraken"}, "C": {Name: "Kraken"}}
+	var merges []string
+	for _, m := range a.members["W"] {
+		if a.mergedBy[m] != "" {
+			merges = append(merges, a.mergedBy[m])
+		}
+	}
+	if sort.Strings(merges); strings.Join(merges, " ") != "t5 t6 t7" {
+		t.Fatalf("merges of cluster W: %v", merges)
+	}
+	if a.groupOf("P3") != "peel:P1" || a.size["peel:P1"] != 5 || a.joinedBy["P5"] != "p4" || a.groupOf("S2") != "" || a.groupOf("A") != "A" {
+		t.Fatalf("peel: P3=%q size %d P5 by %q S2=%q", a.groupOf("P3"), a.size["peel:P1"], a.joinedBy["P5"], a.groupOf("S2"))
+	}
+	a.entity = map[string]labels.Entity{"A": {Name: "Binance"}, "B": {Name: "Kraken"}, "C": {Name: "Kraken"}, "D": {Name: " kraken"}}
 	a.propagate()
-	if a.conflict["A"] != "Binance, Kraken" || a.conflict["C"] != "" {
+	if a.conflict["A"] != "binance, kraken" || a.conflict["C"] != "" {
 		t.Fatalf("conflict: %v", a.conflict)
 	}
-	if e, inferred := a.ownerOf("D"); e.Name != "Kraken" || !inferred {
-		t.Fatalf("D's owner: %v %v", e, inferred)
+	if _, ok := a.entityOf["C"]; !ok { // "Kraken" and " kraken" agree
+		t.Fatal("no owner inferred for cluster C")
 	}
 	if _, ok := a.entityOf["A"]; ok {
 		t.Fatal("an owner was inferred for a cluster with conflicting labels")

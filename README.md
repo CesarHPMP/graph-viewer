@@ -149,7 +149,14 @@ itself is unchanged):
   joined it (`cluster_joined_by`, `joined_by`), so every membership can be
   checked. With `--lookup-labels`, a cluster whose members are labelled with
   different owners is reported, marked `cluster_owner_conflict`, and no
-  owner is inferred for it. In the viewer, **Collapse clusters** (or
+  owner is inferred for it. `merged_by` names, for every member but the
+  cluster id, the transaction that merged its group into the cluster, so
+  together they show why the whole cluster is linked.
+- **Peel chains.** Four or more payments in a row that each spend one
+  address into two outputs, the larger going on to be spent the same way,
+  get a cluster id `peel:<first address>`. An address already in a
+  common-input cluster keeps that cluster, so the heuristics are not stacked.
+  In the viewer, **Collapse clusters** (or
   **Collapse cluster** on an address) draws each cluster as one entity, so
   you see flows between clusters instead of addresses; expand it to get the
   addresses back.

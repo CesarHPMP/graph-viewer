@@ -31,6 +31,8 @@ let clusters = new Map(), wallets = new Map(), walletOf = new Map(), flippedClus
 // Shown wherever a common-input cluster is: it is a lead, not an identity.
 const CLUSTER_CAVEAT = 'Addresses spent together in one transaction may share an owner (common-input heuristic). '
   + 'Published precision is as low as 0.36 (Müller et al. 2026), so treat a cluster as a lead, not proof of identity.';
+const PEEL_CAVEAT = 'A peel chain: payments in a row that each spend one address and pass the larger output on. '
+  + 'The addresses may share an owner, but this is a heuristic, a lead and not proof of identity.';
 const clusterId = (d) => (d.props.find((p) => p[0] === 'cluster_id') || [])[1] || '';
 const nodeChange = new Map(), edgeChange = new Map(); // key -> 'new' | 'gone' | 'partial' (links), from the last Compare import
 const CHANGE_COLORS = { new: '#3cc48a', gone: '#e5484d', partial: '#f08c2e' };
@@ -1475,7 +1477,7 @@ function renderDetails(k, editing) {
       ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k)
         ? 'Show ' + fmt(bundles.get(k)) + ' bundled'
         : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
-      ${cluster.length > 1 ? `<button class="btn sm" id="walletV" title="${CLUSTER_CAVEAT}">${walletOf.has(k)
+      ${cluster.length > 1 ? `<button class="btn sm" id="walletV" title="${clusterId(n).startsWith('peel:') ? PEEL_CAVEAT : CLUSTER_CAVEAT}">${walletOf.has(k)
         ? 'Expand cluster · ' + fmt(wallets.get(walletOf.get(k)).length) : 'Collapse cluster · ' + fmt(cluster.length)} addresses</button>` : ''}
       ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV"
         title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}

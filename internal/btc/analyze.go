@@ -36,7 +36,9 @@ type analysis struct {
 	entity   map[string]labels.Entity     // address -> known owner
 	entityOf map[string]labels.Entity     // cluster id -> known owner, if its labelled members agree
 	joinedBy map[string]string            // address -> first transaction that spent it with another address
+	mergedBy map[string]string            // address -> transaction that merged the group it led into another
 	conflict map[string]string            // cluster id -> the different owners its members are labelled with
+	peel     map[string]string            // address -> peel chain id ("peel:" + its first address), if in no cluster
 }
 
 type typedOut struct {
@@ -156,7 +158,7 @@ func changeGuess(ins, outs []typedOut) (string, string) {
 }
 
 func (k *crawler) analyze() *analysis {
-	a := &analysis{coinjoin: map[string]bool{}, change: map[string]map[string]string{}, cluster: map[string]string{}, size: map[string]int{}, members: map[string][]string{}, joinedBy: map[string]string{}}
+	a := &analysis{coinjoin: map[string]bool{}, change: map[string]map[string]string{}, cluster: map[string]string{}, size: map[string]int{}, members: map[string][]string{}, joinedBy: map[string]string{}, mergedBy: map[string]string{}, peel: map[string]string{}}
 	parent := map[string]string{}
 	var find func(string) string
 	find = func(x string) string {
@@ -166,7 +168,9 @@ func (k *crawler) analyze() *analysis {
 		}
 		return x
 	}
-	union := func(x, y string) {
+	// Each merge is recorded on the group leader it absorbs, so every member
+	// but the cluster id names one transaction, and those link the whole cluster.
+	union := func(x, y, tx string) {
 		rx, ry := find(x), find(y)
 		if rx == ry {
 			return
@@ -175,6 +179,7 @@ func (k *crawler) analyze() *analysis {
 			rx, ry = ry, rx
 		}
 		parent[ry] = rx // the smallest address names the cluster
+		a.mergedBy[ry] = tx
 	}
 	ids := make([]string, 0, len(k.c.seen))
 	for id := range k.c.seen {
@@ -193,7 +198,7 @@ func (k *crawler) analyze() *analysis {
 			}
 		}
 		for _, i := range ins[min(1, len(ins)):] {
-			union(ins[0].addr, i.addr)
+			union(ins[0].addr, i.addr, id)
 			if i.addr != ins[0].addr { // the evidence for both: ids are sorted, so the first such transaction
 				a.joinedBy[ins[0].addr] = cmp.Or(a.joinedBy[ins[0].addr], id)
 				a.joinedBy[i.addr] = cmp.Or(a.joinedBy[i.addr], id)
@@ -215,7 +220,65 @@ func (k *crawler) analyze() *analysis {
 	for _, m := range a.members {
 		sort.Strings(m)
 	}
+	a.findPeelChains(k.c.seen, ids)
 	return a
+}
+
+// peelMin is the fewest payments in a row that make a peel chain.
+const peelMin = 3
+
+// findPeelChains marks peel chains: payments in a row that each spend one
+// address into two outputs, the larger (the rest of the money) going on to
+// be spent the same way. Addresses already in a common-input cluster keep
+// that cluster, so the two heuristics are never stacked.
+func (a *analysis) findPeelChains(seen map[string]Tx, ids []string) {
+	next, via, isNext := map[string]string{}, map[string]string{}, map[string]bool{}
+	for _, id := range ids {
+		ins, outs := scriptOuts(seen[id])
+		if a.coinjoin[id] || len(ins) == 0 || len(outs) != 2 || outs[0].sat == outs[1].sat || next[ins[0].addr] != "" {
+			continue
+		}
+		from, rest := ins[0].addr, outs[0]
+		if outs[1].sat > rest.sat {
+			rest = outs[1]
+		}
+		if a.joinedBy[from] != "" || outs[0].addr == from || outs[1].addr == from {
+			continue // several input addresses, or change back to the sender
+		}
+		next[from], via[from], isNext[rest.addr] = rest.addr, id, true
+	}
+	starts := make([]string, 0, len(next))
+	for x := range next {
+		if !isNext[x] {
+			starts = append(starts, x)
+		}
+	}
+	sort.Strings(starts)
+	for _, start := range starts {
+		chain := []string{start}
+		for x := next[start]; x != "" && len(chain) <= len(next); x = next[x] {
+			chain = append(chain, x)
+		}
+		if len(chain) <= peelMin {
+			continue
+		}
+		id := "peel:" + start
+		for i, x := range chain {
+			if a.clusterOf(x) != "" {
+				continue
+			}
+			a.peel[x] = id
+			a.members[id] = append(a.members[id], x)
+			a.size[id]++
+			a.joinedBy[x] = cmp.Or(via[x], via[chain[max(i-1, 0)]]) // the payment it made, or the one that paid it
+		}
+	}
+}
+
+// groupOf is the cluster an address is drawn in: its common-input cluster,
+// else its peel chain.
+func (a *analysis) groupOf(addr string) string {
+	return cmp.Or(a.clusterOf(addr), a.peel[addr])
 }
 
 var analysisEdgeFields = []string{"coinjoin", "likely_change", "likely_change_reason", "from_cluster", "to_cluster"}
@@ -225,7 +288,7 @@ func (a *analysis) annotate(rows []*pycsv.Row) {
 	for _, r := range rows {
 		tx, to := r.String("tx_hash"), r.String("to")
 		why := a.change[tx][to]
-		vals := []pycsv.Value{a.coinjoin[tx], why != "", why, a.clusterOf(r.String("from")), a.clusterOf(to)}
+		vals := []pycsv.Value{a.coinjoin[tx], why != "", why, a.groupOf(r.String("from")), a.groupOf(to)}
 		for i, f := range analysisEdgeFields {
 			r.Set(f, vals[i])
 		}
@@ -245,12 +308,18 @@ func (a *analysis) clusterOf(addr string) string {
 func (a *analysis) propagate() {
 	a.entityOf, a.conflict = map[string]labels.Entity{}, map[string]string{}
 	owners := map[string]map[string]bool{} // cluster id -> owner names
-	for addr, e := range a.entity {
+	addrs := make([]string, 0, len(a.entity))
+	for addr := range a.entity {
+		addrs = append(addrs, addr)
+	}
+	sort.Strings(addrs) // the same owner details on every run
+	for _, addr := range addrs {
 		if c := a.clusterOf(addr); c != "" {
 			if owners[c] == nil {
 				owners[c] = map[string]bool{}
 			}
-			owners[c][cmp.Or(e.Name, e.Label)] = true
+			e := a.entity[addr]
+			owners[c][strings.ToLower(strings.TrimSpace(cmp.Or(e.Name, e.Label)))] = true
 			a.entityOf[c] = e
 		}
 	}
