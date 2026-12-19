@@ -781,6 +781,12 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 			w(`<p class="small"><b>No máximo %s %s</b> percorreram o caminho inteiro: a ligação #%d não leva mais. É um limite superior, não o valor movimentado.</p>`,
 				strings.Replace(strconv.FormatFloat(num(b["amount"]), 'f', -1, 64), ".", ",", 1), h(str(b["unit"])), int(num(b["hop"])))
 		}
+		swaps, _ := e.Data["swaps"].([]any)
+		for _, x := range swaps {
+			s, _ := x.(map[string]any)
+			w(`<p class="small"><b>Possível troca (inferida)</b> após a ligação #%d: entrou %s e saiu %s na mesma transação <code>%s</code>. Regra: um endereço que recebe um ativo e envia outro na mesma transação; não indica a taxa nem os valores trocados.</p>`,
+				int(num(s["hop"])), h(str(s["in"])), h(str(s["out"])), h(str(s["tx"])))
+		}
 		w(`<table><tr><th>#</th><th>Endereço</th><th>Rótulo</th><th>Ligação ao próximo</th></tr>`)
 		hops, _ := e.Data["hops"].([]any)
 		for i, x := range hops {

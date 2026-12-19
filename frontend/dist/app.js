@@ -1255,14 +1255,28 @@ function bfs(a, b, dir) {
   }
   return { nodes: nodes.reverse(), edges: edges.reverse() };
 }
+// Wrapped coins are the same asset as the coin: wrapping is one to one.
+const asset = (unit) => ({ WETH: 'ETH', WTRX: 'TRX' })[unit] || unit;
 // The most that can have gone the whole way along a path: its smallest link,
-// when every link has an amount in one unit. A mixed route is not a flow.
+// when every link has an amount in one asset. A mixed route is not a flow.
 function bottleneck(edges, how) {
   if (how === 'mixed') return null;
   const as = edges.map(([e]) => (e ? graph.getEdgeAttributes(e) : {}));
-  if (!as.length || as.some((a) => !(a.amt > 0) || !a.unit || a.unit !== as[0].unit)) return null;
+  if (!as.length || as.some((a) => !(a.amt > 0) || !a.unit || asset(a.unit) !== asset(as[0].unit))) return null;
   const i = as.reduce((m, a, j) => (a.amt < as[m].amt ? j : m), 0);
-  return { amount: as[i].amt, unit: as[i].unit, hop: i + 1 };
+  return { amount: as[i].amt, unit: asset(as[i].unit), hop: i + 1 };
+}
+// Inferred swaps along a path: an address that received one asset and sent
+// another in the same transaction. A lead, not proof of what was exchanged.
+function swaps(edges) {
+  const out = [];
+  for (let i = 1; i < edges.length; i++) {
+    const [a, b] = [edges[i - 1][0], edges[i][0]].map((e) => (e ? graph.getEdgeAttributes(e) : {}));
+    if (!a.tx || !b.tx || !a.unit || !b.unit || asset(a.unit) === asset(b.unit)) continue;
+    const tx = Object.keys(a.tx.rows).find((h) => h[0] !== '\u0000' && h in b.tx.rows);
+    if (tx) out.push({ hop: i, in: a.unit, out: b.unit, tx });
+  }
+  return out;
 }
 function tracePath(a, b) {
   let found = bfs(a, b, 'out'), how = 'forward';
@@ -1329,7 +1343,7 @@ function renderPath(nodes, edges, how) {
     else if (undated === edges.length) note += ' No link on this route has a date, so their order in time was not checked.';
     else note += ` ${undated} of the ${edges.length} links have no date; only the dated ones were checked against when the money arrived.`;
   }
-  const neck = bottleneck(edges, how);
+  const neck = bottleneck(edges, how), swapped = swaps(edges);
   const steps = nodes.map((k, i) => {
     const a = graph.getNodeAttributes(k), n = a.d;
     let hop = '';
@@ -1354,6 +1368,7 @@ function renderPath(nodes, edges, how) {
     <div class="dhead"><span class="pill">Path · ${fmt(hops)} ${hops === 1 ? 'hop' : 'hops'}</span><button class="x" id="closeD" aria-label="Close path">×</button></div>
     <p class="small">${note}</p>
     ${neck ? `<p class="small"><b>At most ${neck.amount.toLocaleString('en-US', { maximumSignificantDigits: 15 })} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}
+    ${swapped.map((s) => `<p class="small"><b>Possible swap</b> after link #${s.hop}: ${esc(s.in)} came in and ${esc(s.out)} went out in the same transaction ${esc(s.tx)}. Inferred from that rule alone; the rate and the amounts exchanged are not known.</p>`).join('')}
     <ol class="path">${steps}</ol>
     <div class="acts"><button class="btn sm" id="pCopy">Copy as text</button><button class="btn sm" id="pClear">Clear path</button>${GV.native && edges.some(([e]) => e && isUSD(graph.getEdgeAttributes(e)))
       ? '<button class="btn sm" id="pBRL" title="USDT and USDC hops in reais at the BCB PTAX rate of each transaction\'s day">Value in BRL (PTAX)</button>' : ''}</div>

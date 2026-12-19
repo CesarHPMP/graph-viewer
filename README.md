@@ -16,6 +16,10 @@ account, nothing uploaded anywhere.
 - **Trace to…**: the shortest money trail between two entities, hop by hop,
   with amounts and dates, numbered on the graph (#1, #2…). You can copy it as
   text for a report.
+  When every link is in one asset (WETH counts as ETH and WTRX as TRX), it
+  shows the smallest link as the most that can have gone the whole way. An
+  address that received one asset and sent another in the same transaction is
+  marked as a possible swap, inferred from that rule alone.
 - **Value in BRL (PTAX)** on a traced path gives each USDT or USDC hop its
   value in reais: every transaction times the Banco Central's PTAX selling
   rate for its day in Brasília (the last bulletin before it on weekends and
