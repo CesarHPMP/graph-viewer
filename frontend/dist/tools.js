@@ -277,7 +277,8 @@ $('xLook').onclick = async (ev) => {
   ev.preventDefault();
   const vals = [];
   graph.forEachNode((k, a) => { if (chainOf(a.d.label)) vals.push(a.d.label); });
-  const hits = Object.entries(await GV.app.CrossCaseLookup(vals));
+  $('xResult').textContent = `Searching ${fmt($('xFolders').children.length)} folders…`;
+  const hits = Object.entries(await GV.app.CrossCaseLookup(vals, loadedFrom.folders, loadedFrom.hashes));
   $('xResult').innerHTML = !hits.length ? 'None of this graph\'s addresses are in those cases.'
     : hits.slice(0, 200).map(([v, hs]) => `<div><code>${esc(v)}</code> in ${hs.map((h) => esc(h.file)).join(', ')}</div>`).join('');
 };

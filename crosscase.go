@@ -1,8 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/CesarHPMP/graph-viewer/internal/audit"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -36,9 +39,11 @@ func loadCrossCase() crossCase {
 	return s
 }
 
+// saveCrossCase logs a folder change by the SHA-256 of its path only: the
+// path would tell this case's readers which other cases exist.
 func (a *App) saveCrossCase(s crossCase, step, folder string) ([]string, error) {
 	b, _ := json.MarshalIndent(s, "", "  ")
-	a.LogStep(step, map[string]any{"folder": folder})
+	a.LogStep(step, map[string]any{"folder_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(folder))), "folders": len(s.Folders)})
 	return s.Folders, os.WriteFile(crossCasePath(), b, 0o600)
 }
 
@@ -70,8 +75,22 @@ type CrossCaseHit struct {
 }
 
 // CrossCaseLookup returns, for each of addrs that a nodes CSV under an
-// indexed folder lists as other than a hub, the files that list it.
-func (a *App) CrossCaseLookup(addrs []string) map[string][]CrossCaseHit {
+// indexed folder lists as other than a hub, the files that list it. Files
+// this graph came from (under skipDirs, the case log's folder, or with a
+// SHA-256 in skipHashes) are this case, not another, so they are skipped.
+func (a *App) CrossCaseLookup(addrs, skipDirs, skipHashes []string) map[string][]CrossCaseHit {
+	if l, err := a.caseLog(); err == nil {
+		skipDirs = append(skipDirs, l.Dir())
+	}
+	self := func(p string) bool {
+		for _, d := range skipDirs {
+			if rel, err := filepath.Rel(d, p); err == nil && !strings.HasPrefix(rel, "..") {
+				return true
+			}
+		}
+		sum, _, _ := audit.HashFile(p)
+		return slices.Contains(skipHashes, sum)
+	}
 	want := map[string]string{} // normalised -> as asked
 	for _, v := range addrs {
 		want[normAddr(v)] = v
@@ -80,7 +99,7 @@ func (a *App) CrossCaseLookup(addrs []string) map[string][]CrossCaseHit {
 	folders := loadCrossCase().Folders
 	for _, dir := range folders {
 		filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".csv") {
+			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".csv") && !self(p) {
 				for _, x := range nodeAddresses(p) {
 					if v, ok := want[normAddr(x)]; ok {
 						out[v] = append(out[v], CrossCaseHit{dir, p})
@@ -91,7 +110,7 @@ func (a *App) CrossCaseLookup(addrs []string) map[string][]CrossCaseHit {
 		})
 	}
 	found := slices.Sorted(maps.Keys(out))
-	a.LogStep("cross-case lookup", map[string]any{"addresses": len(addrs), "folders": folders, "found": found})
+	a.LogStep("cross-case lookup", map[string]any{"addresses": len(addrs), "folders": len(folders), "found": found})
 	return out
 }
 

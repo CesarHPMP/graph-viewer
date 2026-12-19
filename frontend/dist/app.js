@@ -1681,11 +1681,15 @@ const KINDS = [
 ];
 let pending = []; // [{name, kind:'csv'|'graph', buf?, rows?, map?}]
 
+// Where this session's graphs came from, so the cross-case index skips them.
+const loadedFrom = { folders: [], hashes: [] };
 async function readPicked(fileList, logged) {
   const td = new TextDecoder(), out = [];
   for (const f of fileList) {
     const buf = await f.arrayBuffer(), b = new Uint8Array(buf.slice(0, 4)), n = f.name.toLowerCase();
-    if (!logged) step('file opened', { name: f.name, bytes: buf.byteLength, sha256: await sha256Hex(buf), modified: f.lastModified ? new Date(f.lastModified).toISOString() : '' });
+    const sha256 = await sha256Hex(buf);
+    loadedFrom.hashes.push(sha256);
+    if (!logged) step('file opened', { name: f.name, bytes: buf.byteLength, sha256, modified: f.lastModified ? new Date(f.lastModified).toISOString() : '' });
     if ((b[0] === 0x50 && b[1] === 0x4b) || /\.(json|graphml|xml|mtgl|mtgx)$/.test(n)) out.push({ name: f.name, kind: 'graph', buf });
     else { const c = csvItem(f.name, td.decode(buf)); if (c) out.push(c); }
   }
@@ -2197,6 +2201,7 @@ async function runCrawler() {
       store.set('lastRun', JSON.stringify(lastRun));
       const g = R.readCsvs(files);
       if (!g.nodes.length) { log('The crawl found no transactions in the time window.\n'); return; }
+      loadedFrom.folders.push(dir);
       step('crawl loaded', { chain, run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', stopped: !!d.stopped });
       merge(g, chain.toUpperCase() + ' crawl', $('cAdd').checked && graph && graph.order ? 'add' : 'replace');
       $('dCrawl').close();
