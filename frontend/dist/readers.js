@@ -448,7 +448,7 @@
       const unit = vcol === undefined ? '' : /btc/.test(H[vcol]) ? ' BTC' : /eth/.test(H[vcol]) ? ' ETH' : '';
       const fl = H.indexOf('from_label'), tl = H.indexOf('to_label'), fc = H.indexOf('from_cluster'), tc = H.indexOf('to_cluster');
       const acol = m.asset >= 0 ? m.asset : -1, idcol = H.indexOf('transfer_id'), ncol = H.indexOf('network');
-      const cjcol = H.indexOf('coinjoin'), chcol = H.indexOf('likely_change'), chwhy = H.indexOf('likely_change_reason');
+      const pmcol = H.indexOf('postmix_merge'), cjcol = H.indexOf('coinjoin'), chcol = H.indexOf('likely_change'), chwhy = H.indexOf('likely_change_reason');
       for (let r = 1; r < rows.length; r++) {
         const row = rows[r], s = (row[m.from] || '').trim(), t = (row[m.to] || '').trim();
         if (!s || !t) continue;
@@ -470,6 +470,7 @@
         addTx(e, hcol !== undefined ? row[hcol] : '', [1, v, d, cj]);
         e.unit = asset ? ' ' + asset : unit; e.hasV = vcol !== undefined;
         if (chcol >= 0 && /^true$/i.test(row[chcol] || '')) e.change = row[chwhy] || 'yes';
+        if (pmcol >= 0 && /^true$/i.test(row[pmcol] || '')) e.postmix = true;
       }
     }
     for (const { rows, m, header } of extra) {
@@ -521,6 +522,7 @@
     if (e.hasV) props.push(['Total value', e.v.toLocaleString('en-US', { maximumSignificantDigits: 15 }) + e.unit, 'value']);
     if (e.first) props.push(['First seen', e.first, 'first'], ['Last seen', e.last, 'last']);
     if (e.coinjoin) props.push(['CoinJoin', `${e.coinjoin} of these look like CoinJoin mixing: the sender can't be tied to a specific output`, 'coinjoin']);
+    if (e.postmix) props.push(['Post-mix merge', 'Spends two or more CoinJoin outputs together: a lead that the mixed coins came back to one wallet, not proof', 'postmix']);
     if (e.change) props.push(['Likely change', `Probably change back to the sender (${String(e.change).replace(/_/g, ' ').replace('+', ' and ')})`, 'change']);
     if (hashes.length) props.push(['Transaction hashes', hashes.slice(0, 25).join('\n') + (hashes.length > 25 ? `\n… ${hashes.length - 25} more` : ''), 'hashes']);
     const lbl = e.hasV ? fmtNum(e.v) + e.unit : e.n > 1 ? e.n + ' tx' : '';

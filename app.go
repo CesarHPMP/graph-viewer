@@ -288,8 +288,8 @@ func (a *App) Version() string { return Version }
 // SameKey returns the address the same private key has on the other side:
 // Tron for an EVM address, EVM for a Tron one, or "" for anything else.
 func (a *App) SameKey(addr string) string {
-	if strings.HasPrefix(addr, "0x") && len(addr) == 42 {
-		return tron.FromHex(addr)
+	if t := tron.FromHex(addr); strings.HasPrefix(addr, "0x") && strings.HasPrefix(t, "T") {
+		return t // FromHex returns its input when it can't convert it
 	}
 	return tron.ToHex(addr)
 }

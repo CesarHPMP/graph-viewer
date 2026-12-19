@@ -960,10 +960,6 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		k.an = k.analyze()
 		if cfg.Analyze {
 			k.an.annotate(k.rows)
-			cj := 0
-			for range k.an.coinjoin {
-				cj++
-			}
 			big, peels := 0, 0
 			for c, n := range k.an.size {
 				if strings.HasPrefix(c, "peel:") {
@@ -972,7 +968,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 					big++
 				}
 			}
-			log.Printf("\n[analyze] %d transaction(s) look like CoinJoins (not clustered); %d multi-address cluster(s) from common inputs; %d peel chain(s)", cj, big, peels)
+			log.Printf("\n[analyze] %d transaction(s) look like CoinJoins (not clustered); %d multi-address cluster(s) from common inputs; %d peel chain(s); %d post-mix merge(s)", len(k.an.coinjoin), big, peels, len(k.an.postmix))
 		}
 		if cfg.LookupLabels {
 			lctx := ctx

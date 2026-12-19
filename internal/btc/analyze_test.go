@@ -50,11 +50,13 @@ func TestAnalyze(t *testing.T) {
 	for i, from := range []string{"P1", "P2", "P3", "P4"} {
 		k.c.seen[fmt.Sprintf("p%d", i+1)] = tx(fmt.Sprintf("p%d", i+1), []typedOut{{from, w, 1000}}, []typedOut{{fmt.Sprintf("P%d", i+2), w, 900}, {"shop", w, 90}})
 	}
-	// m1..m3: a chain of three payments that pays into P3, already on P1's chain.
+	// m1..m3: three payments that end at P5, so the P chain joins them; d1:
+	// one payment into P4, too short to join.
+	k.c.seen["d1"] = tx("d1", []typedOut{{"D1", w, 1000}}, []typedOut{{"P4", w, 900}, {"shop", w, 90}})
 	for i, from := range []string{"M1", "M2", "M3"} {
 		to := fmt.Sprintf("M%d", i+2)
 		if from == "M3" {
-			to = "P3"
+			to = "P5"
 		}
 		k.c.seen[fmt.Sprintf("m%d", i+1)] = tx(fmt.Sprintf("m%d", i+1), []typedOut{{from, w, 1000}}, []typedOut{{to, w, 900}, {"shop", w, 90}})
 	}
@@ -62,7 +64,13 @@ func TestAnalyze(t *testing.T) {
 		k.c.seen[fmt.Sprintf("s%d", i+1)] = tx(fmt.Sprintf("s%d", i+1), []typedOut{{from, w, 1000}}, []typedOut{{fmt.Sprintf("S%d", i+2), w, 900}, {"shop", w, 90}})
 	}
 
+	// x1 spends two outputs of the CoinJoin t3 together: a post-mix merge.
+	k.c.seen["x1"] = Tx{"txid": "x1", "vin": []any{map[string]any{"txid": "t3"}, map[string]any{"txid": "t3"}}, "vout": []any{}}
+
 	a := k.analyze()
+	if !a.postmix["x1"] || a.postmix["t3"] || a.postmix["t1"] {
+		t.Fatalf("postmix: %v", a.postmix)
+	}
 	if !a.coinjoin["t3"] || a.coinjoin["t1"] {
 		t.Fatalf("coinjoin: %v", a.coinjoin)
 	}
@@ -90,9 +98,9 @@ func TestAnalyze(t *testing.T) {
 	if sort.Strings(merges); strings.Join(merges, " ") != "t5 t6 t7" {
 		t.Fatalf("merges of cluster W: %v", merges)
 	}
-	// M1..M3 run into P3 first (sorted), taking P3..P5; P1, P2 then join them once each.
-	if a.groupOf("P1") != "peel:M1" || a.groupOf("P3") != "peel:M1" || a.size["peel:M1"] != 8 || a.joinedBy["P5"] != "p4" || a.groupOf("S2") != "" || a.groupOf("A") != "A" {
-		t.Fatalf("peel: P1=%q P3=%q size %d P5 by %q S2=%q", a.groupOf("P1"), a.groupOf("P3"), a.size["peel:M1"], a.joinedBy["P5"], a.groupOf("S2"))
+	// M1..M3 come first (sorted) and take P5; P1..P4 make four payments, so they join once each.
+	if a.groupOf("P1") != "peel:M1" || a.groupOf("P5") != "peel:M1" || a.size["peel:M1"] != 8 || a.joinedBy["P2"] != "p2" || a.groupOf("D1") != "" || a.groupOf("S2") != "" || a.groupOf("A") != "A" {
+		t.Fatalf("peel: P1=%q P5=%q size %d P2 by %q D1=%q S2=%q", a.groupOf("P1"), a.groupOf("P5"), a.size["peel:M1"], a.joinedBy["P2"], a.groupOf("D1"), a.groupOf("S2"))
 	}
 	a.entity = map[string]labels.Entity{"A": {Name: "Binance"}, "B": {Name: "Kraken"}, "C": {Name: "Kraken"}, "D": {Name: " kraken"}}
 	a.propagate()

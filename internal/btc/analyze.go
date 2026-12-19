@@ -29,6 +29,7 @@ import (
 
 type analysis struct {
 	coinjoin map[string]bool              // txid
+	postmix  map[string]bool              // txid that spends two or more CoinJoin outputs together
 	change   map[string]map[string]string // txid -> output address -> reason
 	cluster  map[string]string            // address -> cluster id
 	size     map[string]int               // cluster id -> addresses
@@ -158,7 +159,7 @@ func changeGuess(ins, outs []typedOut) (string, string) {
 }
 
 func (k *crawler) analyze() *analysis {
-	a := &analysis{coinjoin: map[string]bool{}, change: map[string]map[string]string{}, cluster: map[string]string{}, size: map[string]int{}, members: map[string][]string{}, joinedBy: map[string]string{}, mergedBy: map[string]string{}, peel: map[string]string{}}
+	a := &analysis{coinjoin: map[string]bool{}, postmix: map[string]bool{}, change: map[string]map[string]string{}, cluster: map[string]string{}, size: map[string]int{}, members: map[string][]string{}, joinedBy: map[string]string{}, mergedBy: map[string]string{}, peel: map[string]string{}}
 	parent := map[string]string{}
 	var find func(string) string
 	find = func(x string) string {
@@ -221,7 +222,27 @@ func (k *crawler) analyze() *analysis {
 		sort.Strings(m)
 	}
 	a.findPeelChains(k.c.seen, ids)
+	a.findPostMixMerges(k.c.seen, ids)
 	return a
+}
+
+// findPostMixMerges flags transactions (not themselves CoinJoins) that spend
+// two or more CoinJoin outputs together: a lead that the mixed coins came
+// back to one wallet.
+func (a *analysis) findPostMixMerges(seen map[string]Tx, ids []string) {
+	for _, id := range ids {
+		vin, _ := seen[id]["vin"].([]any)
+		mixed := 0
+		for _, v := range vin {
+			m, _ := v.(map[string]any)
+			if prev, _ := m["txid"].(string); a.coinjoin[prev] {
+				mixed++
+			}
+		}
+		if mixed >= 2 && !a.coinjoin[id] {
+			a.postmix[id] = true
+		}
+	}
 }
 
 // peelMin is the fewest payments in a row that make a peel chain.
@@ -259,11 +280,14 @@ func (a *analysis) findPeelChains(seen map[string]Tx, ids []string) {
 		for ; x != "" && a.peel[x] == "" && len(chain) <= len(next); x = next[x] {
 			chain = append(chain, x)
 		}
-		id := a.peel[x] // a chain this one pays into joins it, however short
-		if id == "" && len(chain) <= peelMin {
-			continue
+		payments := len(chain) - 1
+		if a.peel[x] != "" {
+			payments++ // its last address paid into the chain at x
 		}
-		id = cmp.Or(id, "peel:"+start)
+		if payments < peelMin {
+			continue // too short, even to join a chain it pays into
+		}
+		id := cmp.Or(a.peel[x], "peel:"+start)
 		for i, x := range chain {
 			if a.clusterOf(x) != "" {
 				continue
@@ -282,14 +306,14 @@ func (a *analysis) groupOf(addr string) string {
 	return cmp.Or(a.clusterOf(addr), a.peel[addr])
 }
 
-var analysisEdgeFields = []string{"coinjoin", "likely_change", "likely_change_reason", "from_cluster", "to_cluster"}
+var analysisEdgeFields = []string{"coinjoin", "likely_change", "likely_change_reason", "from_cluster", "to_cluster", "postmix_merge"}
 
 // annotate adds the analysis columns to every edge row.
 func (a *analysis) annotate(rows []*pycsv.Row) {
 	for _, r := range rows {
 		tx, to := r.String("tx_hash"), r.String("to")
 		why := a.change[tx][to]
-		vals := []pycsv.Value{a.coinjoin[tx], why != "", why, a.groupOf(r.String("from")), a.groupOf(to)}
+		vals := []pycsv.Value{a.coinjoin[tx], why != "", why, a.groupOf(r.String("from")), a.groupOf(to), a.postmix[tx]}
 		for i, f := range analysisEdgeFields {
 			r.Set(f, vals[i])
 		}

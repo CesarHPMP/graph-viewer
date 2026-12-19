@@ -23,3 +23,14 @@ func TestParseLaunchArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestSameKey(t *testing.T) {
+	a := &App{}
+	usdt, hex := "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "0xa614f803b6fd780986a42c78ec9c7f77e6ded13c"
+	if a.SameKey(hex) != usdt || a.SameKey(usdt) != hex {
+		t.Fatal("same key: wrong mirror")
+	}
+	if a.SameKey("0xZZ14f803b6fd780986a42c78ec9c7f77e6ded13c") != "" || a.SameKey("bc1qxyz") != "" {
+		t.Fatal("same key: a mirror for an invalid address")
+	}
+}

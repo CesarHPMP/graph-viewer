@@ -137,7 +137,9 @@ itself is unchanged):
 - **CoinJoin flags.** A transaction with several inputs from different
   addresses and at least three outputs of exactly the same value is marked
   `coinjoin`. Its inputs are not clustered and its outputs can't be told
-  apart, so treat the trail through it as broken.
+  apart, so treat the trail through it as broken. A later transaction that
+  spends two or more CoinJoin outputs together is marked `postmix_merge`: a
+  lead that the mixed coins came back to one wallet.
 - **Clusters.** Addresses spent together as inputs of one transaction are
   grouped as possibly sharing an owner (the common-input-ownership
   heuristic). It is a lead, not proof of identity: tested against
@@ -156,7 +158,8 @@ itself is unchanged):
   address into two outputs, the larger going on to be spent the same way,
   get a cluster id `peel:<first address>`. An address already in a
   common-input cluster keeps that cluster, so the heuristics are not stacked.
-  A chain that pays into another chain joins it.
+  A run of three or more payments into another chain joins it; a shorter
+  one, such as a single deposit, does not.
   In the viewer, **Collapse clusters** (or
   **Collapse cluster** on an address) draws each cluster as one entity, so
   you see flows between clusters instead of addresses; expand it to get the
