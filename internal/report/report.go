@@ -525,6 +525,8 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 <li>IETF RFC 3161 (Time-Stamp Protocol) e formato OpenTimestamps (opentimestamps.org).</li>
 </ul>`)
 
+	b.WriteString(methodology(f, version))
+
 	w(`<div class="sign"><div>Perito / responsável pela coleta</div><div>Recebido por (nome, data e hora)</div></div>
 <p class="small muted" style="margin-top:2em">Este relatório resume o registro de auditoria; em caso de divergência prevalece o registro, conferido pelo hash final acima.</p>
 </body></html>

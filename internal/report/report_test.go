@@ -18,7 +18,7 @@ func TestReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Add("start", map[string]any{"tool": "graph-viewer", "version": "test", "chain": "eth", "args": []string{"--api-key", "SECRET", "--seed", "0xabc"}, "host": "h", "os": "linux"})
+	l.Add("start", map[string]any{"tool": "graph-viewer", "version": "test", "chain": "eth", "args": []string{"--api-key", "SECRET", "--seed", "0xabc", "--lookup-labels"}, "host": "h", "os": "linux"})
 	l.Add("request", map[string]any{"method": "GET", "url": "https://api.etherscan.io/v2/api?apikey=SECRET"})
 	l.Add("response", map[string]any{"status": 200, "bytes": 10, "sha256": strings.Repeat("a", 64), "server_date": "Mon, 01 Jan 2024 00:00:00 GMT"})
 	l.File("output", "edges", out)
@@ -35,6 +35,12 @@ func TestReport(t *testing.T) {
 	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-C. Trilhas", "5-B. Conclusões", "Descartado:", "ofício 12/2026", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("report lacks %q", want)
+		}
+	}
+	// The annex names the heuristics that ran (hub detection, labels, trace), not the others.
+	for want, in := range map[string]bool{"Hub / terminal": true, "Rótulos de terceiros": true, "Trilha de fundos": true, "Ausência de rótulo": true, "Agrupamento por entradas comuns": false, "Provável troco": false} {
+		if strings.Contains(page, want) != in {
+			t.Errorf("annex: %q present = %v, want %v", want, !in, in)
 		}
 	}
 	if strings.Contains(page, "SECRET") {
