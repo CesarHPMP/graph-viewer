@@ -115,7 +115,8 @@ Viewer to your app menu. Run `./install.sh --uninstall` to remove them.
 
 The app needs WebKitGTK 4.1, which most desktops already have. On
 Debian/Ubuntu it's in the `libwebkit2gtk-4.1-0` package (Debian 12+, Ubuntu
-22.04+).
+22.04+). The colors need version 2.44 or newer, which current security
+updates provide; check with `apt policy libwebkit2gtk-4.1-0`.
 
 **Windows 10 or 11:** download `graph-viewer-<version>-windows-amd64.zip`,
 unzip it and run `graph-viewer.exe`. The window uses Microsoft Edge WebView2,
