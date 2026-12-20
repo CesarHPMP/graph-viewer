@@ -571,6 +571,10 @@ func (r *runner) btcBalance(f *Finding) error {
 	return nil
 }
 
+// RateLimitWait is the first wait, in seconds, after Etherscan's rate-limit
+// answer; each retry waits one step longer.
+var RateLimitWait = 1.0
+
 func (r *runner) etherscan(params url.Values, v any) error {
 	params.Set("chainid", "1")
 	params.Set("apikey", r.cfg.EtherscanKey)
@@ -585,7 +589,7 @@ func (r *runner) etherscan(params url.Values, v any) error {
 		}
 		// Over the free plan's calls per second Etherscan still answers 200, with a message.
 		if attempt < 4 && bytes.Contains(body, []byte("rate limit reached")) {
-			if err := crawl.Sleep(r.ctx, float64(1+attempt)); err != nil {
+			if err := crawl.Sleep(r.ctx, RateLimitWait*float64(1+attempt)); err != nil {
 				return err
 			}
 			continue

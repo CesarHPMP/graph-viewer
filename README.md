@@ -79,6 +79,15 @@ The app needs WebKitGTK 4.1, which most desktops already have. On
 Debian/Ubuntu it's in the `libwebkit2gtk-4.1-0` package (Debian 12+, Ubuntu
 22.04+).
 
+**Windows 10 or 11:** download `graph-viewer-<version>-windows-amd64.zip`,
+unzip it and run `graph-viewer.exe`. The window uses Microsoft Edge WebView2,
+which Windows already has. For crawls from a terminal (PowerShell or cmd) use
+`gv-crawl.exe`, since the app has no console. Data goes in
+`%USERPROFILE%\.graph-viewer`. Desktop alerts for watched addresses need
+`notify-send`, so on Windows use ntfy or Telegram instead. The binaries are
+not code-signed, so Windows SmartScreen may ask you to confirm the first run
+(More info → Run anyway).
+
 ## Crawling
 
 In the app, click **Run a crawler**, pick the chain, paste a seed address (or a

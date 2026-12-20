@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"time"
@@ -158,7 +157,7 @@ func (a *App) MakeReport(path string, c report.Case, online bool) (ReportInfo, e
 	sum, _, _ := audit.HashFile(out)
 	os.WriteFile(out+".sha256", []byte(sum+"  "+filepath.Base(out)+"\n"), 0o644)
 	if a.ctx != nil {
-		exec.Command("xdg-open", out).Start()
+		openPath(out)
 	}
 	return ReportInfo{Path: out, SHA256: sum, OK: r.OK(), Problems: len(r.Problems)}, nil
 }

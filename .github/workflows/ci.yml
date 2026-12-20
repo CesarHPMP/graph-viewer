@@ -17,3 +17,13 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: go build -tags desktop,production,webkit2_41 -o /tmp/graph-viewer .
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -tags desktop,production -o graph-viewer.exe .

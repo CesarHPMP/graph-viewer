@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Regenerate GO_NOTICES.txt: the licence of every Go module built into the
-# Linux release binary, plus Go's own. Run after changing go.mod.
+# Linux and Windows release binaries, plus Go's own. Run after changing go.mod.
 # Needs go-licenses: go install github.com/google/go-licenses/v2@latest
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
 export GOFLAGS="-tags=desktop,production,webkit2_41"
-go-licenses save . --save_path "${TMP}/l" --ignore github.com/CesarHPMP/graph-viewer 2>/dev/null
+mkdir -p "${TMP}/l"
+for os in linux windows; do
+  GOOS=$os go-licenses save . --save_path "${TMP}/$os" --ignore github.com/CesarHPMP/graph-viewer 2>/dev/null
+  cp -rn "${TMP}/$os/." "${TMP}/l/"
+done
 GOLIC="$(go env GOROOT)/LICENSE"
 # Some distributions drop Go's LICENSE; golang.org/x/sys carries the same text.
 [[ -f "${GOLIC}" ]] || GOLIC="${TMP}/l/golang.org/x/sys/LICENSE"

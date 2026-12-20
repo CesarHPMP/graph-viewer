@@ -35,14 +35,14 @@ const balanceOf = "70a08231"
 
 // FrozenList names the frozen tokens and what they hold, like "USDT 1200.50".
 func (f *Finding) FrozenList() string {
-	if slices.Contains(f.Unchecked, "freeze") {
-		return "inconclusive: the check failed"
-	}
 	var p []string
 	for _, z := range f.Frozen {
 		p = append(p, fmt.Sprintf("%s %.2f", z.Token, z.Balance))
 	}
-	return strings.Join(p, ", ")
+	if slices.Contains(f.Unchecked, "freeze") { // what was confirmed stays; the rest is unknown
+		p = append(p, "other tokens inconclusive: the check failed")
+	}
+	return strings.Join(p, "; ")
 }
 
 // freezes asks each freezable stablecoin whether it froze the address and,
@@ -71,16 +71,14 @@ func (r *runner) freezes(f *Finding) error {
 	for _, s := range freezable[f.Chain] {
 		frozen, err := call(s.contract, s.isFrozen+word)
 		if err != nil {
-			f.Unchecked = append(f.Unchecked, "freeze")
-			return errors.Join(fmt.Errorf("%s: %w", s.token, err), history)
+			return r.freezeFailed(f, asOf, fmt.Errorf("%s: %w", s.token, err), history)
 		}
 		if frozen.Sign() == 0 {
 			continue
 		}
 		held, err := call(s.contract, balanceOf+word)
 		if err != nil {
-			f.Unchecked = append(f.Unchecked, "freeze")
-			return errors.Join(fmt.Errorf("%s balance: %w", s.token, err), history)
+			return r.freezeFailed(f, asOf, fmt.Errorf("%s balance: %w", s.token, err), history)
 		}
 		amount, _ := new(big.Float).Quo(new(big.Float).SetInt(held), big.NewFloat(1e6)).Float64()
 		f.Frozen = append(f.Frozen, Frozen{s.token, amount})
@@ -88,6 +86,16 @@ func (r *runner) freezes(f *Finding) error {
 	}
 	f.FrozenAsOf = asOf // only a complete check has a read time
 	return history
+}
+
+// freezeFailed records a freeze check that stopped partway: inconclusive,
+// though a freeze already confirmed keeps its read time.
+func (r *runner) freezeFailed(f *Finding, asOf string, err, history error) error {
+	f.Unchecked = append(f.Unchecked, "freeze")
+	if len(f.Frozen) > 0 {
+		f.FrozenAsOf = asOf
+	}
+	return errors.Join(err, history)
 }
 
 // ethCall runs a read-only contract call through Etherscan.

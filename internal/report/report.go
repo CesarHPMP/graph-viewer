@@ -185,12 +185,20 @@ func loadOSINT(dir string) []osintRow {
 			facts = append(facts, l+": "+s.Name+" (programas "+strings.Join(s.Programs, ", ")+")")
 		}
 		if len(f.Frozen) > 0 {
-			facts = append(facts, "Congelado pelo emissor da stablecoin, conforme o próprio contrato do token: "+f.FrozenList()+
+			var p []string
+			for _, z := range f.Frozen {
+				p = append(p, fmt.Sprintf("%s %.2f", z.Token, z.Balance))
+			}
+			facts = append(facts, "Congelado pelo emissor da stablecoin, conforme o próprio contrato do token: "+strings.Join(p, ", ")+
 				" (leitura em "+fmtTime(f.FrozenAsOf)+"; a situação pode mudar depois)")
 		}
 		if len(f.Unchecked) > 0 {
-			facts = append(facts, "Verificação inconclusiva, a consulta falhou: "+strings.Join(f.Unchecked, ", ")+
-				" (não indica ausência de congelamento ou de inclusão na lista de bloqueio)")
+			var p []string
+			for _, u := range f.Unchecked {
+				p = append(p, map[string]string{"freeze": "congelamento", "blacklist history": "histórico da lista negra"}[u])
+			}
+			facts = append(facts, "Verificação inconclusiva, a consulta falhou: "+strings.Join(p, ", ")+
+				" (não indica ausência de congelamento nem de inclusão na lista negra)")
 		}
 		if len(f.Blacklist) > 0 {
 			var p []string

@@ -90,9 +90,9 @@ func TestFreezeCheckRateLimit(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	old := EtherscanAPI
-	EtherscanAPI = srv.URL
-	defer func() { EtherscanAPI = old }()
+	old, wait := EtherscanAPI, RateLimitWait
+	EtherscanAPI, RateLimitWait = srv.URL, 0
+	defer func() { EtherscanAPI, RateLimitWait = old, wait }()
 	run := func() *Finding {
 		r := &runner{log: crawl.Log{Out: io.Discard, Err: io.Discard}, black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{},
 			ctx: context.Background(), hc: srv.Client(), cfg: Config{EtherscanKey: "k"}}
@@ -104,7 +104,13 @@ func TestFreezeCheckRateLimit(t *testing.T) {
 		t.Fatalf("after one rate-limit answer: %+v", f)
 	}
 	broken = true
-	if f := run(); f.FrozenAsOf != "" || !strings.HasPrefix(f.FrozenList(), "inconclusive") || !strings.HasPrefix(f.BlacklistText(), "inconclusive") {
+	if f := run(); f.FrozenAsOf != "" || !strings.Contains(f.FrozenList(), "inconclusive") || !strings.HasPrefix(f.BlacklistText(), "inconclusive") {
 		t.Fatalf("a failed check reads as %q / %q, checked at %q", f.FrozenList(), f.BlacklistText(), f.FrozenAsOf)
+	}
+	// A freeze confirmed before a later token's call failed stays, with its read time.
+	f := &Finding{Frozen: []Frozen{{"USDT", 25}}}
+	(&runner{}).freezeFailed(f, "2026-12-20T00:00:00Z", nil, nil)
+	if f.FrozenList() != "USDT 25.00; other tokens inconclusive: the check failed" || f.FrozenAsOf == "" {
+		t.Errorf("partial check: %q at %q", f.FrozenList(), f.FrozenAsOf)
 	}
 }

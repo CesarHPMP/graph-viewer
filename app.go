@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -133,7 +134,15 @@ func (a *App) ShowInFolder(path string) error {
 		}
 		os.MkdirAll(dir, 0o755)
 	}
-	return exec.Command("xdg-open", dir).Start()
+	return openPath(dir)
+}
+
+// openPath opens a file or folder with the system's default program.
+func openPath(p string) error {
+	if goruntime.GOOS == "windows" {
+		return exec.Command("explorer", p).Start()
+	}
+	return exec.Command("xdg-open", p).Start()
 }
 
 // eventWriter sends crawl output to the page as "crawl:log" events. Output
