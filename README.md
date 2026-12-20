@@ -72,8 +72,9 @@ account, nothing uploaded anywhere.
 - **Victims converge**: add several victims' crawls together (Import → Add)
   and click *Victims converge*. Tick which seeds are victims (a seed may be
   a suspect), and it lists the addresses the most of them can reach in time
-  order, with each victim's path one click away. Hubs and labelled services
-  such as exchanges are left out unless you untick that. The
+  order, with each victim's path one click away. Hubs and known services
+  (exchanges, DeFi, mixers, per the tag library or OSINT flags) are left out
+  unless you untick that; your own labels on an address don't count. The
   report's 5-K lists them. It counts paths, not money: a shared address may
   hold none of a given victim's funds.
 - Build graphs by hand: add entities and links, label them and undo.

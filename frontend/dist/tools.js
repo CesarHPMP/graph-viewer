@@ -674,13 +674,22 @@ function quesitoForm() {
 // the seeds the examiner marks as victims can reach each address, following
 // the money in time order. It counts paths, not money: a shared address may
 // hold none of a given victim's funds.
-const serviceTag = (k) => { const d = graph.getNodeAttribute(k, 'd'); return /HUB/.test(d.type) ? 'hub' : d.notes || (tagMatches.has(d.label) ? 'tagged' : ''); };
+// Only real service signals: a hub, a tag-library match or an OSINT service
+// flag. Notes alone don't count: they also hold names, OSINT summaries and
+// the examiner's own labels for suspects and mules.
+function serviceTag(k) {
+  const d = graph.getNodeAttribute(k, 'd');
+  const flag = (d.props.find((p) => p[2] === 'osint_flags') || [])[1] || '';
+  if (/HUB/.test(d.type)) return 'hub';
+  if (tagMatches.has(d.label) || /EXCHANGE|DEFI|MIXER|NAMED/.test(flag)) return d.notes || 'service';
+  return '';
+}
 $('convBtn').onclick = () => {
   const seeds = graph.filterNodes((k, a) => a.d.type === 'SEED'), D = $('details');
   if (seeds.length < 2) { toast("Add at least two crawls together (Import → Add to this graph) first"); return; }
   D.innerHTML = `<h2>Which seeds are victims?</h2><p class="small">A seed is any crawl start, so it may be a suspect. Tick the victims.</p>
     <form id="convF">${seeds.map((s) => `<label class="small"><input type="checkbox" value="${esc(s)}" checked> ${esc(nodeLabel(s))}</label>`).join('<br>')}
-    <p><label class="small"><input type="checkbox" id="convSkip" checked> Leave out hubs and labelled services (exchanges…)</label></p>
+    <p><label class="small"><input type="checkbox" id="convSkip" checked> Leave out hubs and known services (exchanges, DeFi, mixers from the tag library or OSINT)</label></p>
     <button class="btn sm pri">Find where they converge</button></form>`;
   D.classList.add('on');
   $('convF').onsubmit = (ev) => { ev.preventDefault(); converge([...ev.target.querySelectorAll('input[value]:checked')].map((c) => c.value), $('convSkip').checked); };
@@ -695,7 +704,7 @@ function converge(victims, skipServices) {
     top: top.map(([k, v]) => ({ address: nodeLabel(k), tag: serviceTag(k), victims: v.length, paths: v.map((s) => pathTo(reached.get(s), k).nodes.map(nodeLabel)) })) });
   const D = $('details');
   D.innerHTML = `<h2>Where ${fmt(victims.length)} victims converge</h2>
-    <p class="small">Addresses the most victims can reach, following links in time order${skipServices ? ', hubs and labelled services left out' : ''}. <b>This counts paths, not money</b>: an address can be reachable from a victim without holding any of that victim's funds. Click a victim to trace its path.</p>
+    <p class="small">Addresses the most victims can reach, following links in time order${skipServices ? ', hubs and known services left out' : ''}. <b>This counts paths, not money</b>: an address can be reachable from a victim without holding any of that victim's funds. Click a victim to trace its path.</p>
     ${top.length ? `<table class="small">${top.map(([k, v]) => `<tr><td class="hash">${esc(nodeLabel(k))}${serviceTag(k) ? ` <span class="small">(${esc(serviceTag(k))})</span>` : ''}</td><td>${v.length} of ${victims.length}</td>
       <td>${v.map((s) => `<button class="btn sm" data-s="${esc(s)}" data-k="${esc(k)}">${esc(nodeLabel(s).slice(0, 10))}…</button>`).join(' ')}</td></tr>`).join('')}</table>` : '<p>No address is reachable from more than one victim.</p>'}
     ${more ? `<p class="small">And ${fmt(more)} more addresses reached by 2 or more.</p>` : ''}`;

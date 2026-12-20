@@ -1019,7 +1019,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		w(`<h2>5-K. Convergência de vítimas</h2>
 <p class="small">Endereços que mais vítimas (%d sementes que o examinador marcou como vítimas) alcançam no grafo, seguindo as ligações em ordem de tempo (entrada %d do registro). <b>Conta caminhos, não valores</b>: um endereço alcançável a partir de uma vítima pode não ter recebido nenhum recurso dela.</p>`, len(victims), conv.Seq)
 		if b, _ := conv.Data["services_left_out"].(bool); b {
-			w(`<p class="small">Concentradores e serviços etiquetados (exchanges etc.) foram deixados de fora.</p>`)
+			w(`<p class="small">Concentradores e serviços conhecidos (exchanges, DeFi, mixers, pela biblioteca de etiquetas ou pelo OSINT) foram deixados de fora.</p>`)
 		}
 		if len(top) == 0 {
 			w(`<p>Nenhum endereço é alcançado por mais de uma vítima.</p>`)
