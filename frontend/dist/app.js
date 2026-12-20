@@ -1284,7 +1284,8 @@ function swaps(edges, how) {
 // A path's shape: each hop a vector whose length is the most that can still
 // be on the trail (the running minimum of hop amounts over the first) and
 // whose angle grows with the log of the hours since the first hop. Only for
-// dated one-way paths in one real asset; CoinJoin hops keep no amount.
+// dated one-way paths in one real asset. CoinJoin hops count in the minimum,
+// as in the bottleneck, but not in the median retention.
 function shape(edges, how) {
   if (!bottleneck(edges, how)) return null;
   const hs = edges.map(([e, , moved]) => {
@@ -1298,11 +1299,12 @@ function shape(edges, how) {
     h.hours = (h.t - hs[0].t) / 36e5;
     h.deg = 72 * Math.log10(1 + Math.max(0, h.hours));
     if (i && h.t - hs[i - 1].t > dwell) { dwell = h.t - hs[i - 1].t; dwellHop = i + 1; }
-    if (!h.mixed) { if (i) kept.push(Math.min(1, h.amt / prev)); prev = h.amt; low = Math.min(low, h.amt); }
+    if (!h.mixed) { if (i) kept.push(Math.min(1, h.amt / prev)); prev = h.amt; }
+    low = Math.min(low, h.amt);
     h.len = low / hs[0].amt;
   });
   kept.sort((a, b) => a - b);
-  const median = kept.length ? (kept[(kept.length - 1) >> 1] + kept[kept.length >> 1]) / 2 : 1;
+  const median = kept.length ? (kept[(kept.length - 1) >> 1] + kept[kept.length >> 1]) / 2 : null;
   return { hs, metrics: { hops: hs.length, span_h: hs[hs.length - 1].hours, dwell_h: dwell / 36e5, dwell_hop: dwellHop, retained: hs[hs.length - 1].len, median_retention: median } };
 }
 const hrs = (h) => (h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} days`);
@@ -1318,10 +1320,10 @@ function shapeSVG(s) {
   const box = [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) - Math.min(...xs) + 2 * m, Math.max(...ys) - Math.min(...ys) + 2 * m];
   return `<svg viewBox="${box.join(' ')}" width="100%" style="max-height:260px" role="img" aria-label="Trail shape">`
     + `<polygon points="${pts.map((p) => p.join(',')).join(' ')}" fill="currentColor" fill-opacity="0.08" stroke="none"/>${segs.join('')}</svg>`
-    + `<ol class="small">${s.hs.map((h) => `<li>no máximo ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)} after the first hop${h.mixed ? ' · CoinJoin, left out of retention' : ''}</li>`).join('')}</ol>`
+    + `<ol class="small">${s.hs.map((h) => `<li>no máximo ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)} after the first hop${h.mixed ? ' · CoinJoin, left out of the median retention' : ''}</li>`).join('')}</ol>`
     + `<table class="small"><tr><td>Hops</td><td>${s.metrics.hops}</td></tr><tr><td>Total span</td><td>${hrs(s.metrics.span_h)}</td></tr>`
     + `<tr><td>Longest dwell</td><td>${hrs(s.metrics.dwell_h)}, before link #${s.metrics.dwell_hop}</td></tr>`
-    + `<tr><td>Retained at end</td><td>no máximo ${(s.metrics.retained * 100).toFixed(1)}%</td></tr><tr><td>Median per-hop retention</td><td>${(s.metrics.median_retention * 100).toFixed(1)}%</td></tr></table>`;
+    + `<tr><td>Retained at end</td><td>no máximo ${(s.metrics.retained * 100).toFixed(1)}%</td></tr><tr><td>Median per-hop retention</td><td>${s.metrics.median_retention === null ? '—' : (s.metrics.median_retention * 100).toFixed(1) + '%'}</td></tr></table>`;
 }
 function tracePath(a, b) {
   let found = bfs(a, b, 'out'), how = 'forward';

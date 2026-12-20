@@ -24,7 +24,7 @@ account, nothing uploaded anywhere.
   each hop's length is the most still on it (running minimum over the first
   hop), its angle 72° × log10(1 + hours since the first hop). It lists hops,
   total span, longest dwell, what is retained at the end and the median
-  retention per hop; CoinJoin hops are dashed and left out of retention. Saved
+  retention per hop; CoinJoin hops are dashed and left out of the median retention. Saved
   traces carry these numbers, with their formulas, into report 5-C.
 - **Value in BRL (PTAX)** on a traced path gives each USDT or USDC hop its
   value in reais: every transaction times the Banco Central's PTAX selling
