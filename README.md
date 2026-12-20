@@ -70,8 +70,10 @@ account, nothing uploaded anywhere.
   never drafts an answer. To correct a quesito, enter its number again: the
   latest one replaces it in the report.
 - **Victims converge**: add several victims' crawls together (Import → Add)
-  and click *Victims converge* to list the addresses the most victim seeds
-  can reach in time order, with each victim's path one click away. The
+  and click *Victims converge*. Tick which seeds are victims (a seed may be
+  a suspect), and it lists the addresses the most of them can reach in time
+  order, with each victim's path one click away. Hubs and labelled services
+  such as exchanges are left out unless you untick that. The
   report's 5-K lists them. It counts paths, not money: a shared address may
   hold none of a given victim's funds.
 - Build graphs by hand: add entities and links, label them and undo.

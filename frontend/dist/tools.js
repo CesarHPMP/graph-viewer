@@ -670,26 +670,37 @@ function quesitoForm() {
   };
 }
 
-// Multi-victim convergence: with several victims' crawls added together,
-// how many victim seeds can reach each address, following the money in time
-// order. It counts paths, not money: a shared address may hold none of a
-// given victim's funds.
+// Multi-victim convergence: with several crawls added together, how many of
+// the seeds the examiner marks as victims can reach each address, following
+// the money in time order. It counts paths, not money: a shared address may
+// hold none of a given victim's funds.
+const serviceTag = (k) => { const d = graph.getNodeAttribute(k, 'd'); return /HUB/.test(d.type) ? 'hub' : d.notes || (tagMatches.has(d.label) ? 'tagged' : ''); };
 $('convBtn').onclick = () => {
-  const seeds = graph.filterNodes((k, a) => a.d.type === 'SEED');
-  if (seeds.length < 2) { toast("Add at least two victims' crawls together (Import → Add to this graph) first"); return; }
-  const reached = new Map(seeds.map((s) => [s, reach(s, 'out')])), hits = new Map();
-  for (const [s, r] of reached) for (const k of r.prev.keys()) if (k !== s) hits.set(k, [...(hits.get(k) || []), s]);
-  const top = [...hits].filter(([k, v]) => v.length > 1 && !seeds.includes(k)).sort((a, b) => b[1].length - a[1].length).slice(0, 20);
-  step('convergence', { victims: seeds.map(nodeLabel), note: 'counts paths, not money',
-    top: top.map(([k, v]) => ({ address: nodeLabel(k), victims: v.length, paths: v.map((s) => pathTo(reached.get(s), k).nodes.map(nodeLabel)) })) });
-  const D = $('details');
-  D.innerHTML = `<h2>Where ${fmt(seeds.length)} victims converge</h2>
-    <p class="small">Addresses the most victim seeds can reach, following links in time order. <b>This counts paths, not money</b>: an address can be reachable from a victim without holding any of that victim's funds. Click a victim to trace its path.</p>
-    ${top.length ? `<table class="small">${top.map(([k, v]) => `<tr><td class="hash">${esc(nodeLabel(k))}</td><td>${v.length} of ${seeds.length}</td>
-      <td>${v.map((s) => `<button class="btn sm" data-s="${esc(s)}" data-k="${esc(k)}">${esc(nodeLabel(s).slice(0, 10))}…</button>`).join(' ')}</td></tr>`).join('')}</table>` : '<p>No address is reachable from more than one victim.</p>'}`;
+  const seeds = graph.filterNodes((k, a) => a.d.type === 'SEED'), D = $('details');
+  if (seeds.length < 2) { toast("Add at least two crawls together (Import → Add to this graph) first"); return; }
+  D.innerHTML = `<h2>Which seeds are victims?</h2><p class="small">A seed is any crawl start, so it may be a suspect. Tick the victims.</p>
+    <form id="convF">${seeds.map((s) => `<label class="small"><input type="checkbox" value="${esc(s)}" checked> ${esc(nodeLabel(s))}</label>`).join('<br>')}
+    <p><label class="small"><input type="checkbox" id="convSkip" checked> Leave out hubs and labelled services (exchanges…)</label></p>
+    <button class="btn sm pri">Find where they converge</button></form>`;
   D.classList.add('on');
-  D.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => tracePath(b.dataset.s, b.dataset.k); });
+  $('convF').onsubmit = (ev) => { ev.preventDefault(); converge([...ev.target.querySelectorAll('input[value]:checked')].map((c) => c.value), $('convSkip').checked); };
 };
+function converge(victims, skipServices) {
+  if (victims.length < 2) { toast('Tick at least two victims'); return; }
+  const reached = new Map(victims.map((s) => [s, reach(s, 'out')])), hits = new Map();
+  for (const [s, r] of reached) for (const k of r.prev.keys()) if (k !== s) hits.set(k, [...(hits.get(k) || []), s]);
+  const all = [...hits].filter(([k, v]) => v.length > 1 && !victims.includes(k) && !(skipServices && serviceTag(k)))
+    .sort((a, b) => b[1].length - a[1].length), top = all.slice(0, 20), more = all.length - top.length;
+  step('convergence', { victims: victims.map(nodeLabel), note: 'counts paths, not money', services_left_out: skipServices, more,
+    top: top.map(([k, v]) => ({ address: nodeLabel(k), tag: serviceTag(k), victims: v.length, paths: v.map((s) => pathTo(reached.get(s), k).nodes.map(nodeLabel)) })) });
+  const D = $('details');
+  D.innerHTML = `<h2>Where ${fmt(victims.length)} victims converge</h2>
+    <p class="small">Addresses the most victims can reach, following links in time order${skipServices ? ', hubs and labelled services left out' : ''}. <b>This counts paths, not money</b>: an address can be reachable from a victim without holding any of that victim's funds. Click a victim to trace its path.</p>
+    ${top.length ? `<table class="small">${top.map(([k, v]) => `<tr><td class="hash">${esc(nodeLabel(k))}${serviceTag(k) ? ` <span class="small">(${esc(serviceTag(k))})</span>` : ''}</td><td>${v.length} of ${victims.length}</td>
+      <td>${v.map((s) => `<button class="btn sm" data-s="${esc(s)}" data-k="${esc(k)}">${esc(nodeLabel(s).slice(0, 10))}…</button>`).join(' ')}</td></tr>`).join('')}</table>` : '<p>No address is reachable from more than one victim.</p>'}
+    ${more ? `<p class="small">And ${fmt(more)} more addresses reached by 2 or more.</p>` : ''}`;
+  D.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => tracePath(b.dataset.s, b.dataset.k); });
+}
 
 // ---------- offline mode ----------
 // While offline the app contacts only this computer and the local network;

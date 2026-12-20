@@ -1017,14 +1017,21 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		victims, _ := conv.Data["victims"].([]any)
 		top, _ := conv.Data["top"].([]any)
 		w(`<h2>5-K. Convergência de vítimas</h2>
-<p class="small">Endereços que mais sementes de vítimas (%d) alcançam no grafo, seguindo as ligações em ordem de tempo (entrada %d do registro). <b>Conta caminhos, não valores</b>: um endereço alcançável a partir de uma vítima pode não ter recebido nenhum recurso dela.</p>`, len(victims), conv.Seq)
+<p class="small">Endereços que mais vítimas (%d sementes que o examinador marcou como vítimas) alcançam no grafo, seguindo as ligações em ordem de tempo (entrada %d do registro). <b>Conta caminhos, não valores</b>: um endereço alcançável a partir de uma vítima pode não ter recebido nenhum recurso dela.</p>`, len(victims), conv.Seq)
+		if b, _ := conv.Data["services_left_out"].(bool); b {
+			w(`<p class="small">Concentradores e serviços etiquetados (exchanges etc.) foram deixados de fora.</p>`)
+		}
 		if len(top) == 0 {
 			w(`<p>Nenhum endereço é alcançado por mais de uma vítima.</p>`)
 		}
 		for _, x := range top {
 			t, _ := x.(map[string]any)
 			paths, _ := t["paths"].([]any)
-			w(`<h3 class="hash">%s</h3><p class="small">Alcançado por %d vítimas:</p><ul class="small">`, h(str(t["address"])), int(num(t["victims"])))
+			tag := ""
+			if s := str(t["tag"]); s != "" {
+				tag = " (" + h(s) + ")"
+			}
+			w(`<h3 class="hash">%s%s</h3><p class="small">Alcançado por %d vítimas:</p><ul class="small">`, h(str(t["address"])), tag, int(num(t["victims"])))
 			for _, p := range paths {
 				hops, _ := p.([]any)
 				labels := make([]string, len(hops))
@@ -1034,6 +1041,9 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 				w(`<li class="hash">%s</li>`, strings.Join(labels, " → "))
 			}
 			w(`</ul>`)
+		}
+		if n := int(num(conv.Data["more"])); n > 0 {
+			w(`<p class="small">E mais %d endereços alcançados por 2 ou mais vítimas.</p>`, n)
 		}
 	}
 
