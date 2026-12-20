@@ -1228,6 +1228,11 @@ const arrive = (x, t) => {
   return d !== undefined ? Math.min(x.dayOnly ? d + 864e5 - 1 : d, t) : !x.times || x.undated ? t : undefined;
 };
 function bfs(a, b, dir) {
+  const r = reach(a, dir);
+  return r.prev.has(b) ? pathTo(r, b) : null;
+}
+// Everything reachable from a, each with the link it was reached by.
+function reach(a, dir) {
   // Forward search never takes a link dated before the money reached u.
   // An entity is visited again when money reaches it earlier, since that
   // can open links the first, later arrival could not take. Among parallel
@@ -1247,7 +1252,9 @@ function bfs(a, b, dir) {
       else { const t = leave(x, at.get(u)); if (t !== undefined) go(v, e, t); }
     });
   }
-  if (!prev.has(b)) return null;
+  return { prev, at };
+}
+function pathTo({ prev, at }, b) {
   const nodes = [b], edges = [];
   for (let x = b; prev.get(x); x = prev.get(x)[0]) {
     const [u, e] = prev.get(x);

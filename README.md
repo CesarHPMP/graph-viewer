@@ -66,8 +66,14 @@ account, nothing uploaded anywhere.
 - **Quesitos**: in Export, write each of the court's numbered questions with
   your own answer and tick the saved traces and entities (findings,
   attachments) it rests on. The report's 5-J lists them with those entries'
-  numbers and hashes. The tool never drafts an answer; writing the same
-  number again replaces it.
+  numbers and hashes, citing only records made before the answer. The tool
+  never drafts an answer. To correct a quesito, enter its number again: the
+  latest one replaces it in the report.
+- **Victims converge**: add several victims' crawls together (Import → Add)
+  and click *Victims converge* to list the addresses the most victim seeds
+  can reach in time order, with each victim's path one click away. The
+  report's 5-K lists them. It counts paths, not money: a shared address may
+  hold none of a given victim's funds.
 - Build graphs by hand: add entities and links, label them and undo.
 - Exports to CSV, JSON, GraphML or a PNG image of the current view.
 - **Forensic audit trail**: every crawl and every step in the viewer is

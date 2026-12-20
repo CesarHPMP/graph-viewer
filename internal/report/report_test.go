@@ -34,6 +34,11 @@ func TestReport(t *testing.T) {
 		map[string]any{"value": "0xexch", "label": "Binance <deposit>"}}})
 	l.Attach("resposta.pdf", []byte("exchange reply"), map[string]any{"entity": "0xexch"})
 	l.Add("ptax lookup", map[string]any{"run_folder": "x", "days": 1, "rates": 1})
+	l.Add("convergence", map[string]any{"victims": []string{"V1", "V2"}, "note": "counts paths, not money", "top": []map[string]any{{"address": "0xmeet", "victims": 2, "paths": [][]string{{"V1", "0xmeet"}, {"V2", "0xmid", "0xmeet"}}}}})
+	l.Add("trace saved", map[string]any{"name": "Depois da resposta"})
+	l.Add("quesito", map[string]any{"number": 3, "question": "Q3", "answer": "A3", "traces": []string{"Depois da resposta"}, "entities": []string{}})
+	l.Add("quesito", map[string]any{"number": 4, "question": "Q4", "answer": "A4", "traces": []string{"Tarde demais"}, "entities": []string{}})
+	l.Add("trace saved", map[string]any{"name": "Tarde demais"}) // after the answer: not cited
 	l.Add("quesito", map[string]any{"number": 2, "question": "Os fundos chegaram à exchange?", "answer": "Sim, ver trilha.", "traces": []string{"Vítima até exchange"}, "entities": []string{}})
 	l.Add("asset seized", map[string]any{"address": "TSTATE", "asset": "USDT", "amount": 1500.5, "watched": true, "txid": "0xh1", "txid_in_graph": "in the graph, not touching this address", "date": "2024-02-15", "brl": "R$ 7.456,50", "ptax": "4.971 (boletim 2024-02-15 15:48:58)", "depositary": "Banco X"})
 	l.Add("exchange reply", map[string]any{"file": "resposta.csv", "rows": [][]string{{"0xh1", "0xseed", "confirmed", "ANA (***.456.789-**)"}, {"0xzz", "0xelse", "not_in_graph", ""}}})
@@ -45,10 +50,13 @@ func TestReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-C. Trilhas", "5-B. Conclusões", "Descartado:", "ofício 12/2026", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;", "≈ R$ 7,46 pela PTAX de venda 4,9710", "Valor em reais na data", "5-J. Quesitos", "Quesito 2", "Resposta do examinador: Sim, ver trilha.", "trilha “Vítima até exchange”", "5-H. Respostas de exchanges", "5-I. Inventário de ativos apreendidos", "R$ 7.456,50 (4.971 (boletim", "Banco X", "<td>1500,5</td>", "sem tocar este endereço: confira o hash", "<td>sim</td>", "ANA (***.456.789-**)", "informado pela exchange (tx 0xzz), fora do grafo", "entrou WETH e saiu USDT na mesma transação <code>0xs1</code>", "No máximo 50,0% do valor da primeira ligação", "2,1 dias, antes da ligação #2", "Forma do caminho: descreve", "Em um salto típico, seguiu no máximo 50,0%", "No máximo 1,5 ETH</b> percorreram o caminho inteiro: a ligação #1"} {
+	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-C. Trilhas", "5-B. Conclusões", "Descartado:", "ofício 12/2026", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;", "≈ R$ 7,46 pela PTAX de venda 4,9710", "Valor em reais na data", "5-J. Quesitos", "5-K. Convergência de vítimas", "Conta caminhos, não valores", "V2 → 0xmid → 0xmeet", "trilha “Depois da resposta”", "Quesito 2", "Resposta do examinador: Sim, ver trilha.", "trilha “Vítima até exchange”", "5-H. Respostas de exchanges", "5-I. Inventário de ativos apreendidos", "R$ 7.456,50 (4.971 (boletim", "Banco X", "<td>1500,5</td>", "sem tocar este endereço: confira o hash", "<td>sim</td>", "ANA (***.456.789-**)", "informado pela exchange (tx 0xzz), fora do grafo", "entrou WETH e saiu USDT na mesma transação <code>0xs1</code>", "No máximo 50,0% do valor da primeira ligação", "2,1 dias, antes da ligação #2", "Forma do caminho: descreve", "Em um salto típico, seguiu no máximo 50,0%", "No máximo 1,5 ETH</b> percorreram o caminho inteiro: a ligação #1"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("report lacks %q", want)
 		}
+	}
+	if strings.Contains(page, "Tarde demais”") {
+		t.Error("a quesito cites a trace saved after it")
 	}
 	if !strings.Contains(page, "5-D. Prováveis serviços") || !strings.Contains(page, "0xhub") || strings.Contains(page, "0xnamed") {
 		t.Error("unlabelled services: want 0xhub listed, not the named 0xnamed")

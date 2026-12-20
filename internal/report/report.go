@@ -989,6 +989,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 			var basis []string
 			for _, x := range es {
 				switch {
+				case x.Seq >= e.Seq: // only records made before the answer
 				case x.Kind == "trace saved" && listed(e.Data["traces"], str(x.Data["name"])):
 					basis = append(basis, h(fmt.Sprintf("trilha “%s” (entrada %d, hash %s)", str(x.Data["name"]), x.Seq, x.Hash)))
 				case (x.Kind == "attachment" || strings.HasPrefix(x.Kind, "finding ")) && listed(e.Data["entities"], str(x.Data["entity"])):
@@ -1002,6 +1003,37 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 			if len(basis) > 0 {
 				w(`<ul class="small"><li>%s</li></ul>`, strings.Join(basis, "</li><li>"))
 			}
+		}
+	}
+
+	// 5-K. Where several victims' money paths meet, from the latest analysis.
+	var conv *audit.Entry
+	for i := range es {
+		if es[i].Kind == "convergence" {
+			conv = &es[i]
+		}
+	}
+	if conv != nil {
+		victims, _ := conv.Data["victims"].([]any)
+		top, _ := conv.Data["top"].([]any)
+		w(`<h2>5-K. Convergência de vítimas</h2>
+<p class="small">Endereços que mais sementes de vítimas (%d) alcançam no grafo, seguindo as ligações em ordem de tempo (entrada %d do registro). <b>Conta caminhos, não valores</b>: um endereço alcançável a partir de uma vítima pode não ter recebido nenhum recurso dela.</p>`, len(victims), conv.Seq)
+		if len(top) == 0 {
+			w(`<p>Nenhum endereço é alcançado por mais de uma vítima.</p>`)
+		}
+		for _, x := range top {
+			t, _ := x.(map[string]any)
+			paths, _ := t["paths"].([]any)
+			w(`<h3 class="hash">%s</h3><p class="small">Alcançado por %d vítimas:</p><ul class="small">`, h(str(t["address"])), int(num(t["victims"])))
+			for _, p := range paths {
+				hops, _ := p.([]any)
+				labels := make([]string, len(hops))
+				for i, hp := range hops {
+					labels[i] = h(str(hp))
+				}
+				w(`<li class="hash">%s</li>`, strings.Join(labels, " → "))
+			}
+			w(`</ul>`)
 		}
 	}
 

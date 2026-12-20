@@ -624,6 +624,7 @@ function checkExchangeReply(f) {
 async function recordSeizure(k, s) {
   if (blocked('record a seizure')) return;
   const amount = R.parseNumber(s.amount, s.amount.includes(',')); // 1.500,00 and 1500.00 alike
+  if (/^\d{1,3}\.\d{3}$/.test(s.amount.trim())) { toast('Ambiguous amount: write 1500 or 1,5'); return; }
   if (!s.asset || !(amount > 0) || !s.date) { toast('Give the asset, the amount and the date'); return; }
   const d = graph.getNodeAttribute(k, 'd'), rec = { address: d.label, ...s, amount, asset: s.asset.trim().toUpperCase() };
   const touched = s.txid && txEnds().get(normTx(s.txid)); // catches a mistyped transaction
@@ -661,13 +662,34 @@ function quesitoForm() {
   $('qF').onsubmit = (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target)), picked = [...box.querySelectorAll('[data-q]:checked')].map((c) => opts[+c.dataset.q]);
-    if (!f.question.trim() || !f.answer.trim()) { toast('Write the question and your answer'); return; }
+    if (!(+f.number >= 1) || !f.question.trim() || !f.answer.trim()) { toast('Give the number, the question and your answer'); return; }
     step('quesito', { number: +f.number, question: f.question.trim(), answer: f.answer.trim(),
       traces: picked.filter((p) => p[0] === 'trace').map((p) => p[1]), entities: picked.filter((p) => p[0] === 'entity').map((p) => p[1]) });
     toast(`Quesito ${f.number} logged for the report`);
     ev.target.number.value = +f.number + 1; ev.target.question.value = ''; ev.target.answer.value = '';
   };
 }
+
+// Multi-victim convergence: with several victims' crawls added together,
+// how many victim seeds can reach each address, following the money in time
+// order. It counts paths, not money: a shared address may hold none of a
+// given victim's funds.
+$('convBtn').onclick = () => {
+  const seeds = graph.filterNodes((k, a) => a.d.type === 'SEED');
+  if (seeds.length < 2) { toast("Add at least two victims' crawls together (Import → Add to this graph) first"); return; }
+  const reached = new Map(seeds.map((s) => [s, reach(s, 'out')])), hits = new Map();
+  for (const [s, r] of reached) for (const k of r.prev.keys()) if (k !== s) hits.set(k, [...(hits.get(k) || []), s]);
+  const top = [...hits].filter(([k, v]) => v.length > 1 && !seeds.includes(k)).sort((a, b) => b[1].length - a[1].length).slice(0, 20);
+  step('convergence', { victims: seeds.map(nodeLabel), note: 'counts paths, not money',
+    top: top.map(([k, v]) => ({ address: nodeLabel(k), victims: v.length, paths: v.map((s) => pathTo(reached.get(s), k).nodes.map(nodeLabel)) })) });
+  const D = $('details');
+  D.innerHTML = `<h2>Where ${fmt(seeds.length)} victims converge</h2>
+    <p class="small">Addresses the most victim seeds can reach, following links in time order. <b>This counts paths, not money</b>: an address can be reachable from a victim without holding any of that victim's funds. Click a victim to trace its path.</p>
+    ${top.length ? `<table class="small">${top.map(([k, v]) => `<tr><td class="hash">${esc(nodeLabel(k))}</td><td>${v.length} of ${seeds.length}</td>
+      <td>${v.map((s) => `<button class="btn sm" data-s="${esc(s)}" data-k="${esc(k)}">${esc(nodeLabel(s).slice(0, 10))}…</button>`).join(' ')}</td></tr>`).join('')}</table>` : '<p>No address is reachable from more than one victim.</p>'}`;
+  D.classList.add('on');
+  D.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => tracePath(b.dataset.s, b.dataset.k); });
+};
 
 // ---------- offline mode ----------
 // While offline the app contacts only this computer and the local network;
