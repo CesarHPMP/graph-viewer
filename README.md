@@ -20,6 +20,12 @@ account, nothing uploaded anywhere.
   shows the smallest link as the most that can have gone the whole way. An
   address that received one asset and sent another in the same transaction is
   marked as a possible swap, inferred from that rule alone.
+  On a dated one-way path in one asset, **Shape** draws the trail as vectors:
+  each hop's length is the most still on it (running minimum over the first
+  hop), its angle 72° × log10(1 + hours since the first hop). It lists hops,
+  total span, longest dwell, what is retained at the end and the median
+  retention per hop; CoinJoin hops are dashed and left out of retention. Saved
+  traces carry these numbers, with their formulas, into report 5-C.
 - **Value in BRL (PTAX)** on a traced path gives each USDT or USDC hop its
   value in reais: every transaction times the Banco Central's PTAX selling
   rate for its day in Brasília (the last bulletin before it on weekends and

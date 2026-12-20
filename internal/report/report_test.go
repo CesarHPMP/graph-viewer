@@ -29,7 +29,7 @@ func TestReport(t *testing.T) {
 	os.WriteFile(nodes, []byte("address,role,hub_reason,distinct_senders,distinct_recipients,label\n0xhub,HUB_TERMINAL,high_fanout,900,40,\n0xnamed,HUB_TERMINAL,high_fanout,800,30,Binance\n0xpath,PATH,,,,\n0xfail,FETCH_FAILED,,,,\n0xwait,PATH,,,,\n0xtagged,HUB_TERMINAL,high_fanout,700,20,\n"), 0o644)
 	os.WriteFile(nodes+".unfinished", []byte("0xstop\n"), 0o644)
 	l.File("output", "nodes", nodes)
-	l.Add("trace saved", map[string]any{"name": "Vítima até exchange", "direction": "forward", "bottleneck": map[string]any{"amount": 1.5, "unit": "ETH", "hop": 1}, "swaps": []any{map[string]any{"hop": 1, "in": "WETH", "out": "USDT", "tx": "0xs1"}}, "saved_at": "2026-12-18T05:00:00Z", "hops": []any{
+	l.Add("trace saved", map[string]any{"name": "Vítima até exchange", "direction": "forward", "bottleneck": map[string]any{"amount": 1.5, "unit": "ETH", "hop": 1}, "shape": map[string]any{"hops": 2, "span_h": 50, "dwell_h": 50, "dwell_hop": 2, "retained": 0.5, "median_retention": 0.5}, "swaps": []any{map[string]any{"hop": 1, "in": "WETH", "out": "USDT", "tx": "0xs1"}}, "saved_at": "2026-12-18T05:00:00Z", "hops": []any{
 		map[string]any{"value": "0xvictim", "label": "", "link": map[string]any{"forward": true, "label": "1.5 ETH", "date": "2026-12-01T10:00:00Z", "tx_hashes": "0xh1\n0xh2", "brl": "R$ 7,46", "ptax": "4,9710 (boletim 2024-02-15 15:48:58)", "brl_missing": "0"}},
 		map[string]any{"value": "0xexch", "label": "Binance <deposit>"}}})
 	l.Attach("resposta.pdf", []byte("exchange reply"), map[string]any{"entity": "0xexch"})
@@ -44,7 +44,7 @@ func TestReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-C. Trilhas", "5-B. Conclusões", "Descartado:", "ofício 12/2026", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;", "≈ R$ 7,46 pela PTAX de venda 4,9710", "Valor em reais na data", "5-H. Respostas de exchanges", "5-I. Inventário de ativos apreendidos", "R$ 7.456,50 (4.971 (boletim", "Banco X", "ANA (***.456.789-**)", "informado pela exchange (tx 0xzz), fora do grafo", "entrou WETH e saiu USDT na mesma transação <code>0xs1</code>", "No máximo 1,5 ETH</b> percorreram o caminho inteiro: a ligação #1"} {
+	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-C. Trilhas", "5-B. Conclusões", "Descartado:", "ofício 12/2026", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;", "≈ R$ 7,46 pela PTAX de venda 4,9710", "Valor em reais na data", "5-H. Respostas de exchanges", "5-I. Inventário de ativos apreendidos", "R$ 7.456,50 (4.971 (boletim", "Banco X", "ANA (***.456.789-**)", "informado pela exchange (tx 0xzz), fora do grafo", "entrou WETH e saiu USDT na mesma transação <code>0xs1</code>", "No máximo 50,0% do valor da primeira ligação", "2,1 dias, antes da ligação #2", "No máximo 1,5 ETH</b> percorreram o caminho inteiro: a ligação #1"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("report lacks %q", want)
 		}

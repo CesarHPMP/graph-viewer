@@ -1281,6 +1281,48 @@ function swaps(edges, how) {
   }
   return out;
 }
+// A path's shape: each hop a vector whose length is the most that can still
+// be on the trail (the running minimum of hop amounts over the first) and
+// whose angle grows with the log of the hours since the first hop. Only for
+// dated one-way paths in one real asset; CoinJoin hops keep no amount.
+function shape(edges, how) {
+  if (!bottleneck(edges, how)) return null;
+  const hs = edges.map(([e, , moved]) => {
+    const a = graph.getEdgeAttributes(e);
+    return { amt: a.amt, t: a.times ? moved : a.t0, mixed: (a.p || []).some((p) => p[2] === 'coinjoin' || p[2] === 'postmix') };
+  });
+  if (hs.some((h) => !isFinite(h.t)) || hs[0].mixed) return null;
+  let low = hs[0].amt, prev = low, dwell = 0, dwellHop = 1;
+  const kept = [];
+  hs.forEach((h, i) => {
+    h.hours = (h.t - hs[0].t) / 36e5;
+    h.deg = 72 * Math.log10(1 + Math.max(0, h.hours));
+    if (i && h.t - hs[i - 1].t > dwell) { dwell = h.t - hs[i - 1].t; dwellHop = i + 1; }
+    if (!h.mixed) { if (i) kept.push(Math.min(1, h.amt / prev)); prev = h.amt; low = Math.min(low, h.amt); }
+    h.len = low / hs[0].amt;
+  });
+  kept.sort((a, b) => a - b);
+  const median = kept.length ? (kept[(kept.length - 1) >> 1] + kept[kept.length >> 1]) / 2 : 1;
+  return { hs, metrics: { hops: hs.length, span_h: hs[hs.length - 1].hours, dwell_h: dwell / 36e5, dwell_hop: dwellHop, retained: hs[hs.length - 1].len, median_retention: median } };
+}
+const hrs = (h) => (h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} days`);
+function shapeSVG(s) {
+  let x = 0, y = 0;
+  const pts = [[0, 0]], segs = s.hs.map((h, i) => {
+    const r = Math.min(h.deg, 360) * Math.PI / 180, x0 = x, y0 = y;
+    x += h.len * Math.cos(r); y -= h.len * Math.sin(r); pts.push([x, y]);
+    return `<line x1="${x0}" y1="${y0}" x2="${x}" y2="${y}" stroke="currentColor" stroke-width="0.02"${h.mixed ? ' stroke-dasharray="0.05 0.04"' : ''}><title>#${i + 1} · no máximo ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)}</title></line>`
+      + `<text x="${(x0 + x) / 2}" y="${(y0 + y) / 2}" font-size="0.09">#${i + 1}</text>`;
+  });
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), m = 0.15;
+  const box = [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) - Math.min(...xs) + 2 * m, Math.max(...ys) - Math.min(...ys) + 2 * m];
+  return `<svg viewBox="${box.join(' ')}" width="100%" style="max-height:260px" role="img" aria-label="Trail shape">`
+    + `<polygon points="${pts.map((p) => p.join(',')).join(' ')}" fill="currentColor" fill-opacity="0.08" stroke="none"/>${segs.join('')}</svg>`
+    + `<ol class="small">${s.hs.map((h) => `<li>no máximo ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)} after the first hop${h.mixed ? ' · CoinJoin, left out of retention' : ''}</li>`).join('')}</ol>`
+    + `<table class="small"><tr><td>Hops</td><td>${s.metrics.hops}</td></tr><tr><td>Total span</td><td>${hrs(s.metrics.span_h)}</td></tr>`
+    + `<tr><td>Longest dwell</td><td>${hrs(s.metrics.dwell_h)}, before link #${s.metrics.dwell_hop}</td></tr>`
+    + `<tr><td>Retained at end</td><td>no máximo ${(s.metrics.retained * 100).toFixed(1)}%</td></tr><tr><td>Median per-hop retention</td><td>${(s.metrics.median_retention * 100).toFixed(1)}%</td></tr></table>`;
+}
 function tracePath(a, b) {
   let found = bfs(a, b, 'out'), how = 'forward';
   if (!found) { found = bfs(b, a, 'out'); how = 'backward'; }
@@ -1346,7 +1388,7 @@ function renderPath(nodes, edges, how) {
     else if (undated === edges.length) note += ' No link on this route has a date, so their order in time was not checked.';
     else note += ` ${undated} of the ${edges.length} links have no date; only the dated ones were checked against when the money arrived.`;
   }
-  const neck = bottleneck(edges, how), swapped = swaps(edges, how);
+  const neck = bottleneck(edges, how), swapped = swaps(edges, how), shaped = shape(edges, how);
   const steps = nodes.map((k, i) => {
     const a = graph.getNodeAttributes(k), n = a.d;
     let hop = '';
@@ -1373,12 +1415,14 @@ function renderPath(nodes, edges, how) {
     ${neck ? `<p class="small"><b>At most ${neck.amount.toLocaleString('en-US', { maximumSignificantDigits: 15 })} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}
     ${swapped.map((s) => `<p class="small"><b>Possible swap</b> after link #${s.hop}: ${esc(s.in)} came in and ${esc(s.out)} went out in the same transaction ${esc(s.tx)}. Inferred from that rule alone; the rate and the amounts exchanged are not known.</p>`).join('')}
     <ol class="path">${steps}</ol>
-    <div class="acts"><button class="btn sm" id="pCopy">Copy as text</button><button class="btn sm" id="pClear">Clear path</button>${GV.native && edges.some(([e]) => e && isUSD(graph.getEdgeAttributes(e)))
+    <div id="pShapeBox" hidden>${shaped ? shapeSVG(shaped) : ''}</div>
+    <div class="acts"><button class="btn sm" id="pCopy">Copy as text</button><button class="btn sm" id="pClear">Clear path</button>${shaped ? '<button class="btn sm" id="pShape" title="The trail as vectors: length is the most still on it, angle the time since the first hop">Shape</button>' : ''}${GV.native && edges.some(([e]) => e && isUSD(graph.getEdgeAttributes(e)))
       ? '<button class="btn sm" id="pBRL" title="USDT and USDC hops in reais at the BCB PTAX rate of each transaction\'s day">Value in BRL (PTAX)</button>' : ''}</div>
     <form class="quick" id="pSaveF"><input id="pName" placeholder="Name this trace, e.g. Victim to exchange" aria-label="Trace name"><button class="btn sm pri">Save trace</button></form>
     <p class="small" id="pSaved">Saved traces go into the case log and the chain-of-custody report.</p>`;
   D.classList.add('on'); D.scrollTop = 0;
   $('closeD').onclick = clearPath; $('pClear').onclick = clearPath;
+  if ($('pShape')) $('pShape').onclick = () => { $('pShapeBox').hidden = !$('pShapeBox').hidden; };
   if ($('pBRL')) $('pBRL').onclick = async () => { $('pBRL').disabled = true; await valueInBRL(edges); renderPath(nodes, edges, how); };
   $('pSaveF').onsubmit = (ev) => { ev.preventDefault(); saveTrace($('pName').value.trim(), nodes, edges, how); };
   $('pCopy').onclick = async (ev) => {

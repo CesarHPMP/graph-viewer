@@ -494,7 +494,7 @@ async function valueInBRL(edges) {
 function traceRecord(name, nodes, edges, how) {
   const prop = (ea, key, name) => ((ea.p || []).find((x) => x[2] === key || x[0] === name) || [])[1] || '';
   return {
-    name, direction: how, saved_at: new Date().toISOString(), graph: meta.label || '', bottleneck: bottleneck(edges, how), swaps: swaps(edges, how),
+    name, direction: how, saved_at: new Date().toISOString(), graph: meta.label || '', bottleneck: bottleneck(edges, how), swaps: swaps(edges, how), shape: shape(edges, how)?.metrics,
     hops: nodes.map((k, i) => {
       const d = graph.getNodeAttribute(k, 'd');
       const h = { value: d.label, label: d.notes || '', type: d.type };

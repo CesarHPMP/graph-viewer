@@ -793,6 +793,9 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 			w(`<p class="small"><b>No máximo %s %s</b> percorreram o caminho inteiro: a ligação #%d não leva mais. É um limite superior, não o valor movimentado.</p>`,
 				strings.Replace(strconv.FormatFloat(num(b["amount"]), 'f', -1, 64), ".", ",", 1), h(str(b["unit"])), int(num(b["hop"])))
 		}
+		if m, ok := e.Data["shape"].(map[string]any); ok {
+			shapeTable(w, m)
+		}
 		swaps, _ := e.Data["swaps"].([]any)
 		for _, x := range swaps {
 			s, _ := x.(map[string]any)
@@ -1070,6 +1073,31 @@ var kindsPT = map[string]string{
 	"crawl started": "coleta iniciada", "crawl loaded": "coleta carregada", "labels applied": "rótulos aplicados",
 	"rows pasted": "linhas coladas", "undo": "desfazer", "copied to clipboard": "copiado",
 	"audit log verified": "registro verificado",
+}
+
+// shapeTable prints a saved trace's shape metrics, each with its formula.
+func shapeTable(w func(string, ...any), m map[string]any) {
+	pct := func(k string) string {
+		return strings.Replace(strconv.FormatFloat(100*num(m[k]), 'f', 1, 64), ".", ",", 1) + "%"
+	}
+	hours := func(k string) string {
+		if hr := num(m[k]); hr >= 48 {
+			return strings.Replace(strconv.FormatFloat(hr/24, 'f', 1, 64), ".", ",", 1) + " dias"
+		}
+		return strings.Replace(strconv.FormatFloat(num(m[k]), 'f', 1, 64), ".", ",", 1) + " h"
+	}
+	n := int(num(m["hops"]))
+	w(`<table><tr><th>Medida</th><th>Valor</th><th>Fórmula</th><th>Leitura</th></tr>`)
+	for _, r := range [][4]string{
+		{"Saltos", strconv.Itoa(n), "número de ligações", fmt.Sprintf("O caminho tem %d ligações.", n)},
+		{"Duração total", hours("span_h"), "t(última) − t(primeira)", "Do primeiro ao último salto passaram " + hours("span_h") + "."},
+		{"Maior espera", hours("dwell_h"), "máx(tᵢ − tᵢ₋₁)", fmt.Sprintf("A maior pausa entre dois saltos foi de %s, antes da ligação #%d.", hours("dwell_h"), int(num(m["dwell_hop"])))},
+		{"Retido ao final", "no máximo " + pct("retained"), "mín(aᵢ) ÷ a₁, sem saltos de CoinJoin", "No máximo " + pct("retained") + " do valor da primeira ligação chegou ao fim."},
+		{"Retenção mediana por salto", pct("median_retention"), "mediana de mín(1, aᵢ ÷ aᵢ₋₁), sem CoinJoin", "Em um salto típico, seguiu no máximo " + pct("median_retention") + " do valor anterior."},
+	} {
+		w(`<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, r[0], r[1], h(r[2]), h(r[3]))
+	}
+	w(`</table>`)
 }
 
 var ptBlackEvent = map[string]string{"AddedBlackList": "incluído", "RemovedBlackList": "removido", "DestroyedBlackFunds": "fundos destruídos"}
