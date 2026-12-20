@@ -39,7 +39,7 @@ func TestResumeUnexpanded(t *testing.T) {
 	} {
 		t.Run(c.chain, func(t *testing.T) {
 			dir := t.TempDir()
-			os.Chdir(dir)
+			t.Chdir(dir) // back out before TempDir is removed, which Windows needs
 			base := []string{c.chain, "--rate-sleep", "0", "--hub-fanout-threshold", "50"}
 			if c.key != "" {
 				base = append(base, "--api-key", c.key)

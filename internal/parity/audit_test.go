@@ -31,7 +31,7 @@ func TestAuditLog(t *testing.T) {
 	for _, c := range []struct{ chain, seed string }{{"eth", mockchain.ESeed}, {"btc", mockchain.BSeed}} {
 		t.Run(c.chain, func(t *testing.T) {
 			dir := t.TempDir()
-			os.Chdir(dir)
+			t.Chdir(dir) // back out before TempDir is removed, which Windows needs
 			base := []string{c.chain, "--seed", c.seed, "--depth", "2", "--rate-sleep", "0"}
 			if c.chain == "eth" {
 				base = append(base, "--api-key", key)

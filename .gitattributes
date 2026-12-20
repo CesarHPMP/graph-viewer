@@ -1,0 +1,3 @@
+# Never convert line endings: test fixtures (some with CRLF, as Python
+# writes CSV) and hashed files must match byte for byte on Windows too.
+* -text

@@ -52,7 +52,7 @@ func TestMatchesPython(t *testing.T) {
 				b, _ := os.ReadFile(filepath.Join(td, f))
 				os.WriteFile(filepath.Join(dir, f), b, 0o644)
 			}
-			os.Chdir(dir)
+			t.Chdir(dir) // back out before TempDir is removed, which Windows needs
 			var out, errb bytes.Buffer
 			code := cli.Main("test", append([]string{chain}, args...), &out, &errb)
 			if code != 0 {
