@@ -919,12 +919,39 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	// 5-H. What exchanges answered, checked against the graph.
 	if len(replies) > 0 {
 		w(`<h2>5-H. Respostas de exchanges</h2>
-<p class="small">Transações informadas por exchanges em resposta a ofício, conferidas com o grafo: <b>confirmada</b> quando a transação está no grafo e toca o endereço informado; <b>contradiz o grafo</b> quando está no grafo mas não toca esse endereço; <b>fora do grafo</b> quando o grafo não a tem (listada também em 5-E). CPF e CNPJ mascarados.</p>
+<p class="small">Transações informadas por exchanges em resposta a ofício, conferidas com o grafo: <b>confirmada</b> quando a transação está no grafo e toca o endereço informado; <b>endereço não está nas ligações do grafo para essa transação</b> quando ela está no grafo sem esse endereço, o que pode só significar que a coleta não seguiu essa saída; <b>fora do grafo</b> quando o grafo não a tem (listada também em 5-E). CPF e CNPJ mascarados.</p>
 <table><tr><th>Arquivo</th><th>Transação</th><th>Endereço</th><th>Situação</th><th>Cliente</th></tr>`)
-		pt := map[string]string{"confirmed": "confirmada", "contradicting": "contradiz o grafo", "not_in_graph": "fora do grafo"}
-		for _, r := range replies {
+		pt := map[string]string{"confirmed": "confirmada", "other_address": "endereço não está nas ligações do grafo para essa transação", "not_in_graph": "fora do grafo"}
+		const shown = 100
+		for _, r := range replies[:min(len(replies), shown)] {
 			w(`<tr><td>%s</td><td class="hash">%s</td><td class="hash">%s</td><td>%s</td><td>%s</td></tr>`, h(r[0]), h(r[1]), h(r[2]), h(pt[r[3]]), h(r[4]))
 		}
+		w(`</table>`)
+		if len(replies) > shown {
+			w(`<p class="small">E mais %d no registro de auditoria.</p>`, len(replies)-shown)
+		}
+	}
+
+	// 5-I. Assets moved into state-held wallets, as the examiner recorded them.
+	first = true
+	for _, e := range es {
+		if e.Kind != "asset seized" {
+			continue
+		}
+		if first {
+			w(`<h2>5-I. Inventário de ativos apreendidos</h2>
+<p class="small">Registrados pelo examinador no visualizador. Valor em reais pela PTAX de venda do dia (apenas USDT e USDC). Os endereços ficam sob monitoramento no visualizador, que alerta qualquer movimentação.</p>
+<table><tr><th>Endereço</th><th>Ativo</th><th>Quantidade</th><th>Data</th><th>Bloco</th><th>Transação de entrada</th><th>Valor na data (PTAX)</th><th>Depositário</th></tr>`)
+			first = false
+		}
+		val := orDash(str(e.Data["brl"]))
+		if p := str(e.Data["ptax"]); p != "" {
+			val += " (" + p + ")"
+		}
+		w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td><td>%s</td><td>%s</td></tr>`, h(str(e.Data["address"])), h(str(e.Data["asset"])),
+			h(str(e.Data["amount"])), h(str(e.Data["date"])), h(orDash(str(e.Data["block"]))), h(orDash(str(e.Data["txid"]))), h(val), h(orDash(str(e.Data["depositary"]))))
+	}
+	if !first {
 		w(`</table>`)
 	}
 

@@ -574,7 +574,8 @@ function judgeFinding(k, verdict) {
 
 // An exchange's answer to a court order: each transaction it reports is
 // confirmed (in the graph, touching the address it names), contradicting (in
-// the graph, but not touching that address) or not in the graph, which the
+// the graph, but not touching that address, which may only mean the crawl
+// missed that output) or not in the graph, which the
 // report lists as an open lead. Client CPF/CNPJ is masked in labels.
 function checkExchangeReply(f) {
   if (!graph || !graph.order) { toast('Load the case graph first, then the exchange reply'); return; }
@@ -587,27 +588,50 @@ function checkExchangeReply(f) {
     }
   });
   const byValue = new Map(); graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
-  const fmtd = /\d{3}\.?\d{3}\.?\d{3}-?\d{2}|\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/g;
-  const words = { confirmed: 'confirmed', contradicting: 'contradicts the graph', not_in_graph: 'not in the graph (open lead)' };
-  const rows = [], count = { confirmed: 0, contradicting: 0, not_in_graph: 0 };
+  const fmtd = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g; // as in withMaskedIds
+  const words = { confirmed: 'confirmed', other_address: "address not on this tx's links in the graph", not_in_graph: 'not in the graph (open lead)' };
+  const rows = [], count = { confirmed: 0, other_address: 0, not_in_graph: 0 };
   for (const r of f.rows.slice(1)) {
     const tx = (r[f.map.hash] || '').trim(), addr = (r[f.map.id] || '').trim();
     if (!tx || !addr) continue;
     const touched = ends.get(norm(tx));
-    const status = !touched ? 'not_in_graph' : touched.has(addr.toLowerCase()) ? 'confirmed' : 'contradicting';
+    const status = !touched ? 'not_in_graph' : touched.has(addr.toLowerCase()) ? 'confirmed' : 'other_address';
     const client = f.map.label >= 0 ? (r[f.map.label] || '').trim() : '';
-    const masked = client.replace(fmtd, (m) => R.maskDoc(m, m.replace(/\D/g, '').length === 11 ? '1' : '2'));
+    const masked = client.replace(fmtd, (m) => R.maskDoc(m, m.length === 14 ? '1' : '2')).replace(/\b\d{9,14}\b/g, (m) => R.maskDoc(m));
     count[status]++; rows.push([tx, addr, status, masked]);
     const k = byValue.get(addr.toLowerCase());
     if (!k) continue;
     const d = JSON.parse(JSON.stringify(graph.getNodeAttribute(k, 'd')));
-    d.props.push(['Exchange reply', `${words[status]}: tx ${tx}${masked ? ' · client ' + masked : ''} (${f.name})`]);
-    if (client) d.props.push(['Exchange client (CPF/CNPJ completo)', client]);
+    const add = (p) => { if (!d.props.some((x) => x[0] === p[0] && x[1] === p[1])) d.props.push(p); }; // a re-import adds nothing twice
+    add(['Exchange reply', `${words[status]}: tx ${tx}${masked ? ' · client ' + masked : ''} (${f.name})`]);
+    if (client) add(['Exchange client (CPF/CNPJ completo)', client]);
     if (status === 'confirmed' && masked && !d.notes) d.notes = masked;
     editNode(k, d);
   }
   step('exchange reply', { file: f.name, ...count, rows });
-  toast(`Exchange reply: ${fmt(count.confirmed)} confirmed, ${fmt(count.contradicting)} contradicting, ${fmt(count.not_in_graph)} not in the graph`);
+  toast(`Exchange reply: ${fmt(count.confirmed)} confirmed, ${fmt(count.other_address)} on another address, ${fmt(count.not_in_graph)} not in the graph`);
+}
+
+// A seizure into a state-held wallet: logged for the report's inventory, with
+// the BRL value at the PTAX rate of its day for USDT and USDC, and the
+// address watched so any movement alerts.
+async function recordSeizure(k, s) {
+  if (blocked('record a seizure')) return;
+  if (!s.asset || !(+s.amount > 0) || !s.date) { toast('Give the asset, the amount and the date'); return; }
+  const d = graph.getNodeAttribute(k, 'd'), rec = { address: d.label, ...s, asset: s.asset.trim().toUpperCase() };
+  if (/^(USDT|USDC)$/.test(rec.asset) && !offline) {
+    try {
+      const x = (await GV.app.PTAX([s.date])).rates[0];
+      if (x) Object.assign(rec, { brl: (+s.amount * x.sell).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), ptax: `${x.sell.toFixed(4).replace('.', ',')} (boletim ${x.bulletin.slice(0, 19)})` });
+    } catch (e) { toast('PTAX lookup failed; recorded without the BRL value'); }
+  }
+  step('asset seized', rec);
+  let watchNote = '';
+  if (!isWatched(d.label)) { try { watchLoaded(await GV.app.WatchAdd(d.label, d.notes || 'apreensão')); } catch (e) { watchNote = `, but it can't be watched: ${e.message || e}`; } }
+  const nd = JSON.parse(JSON.stringify(d));
+  nd.props.push(['Seizure', `${rec.amount} ${rec.asset} on ${rec.date}${rec.brl ? ' (' + rec.brl + ')' : ''}, depositary ${rec.depositary || 'not given'}`]);
+  editNode(k, nd);
+  toast(watchNote ? 'Seizure recorded' + watchNote : 'Seizure recorded and the address is watched');
 }
 
 // ---------- offline mode ----------

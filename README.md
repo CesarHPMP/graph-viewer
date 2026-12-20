@@ -49,9 +49,14 @@ account, nothing uploaded anywhere.
   CSV with transaction, address and optionally client columns; choose
   "Exchange reply" in the import dialog) over the case graph. Each
   transaction is marked **confirmed** (in the graph, touching that
-  address), **contradicting** (in the graph, not touching it) or **not in the
-  graph**, which the report lists as an open lead (5-E). The report's 5-H
+  address), **address not on this tx's links in the graph** (which may only
+  mean the crawl didn't follow that output) or **not in the graph**, which the report lists as an open lead (5-E). The report's 5-H
   lists them all; client CPF/CNPJ is masked except in its own property.
+- **Seized assets**: on a state-held wallet, *Record a seizure* (asset,
+  amount, date, block, incoming transaction, depositary). The report's
+  "Inventário de ativos apreendidos" (5-I) lists each one, with the value in
+  reais at that day's PTAX for USDT and USDC, and the address is watched so
+  any movement alerts.
 - Build graphs by hand: add entities and links, label them and undo.
 - Exports to CSV, JSON, GraphML or a PNG image of the current view.
 - **Forensic audit trail**: every crawl and every step in the viewer is

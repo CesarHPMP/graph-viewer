@@ -1589,13 +1589,20 @@ function renderDetails(k, editing) {
     </details>
     ${GV.native ? `<details class="edit findbox"><summary>Attach evidence</summary>
       <p class="small">A file such as an exchange's reply is kept in the case log by its SHA-256, goes into case packages and is listed in the report. <b>Attachments can hold personal data</b> (names, ID numbers, home addresses): share them only as far as the case allows.</p>
-      <button class="btn sm" id="attachV">Choose file…</button></details>` : ''}
+      <button class="btn sm" id="attachV">Choose file…</button></details>
+    <details class="edit findbox"><summary>Record a seizure</summary>
+      <p class="small">For a state-held wallet: the report lists it in the inventory of seized assets, and the address is watched so any movement alerts.</p>
+      <form id="seizeF" class="grid2"><label>Asset <input name="asset" placeholder="USDT"></label><label>Amount <input name="amount" placeholder="1500.00"></label>
+      <label>Date <input name="date" type="date"></label><label>Block <input name="block"></label>
+      <label>Transaction into this wallet <input name="txid"></label><label>Depositary <input name="depositary" placeholder="who holds the keys"></label>
+      <button class="btn sm pri">Record</button></form></details>` : ''}
     ${n.bookmark >= 0 ? `<p class="small">Bookmarked in Maltego (colour ${n.bookmark})</p>` : ''}
     <h2>Incoming links · ${fmt(inc.length)}</h2>${inc.length ? neighborRows(inc) : '<p class="small">None</p>'}
     <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}`;
   D.classList.add('on'); D.scrollTop = 0;
   tagBox(k); mirrorBox(k, n.label);
   if ($('watchV')) $('watchV').onclick = () => toggleWatch(k);
+  if ($('seizeF')) $('seizeF').onsubmit = (ev) => { ev.preventDefault(); recordSeizure(k, Object.fromEntries(new FormData(ev.target))); };
   $('findF').querySelectorAll('button[data-v]').forEach((b) => { b.onclick = (ev) => { ev.preventDefault(); judgeFinding(k, b.dataset.v); }; });
   if ($('attachV')) $('attachV').onclick = async () => {
     if (blocked('attach evidence')) return;
