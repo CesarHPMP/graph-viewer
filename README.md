@@ -81,7 +81,8 @@ account, nothing uploaded anywhere.
   hold none of a given victim's funds.
 - **Tabs**: every graph you open (or *New graph*, or a finished crawl) gets
   its own tab, and *Add* merges into the open one. Tabs are kept between
-  sessions; switching a tab starts its undo history afresh. Closing a tab asks
+  sessions; switching a tab starts its undo history afresh and clears a
+  comparison, trace or focus left open on it. Closing a tab asks
   for a second click.
 - Build graphs by hand: add entities and links, label them and undo.
 - Exports to CSV, JSON, GraphML or a PNG image of the current view.

@@ -213,7 +213,7 @@ function merge(g, label, mode) {
   stopForce();
   ensureGraph();
   const replace = mode === 'replace' || graph.order === 0;
-  if (replace && graph.order && !restoring) { tabs[tabIdx] = tabSnapshot(); tabIdx = tabs.push(null) - 1; } // a new graph opens in a new tab
+  if (replace && graph.order && !restoring) { leaveTab(); tabIdx = tabs.push({ id: tabId() }) - 1; } // a new graph opens in a new tab
   if (replace) {
     graph.clear(); undoStack = []; $('undo').disabled = true; typeColors = new Map(); hiddenTypes = new Set();
     selected = selectedEdge = hovered = null; focusSet = null; flowSet = null; ptaxBRL.clear(); pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); flippedClusters = new Set(); homes.clear(); walletOf.clear(); wallets.clear(); closeDetails();
@@ -2192,19 +2192,20 @@ function idb() {
     r.onerror = () => rej(r.error);
   });
 }
-async function idbSet(v) {
+// Keys: 'current' holds the list of tabs; 'tab:<id>' holds each tab's graph.
+async function idbSet(v, key = 'current') {
   const db = await idb();
   return new Promise((res, rej) => {
     const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put(v, 'current');
+    if (v === undefined) tx.objectStore(STORE).delete(key); else tx.objectStore(STORE).put(v, key);
     tx.oncomplete = res;
     tx.onerror = () => rej(tx.error);
   });
 }
-async function idbGet() {
+async function idbGet(key = 'current') {
   const db = await idb();
   return new Promise((res, rej) => {
-    const r = db.transaction(STORE, 'readonly').objectStore(STORE).get('current');
+    const r = db.transaction(STORE, 'readonly').objectStore(STORE).get(key);
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   });
@@ -2216,15 +2217,21 @@ function scheduleSave() {
   saveT = setTimeout(async () => {
     if (!graph) return;
     if (fa2) { scheduleSave(); return; }
-    tabs[tabIdx] = tabSnapshot();
-    try { await idbSet({ tabs, active: tabIdx, saved: Date.now() }); $('saved').textContent = 'Saved'; } catch (e) { $('saved').textContent = ''; }
+    try { // only the open tab can have changed; the others were saved when left
+      await idbSet(tabSnapshot(), 'tab:' + tabs[tabIdx].id);
+      await idbSet({ ids: tabs.map((t) => t.id), active: tabIdx, saved: Date.now() });
+      $('saved').textContent = 'Saved';
+    } catch (e) { $('saved').textContent = ''; }
   }, 1500);
 }
 async function restore() {
   try {
     const w = await idbGet();
-    const saved = w && (w.tabs || [w]).filter((t) => t && t.g && t.g.n && t.g.n.length); // older versions kept one graph
-    if (saved && saved.length) {
+    const all = w && w.ids ? await Promise.all(w.ids.map((id) => idbGet('tab:' + id)))
+      : ((w && w.tabs) || [w]).map((t) => ({ ...t, id: tabId() })); // older versions kept every tab, or one graph, in 'current'
+    const saved = all.filter((t) => t && t.g && t.g.n && t.g.n.length);
+    if (!(w && w.ids) && !viewLocked) saved.forEach((t) => idbSet(t, 'tab:' + t.id).catch(() => {})); // moved to their own keys
+    if (saved.length) {
       tabs = saved; tabIdx = Math.min(w.active || 0, saved.length - 1);
       showTab(tabs[tabIdx], 'session restored');
       $('saved').textContent = 'Restored your last session';
@@ -2236,8 +2243,16 @@ async function restore() {
 
 // ---------- tabs: one graph each ----------
 // The open tab's graph is the live one; the others wait as saved snapshots.
-let tabs = [null], tabIdx = 0;
-const tabSnapshot = () => ({ label: meta.label, format: meta.format, g: compactJson() });
+const tabId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+let tabs = [{ id: tabId() }], tabIdx = 0;
+const tabSnapshot = () => ({ id: tabs[tabIdx].id, label: meta.label, format: meta.format, g: compactJson() });
+// Keep the tab being left, in memory and on disk. Its comparison marks, trace
+// and focus aren't part of the graph, so say they're gone.
+function leaveTab() {
+  tabs[tabIdx] = tabSnapshot();
+  if (!viewLocked) idbSet(tabs[tabIdx], 'tab:' + tabs[tabIdx].id).catch(() => {});
+  if (nodeChange.size || edgeChange.size || pathNodes || focusSet || flowSet) toast('The comparison, trace or focus on the tab you left was cleared');
+}
 function showTab(t, kind) {
   const g = t && t.g ? R.readJson(t.g) : { nodes: [], edges: [], types: {} };
   g.format = (t && t.format) || '';
@@ -2247,11 +2262,12 @@ function showTab(t, kind) {
 }
 function switchTab(i) {
   if (i === tabIdx) return;
-  tabs[tabIdx] = tabSnapshot(); tabIdx = i;
+  leaveTab(); tabIdx = i;
   showTab(tabs[i], 'tab switched'); scheduleSave();
 }
 function closeTab(i) {
-  if (tabs.length === 1) { tabs = [null]; showTab(null, 'tab closed'); scheduleSave(); return; }
+  idbSet(undefined, 'tab:' + tabs[i].id).catch(() => {});
+  if (tabs.length === 1) { tabs = [{ id: tabId() }]; showTab(null, 'tab closed'); scheduleSave(); return; }
   tabs.splice(i, 1);
   if (i < tabIdx) tabIdx--;
   else if (i === tabIdx) { tabIdx = Math.min(i, tabs.length - 1); showTab(tabs[tabIdx], 'tab closed'); }
@@ -2259,7 +2275,7 @@ function closeTab(i) {
 }
 function renderTabs() {
   $('tabs').innerHTML = tabs.map((t, i) => {
-    const label = (i === tabIdx ? meta.label : t && t.label) || 'New graph';
+    const label = (i === tabIdx ? meta.label : t.label) || 'New graph';
     return `<span class="tab${i === tabIdx ? ' on' : ''}"><button class="btn sm${i === tabIdx ? ' pri' : ''}" data-tab="${i}" title="${esc(label)}">${esc(label.slice(0, 24))}</button><button class="btn sm" data-close="${i}" title="Close this tab">×</button></span>`;
   }).join('');
 }
