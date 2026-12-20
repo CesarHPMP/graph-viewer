@@ -157,6 +157,7 @@ type Finding struct {
 	Delegation *Delegation    `json:"eip7702,omitempty"`
 	Blacklist  []BlackEvent   `json:"usdt_blacklist_history,omitempty"`
 	Activator  *Activator     `json:"tron_activator,omitempty"`
+	Unchecked  []string       `json:"inconclusive,omitempty"` // checks that failed: "freeze", "blacklist history"; never read as clean
 	Errors     []string       `json:"errors,omitempty"`
 }
 
@@ -528,6 +529,7 @@ func (r *runner) basic(f *Finding) {
 		}
 		if err := r.freezes(f); err != nil {
 			f.Errors = append(f.Errors, "freeze check: "+err.Error())
+			r.log.Errorf("  [!] freeze check inconclusive for %s: %v", f.Address, err)
 		}
 	}
 	if f.Chain == "eth" && !r.cfg.Skip["tags"] && !r.tagsRefused {
@@ -572,9 +574,24 @@ func (r *runner) btcBalance(f *Finding) error {
 func (r *runner) etherscan(params url.Values, v any) error {
 	params.Set("chainid", "1")
 	params.Set("apikey", r.cfg.EtherscanKey)
-	err := r.getJSON(EtherscanAPI+"?"+params.Encode(), nil, v)
-	r.pause()
-	return err
+	for attempt := 0; ; attempt++ {
+		body, code, err := r.get(EtherscanAPI+"?"+params.Encode(), nil)
+		r.pause()
+		if err != nil {
+			return err
+		}
+		if code != 200 {
+			return fmt.Errorf("HTTP %d", code)
+		}
+		// Over the free plan's calls per second Etherscan still answers 200, with a message.
+		if attempt < 4 && bytes.Contains(body, []byte("rate limit reached")) {
+			if err := crawl.Sleep(r.ctx, float64(1+attempt)); err != nil {
+				return err
+			}
+			continue
+		}
+		return json.Unmarshal(body, v)
+	}
 }
 
 func (r *runner) ethBalance(f *Finding) error {
@@ -1113,7 +1130,7 @@ func (r *runner) library(items []*Finding) {
 		return
 	}
 	if len(lib.Packs) == 0 {
-		r.log.Printf("[tags] the tag library is empty (run \"graph-viewer tags update\" to add GraphSense's public tags)")
+		r.log.Errorf("  [!] the tag library is empty, so it adds nothing to this run (Tags → Download GraphSense's tags in the app, or \"graph-viewer tags update\")")
 		return
 	}
 	r.lib = lib

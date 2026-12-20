@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,8 +59,12 @@ func (r *runner) blacklistHistory(f *Finding) ([]BlackEvent, error) {
 				total[e.Event]++
 			}
 		}
-		r.log.Printf("[osint] USDT blacklist events on %s: AddedBlackList %d, RemovedBlackList %d, DestroyedBlackFunds %d",
-			f.Chain, total["AddedBlackList"], total["RemovedBlackList"], total["DestroyedBlackFunds"])
+		if err != nil {
+			r.log.Errorf("  [!] USDT blacklist history on %s could not be read, so it is inconclusive for every address: %v", f.Chain, err)
+		} else {
+			r.log.Printf("[osint] USDT blacklist events on %s: AddedBlackList %d, RemovedBlackList %d, DestroyedBlackFunds %d",
+				f.Chain, total["AddedBlackList"], total["RemovedBlackList"], total["DestroyedBlackFunds"])
+		}
 		r.black[f.Chain], r.blackErr[f.Chain] = bl, err
 	}
 	return r.black[f.Chain][strings.ToLower(f.Address)], r.blackErr[f.Chain]
@@ -176,6 +181,9 @@ func hexInt(s string) int64 {
 
 // BlacklistText describes the history, like "added 2023-05-01, removed 2024-02-03".
 func (f *Finding) BlacklistText() string {
+	if slices.Contains(f.Unchecked, "blacklist history") {
+		return "inconclusive: the history could not be read"
+	}
 	var p []string
 	for _, e := range f.Blacklist {
 		s := map[string]string{"AddedBlackList": "added", "RemovedBlackList": "removed", "DestroyedBlackFunds": "funds destroyed"}[e.Event] + " " + e.Time[:10]

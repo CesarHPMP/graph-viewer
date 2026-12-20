@@ -73,3 +73,38 @@ func TestTronBlacklistHistory(t *testing.T) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
+
+// Etherscan's rate-limit answer is retried, and a check that still fails is
+// inconclusive, never clean.
+func TestFreezeCheckRateLimit(t *testing.T) {
+	limited, broken := 1, false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case broken || limited > 0:
+			limited--
+			w.Write([]byte(`{"status":"0","message":"NOTOK","result":"Max calls per sec rate limit reached (3/sec)"}`))
+		case r.URL.Query().Get("module") == "logs":
+			w.Write([]byte(`{"status":"0","message":"No records found","result":[]}`))
+		default:
+			w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x` + strings.Repeat("0", 64) + `"}`))
+		}
+	}))
+	defer srv.Close()
+	old := EtherscanAPI
+	EtherscanAPI = srv.URL
+	defer func() { EtherscanAPI = old }()
+	run := func() *Finding {
+		r := &runner{log: crawl.Log{Out: io.Discard, Err: io.Discard}, black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{},
+			ctx: context.Background(), hc: srv.Client(), cfg: Config{EtherscanKey: "k"}}
+		f := &Finding{Chain: "eth", Address: "0x" + strings.Repeat("1", 40)}
+		r.freezes(f)
+		return f
+	}
+	if f := run(); f.Unchecked != nil || f.FrozenAsOf == "" || f.FrozenList() != "" {
+		t.Fatalf("after one rate-limit answer: %+v", f)
+	}
+	broken = true
+	if f := run(); f.FrozenAsOf != "" || !strings.HasPrefix(f.FrozenList(), "inconclusive") || !strings.HasPrefix(f.BlacklistText(), "inconclusive") {
+		t.Fatalf("a failed check reads as %q / %q, checked at %q", f.FrozenList(), f.BlacklistText(), f.FrozenAsOf)
+	}
+}

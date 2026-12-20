@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +35,9 @@ const balanceOf = "70a08231"
 
 // FrozenList names the frozen tokens and what they hold, like "USDT 1200.50".
 func (f *Finding) FrozenList() string {
+	if slices.Contains(f.Unchecked, "freeze") {
+		return "inconclusive: the check failed"
+	}
 	var p []string
 	for _, z := range f.Frozen {
 		p = append(p, fmt.Sprintf("%s %.2f", z.Token, z.Balance))
@@ -60,11 +64,14 @@ func (r *runner) freezes(f *Finding) error {
 	}
 	word = strings.Repeat("0", 24) + word // the address as one ABI word
 	var history error
-	f.Blacklist, history = r.blacklistHistory(f)
-	f.FrozenAsOf = time.Now().UTC().Format(time.RFC3339)
+	if f.Blacklist, history = r.blacklistHistory(f); history != nil {
+		f.Unchecked = append(f.Unchecked, "blacklist history")
+	}
+	asOf := time.Now().UTC().Format(time.RFC3339)
 	for _, s := range freezable[f.Chain] {
 		frozen, err := call(s.contract, s.isFrozen+word)
 		if err != nil {
+			f.Unchecked = append(f.Unchecked, "freeze")
 			return errors.Join(fmt.Errorf("%s: %w", s.token, err), history)
 		}
 		if frozen.Sign() == 0 {
@@ -72,12 +79,14 @@ func (r *runner) freezes(f *Finding) error {
 		}
 		held, err := call(s.contract, balanceOf+word)
 		if err != nil {
+			f.Unchecked = append(f.Unchecked, "freeze")
 			return errors.Join(fmt.Errorf("%s balance: %w", s.token, err), history)
 		}
 		amount, _ := new(big.Float).Quo(new(big.Float).SetInt(held), big.NewFloat(1e6)).Float64()
 		f.Frozen = append(f.Frozen, Frozen{s.token, amount})
 		r.log.Errorf("  [!] FROZEN: %s %s at %s (%.2f held)", f.Chain, s.token, f.Address, amount)
 	}
+	f.FrozenAsOf = asOf // only a complete check has a read time
 	return history
 }
 
