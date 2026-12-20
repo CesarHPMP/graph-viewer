@@ -2167,7 +2167,7 @@ $('exportBtn').onclick = () => {
     }
     catch { b.textContent = 'Copy blocked'; }
   };
-  if (GV.native) showCaseLog();
+  if (GV.native) { showCaseLog(); quesitoForm(); }
   $('dExport').showModal();
 };
 $('expClose').onclick = (ev) => { ev.preventDefault(); $('dExport').close(); };

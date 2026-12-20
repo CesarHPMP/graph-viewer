@@ -19,10 +19,12 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -943,19 +945,64 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		}
 		if first {
 			w(`<h2>5-I. Inventário de ativos apreendidos</h2>
-<p class="small">Registrados pelo examinador no visualizador. Valor em reais pela PTAX de venda do dia (apenas USDT e USDC). Os endereços ficam sob monitoramento no visualizador, que alerta qualquer movimentação.</p>
-<table><tr><th>Endereço</th><th>Ativo</th><th>Quantidade</th><th>Data</th><th>Bloco</th><th>Transação de entrada</th><th>Valor na data (PTAX)</th><th>Depositário</th></tr>`)
+<p class="small">Registrados pelo examinador no visualizador. Valor em reais pela PTAX de venda do dia (apenas USDT e USDC). Endereços monitorados: o visualizador alerta qualquer movimentação.</p>
+<table><tr><th>Endereço</th><th>Ativo</th><th>Quantidade</th><th>Data</th><th>Bloco</th><th>Transação de entrada</th><th>Valor na data (PTAX)</th><th>Depositário</th><th>Monitorado</th></tr>`)
 			first = false
 		}
 		val := orDash(str(e.Data["brl"]))
 		if p := str(e.Data["ptax"]); p != "" {
 			val += " (" + p + ")"
 		}
-		w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td><td>%s</td><td>%s</td></tr>`, h(str(e.Data["address"])), h(str(e.Data["asset"])),
-			h(str(e.Data["amount"])), h(str(e.Data["date"])), h(orDash(str(e.Data["block"]))), h(orDash(str(e.Data["txid"]))), h(val), h(orDash(str(e.Data["depositary"]))))
+		tx := h(orDash(str(e.Data["txid"])))
+		if c := str(e.Data["txid_in_graph"]); c != "" {
+			tx += `<br><span class="small">` + h(map[string]string{"not in the graph": "fora do grafo", "touches this address": "no grafo, toca este endereço",
+				"in the graph, not touching this address": "no grafo, sem tocar este endereço: confira o hash"}[c]) + `</span>`
+		}
+		watched := "não"
+		if b, _ := e.Data["watched"].(bool); b {
+			watched = "sim"
+		}
+		w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(str(e.Data["address"])), h(str(e.Data["asset"])),
+			strings.Replace(strconv.FormatFloat(num(e.Data["amount"]), 'f', -1, 64), ".", ",", 1), h(str(e.Data["date"])), h(orDash(str(e.Data["block"]))), tx, h(val), h(orDash(str(e.Data["depositary"]))), watched)
 	}
 	if !first {
 		w(`</table>`)
+	}
+
+	// 5-J. The court's questions, answered in the examiner's own words.
+	quesitos := map[int]audit.Entry{}      // the last entry for each number
+	listed := func(v any, s string) bool { // whether a logged list of strings has s
+		l, _ := v.([]any)
+		return slices.ContainsFunc(l, func(x any) bool { return str(x) == s })
+	}
+	for _, e := range es {
+		if e.Kind == "quesito" {
+			quesitos[int(num(e.Data["number"]))] = e
+		}
+	}
+	if len(quesitos) > 0 {
+		w(`<h2>5-J. Quesitos</h2>
+<p class="small">Perguntas do juízo ou da autoridade requisitante, com a resposta escrita pelo examinador e os registros em que ela se apoia, identificados pela entrada e pelo hash no registro de auditoria. A ferramenta não redige conclusões.</p>`)
+		for _, n := range slices.Sorted(maps.Keys(quesitos)) {
+			e := quesitos[n]
+			w(`<h3>Quesito %d</h3><p><b>%s</b></p><p>Resposta do examinador: %s</p>`, n, h(str(e.Data["question"])), h(str(e.Data["answer"])))
+			var basis []string
+			for _, x := range es {
+				switch {
+				case x.Kind == "trace saved" && listed(e.Data["traces"], str(x.Data["name"])):
+					basis = append(basis, h(fmt.Sprintf("trilha “%s” (entrada %d, hash %s)", str(x.Data["name"]), x.Seq, x.Hash)))
+				case (x.Kind == "attachment" || strings.HasPrefix(x.Kind, "finding ")) && listed(e.Data["entities"], str(x.Data["entity"])):
+					what := "conclusão: " + str(x.Data["finding"])
+					if x.Kind == "attachment" {
+						what = "anexo " + str(x.Data["name"]) + ", SHA-256 " + str(x.Data["sha256"])
+					}
+					basis = append(basis, h(fmt.Sprintf("%s, %s (entrada %d, hash %s)", str(x.Data["entity"]), what, x.Seq, x.Hash)))
+				}
+			}
+			if len(basis) > 0 {
+				w(`<ul class="small"><li>%s</li></ul>`, strings.Join(basis, "</li><li>"))
+			}
+		}
 	}
 
 	// 6. Carimbos de tempo

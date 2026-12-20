@@ -63,6 +63,11 @@ account, nothing uploaded anywhere.
   "Inventário de ativos apreendidos" (5-I) lists each one, with the value in
   reais at that day's PTAX for USDT and USDC, and the address is watched so
   any movement alerts.
+- **Quesitos**: in Export, write each of the court's numbered questions with
+  your own answer and tick the saved traces and entities (findings,
+  attachments) it rests on. The report's 5-J lists them with those entries'
+  numbers and hashes. The tool never drafts an answer; writing the same
+  number again replaces it.
 - Build graphs by hand: add entities and links, label them and undo.
 - Exports to CSV, JSON, GraphML or a PNG image of the current view.
 - **Forensic audit trail**: every crawl and every step in the viewer is

@@ -577,16 +577,22 @@ function judgeFinding(k, verdict) {
 // the graph, but not touching that address, which may only mean the crawl
 // missed that output) or not in the graph, which the
 // report lists as an open lead. Client CPF/CNPJ is masked in labels.
-function checkExchangeReply(f) {
-  if (!graph || !graph.order) { toast('Load the case graph first, then the exchange reply'); return; }
-  const norm = (h) => String(h || '').trim().toLowerCase().replace(/^0x/, '');
-  const ends = new Map(); // transaction -> the labels of the entities its links touch
+// Each transaction in the graph -> the values (lower case) of the entities
+// its links touch. Hashes are matched without case or a 0x prefix.
+const normTx = (h) => String(h || '').trim().toLowerCase().replace(/^0x/, '');
+function txEnds() {
+  const ends = new Map();
   graph.forEachEdge((e, a, s, t) => {
     for (const h of Object.keys((a.tx && a.tx.rows) || {})) {
-      const set = ends.get(norm(h)) || new Set();
-      set.add(nodeLabel(s).toLowerCase()); set.add(nodeLabel(t).toLowerCase()); ends.set(norm(h), set);
+      const set = ends.get(normTx(h)) || new Set();
+      set.add(nodeLabel(s).toLowerCase()); set.add(nodeLabel(t).toLowerCase()); ends.set(normTx(h), set);
     }
   });
+  return ends;
+}
+function checkExchangeReply(f) {
+  if (!graph || !graph.order) { toast('Load the case graph first, then the exchange reply'); return; }
+  const ends = txEnds();
   const byValue = new Map(); graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
   const fmtd = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g; // as in withMaskedIds
   const words = { confirmed: 'confirmed', other_address: "address not on this tx's links in the graph", not_in_graph: 'not in the graph (open lead)' };
@@ -594,7 +600,7 @@ function checkExchangeReply(f) {
   for (const r of f.rows.slice(1)) {
     const tx = (r[f.map.hash] || '').trim(), addr = (r[f.map.id] || '').trim();
     if (!tx || !addr) continue;
-    const touched = ends.get(norm(tx));
+    const touched = ends.get(normTx(tx));
     const status = !touched ? 'not_in_graph' : touched.has(addr.toLowerCase()) ? 'confirmed' : 'other_address';
     const client = f.map.label >= 0 ? (r[f.map.label] || '').trim() : '';
     const masked = client.replace(fmtd, (m) => R.maskDoc(m, m.length === 14 ? '1' : '2')).replace(/\b\d{9,14}\b/g, (m) => R.maskDoc(m));
@@ -617,21 +623,50 @@ function checkExchangeReply(f) {
 // address watched so any movement alerts.
 async function recordSeizure(k, s) {
   if (blocked('record a seizure')) return;
-  if (!s.asset || !(+s.amount > 0) || !s.date) { toast('Give the asset, the amount and the date'); return; }
-  const d = graph.getNodeAttribute(k, 'd'), rec = { address: d.label, ...s, asset: s.asset.trim().toUpperCase() };
+  const amount = R.parseNumber(s.amount, s.amount.includes(',')); // 1.500,00 and 1500.00 alike
+  if (!s.asset || !(amount > 0) || !s.date) { toast('Give the asset, the amount and the date'); return; }
+  const d = graph.getNodeAttribute(k, 'd'), rec = { address: d.label, ...s, amount, asset: s.asset.trim().toUpperCase() };
+  const touched = s.txid && txEnds().get(normTx(s.txid)); // catches a mistyped transaction
+  if (s.txid) rec.txid_in_graph = !touched ? 'not in the graph' : touched.has(d.label.toLowerCase()) ? 'touches this address' : 'in the graph, not touching this address';
   if (/^(USDT|USDC)$/.test(rec.asset) && !offline) {
     try {
       const x = (await GV.app.PTAX([s.date])).rates[0];
-      if (x) Object.assign(rec, { brl: (+s.amount * x.sell).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), ptax: `${x.sell.toFixed(4).replace('.', ',')} (boletim ${x.bulletin.slice(0, 19)})` });
+      if (x) Object.assign(rec, { brl: (amount * x.sell).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), ptax: `${x.sell.toFixed(4).replace('.', ',')} (boletim ${x.bulletin.slice(0, 19)})` });
     } catch (e) { toast('PTAX lookup failed; recorded without the BRL value'); }
   }
-  step('asset seized', rec);
   let watchNote = '';
   if (!isWatched(d.label)) { try { watchLoaded(await GV.app.WatchAdd(d.label, d.notes || 'apreensão')); } catch (e) { watchNote = `, but it can't be watched: ${e.message || e}`; } }
+  step('asset seized', { ...rec, watched: isWatched(d.label) });
   const nd = JSON.parse(JSON.stringify(d));
   nd.props.push(['Seizure', `${rec.amount} ${rec.asset} on ${rec.date}${rec.brl ? ' (' + rec.brl + ')' : ''}, depositary ${rec.depositary || 'not given'}`]);
   editNode(k, nd);
   toast(watchNote ? 'Seizure recorded' + watchNote : 'Seizure recorded and the address is watched');
+}
+
+// Quesitos: the court's numbered questions, each with the examiner's own
+// answer and the saved traces and entities (their findings and attachments)
+// it rests on. Logged, so the report can list them with those entries'
+// hashes. Writing the same number again replaces that quesito.
+function quesitoForm() {
+  const ents = [];
+  graph.forEachNode((k, a) => { if (a.d.props.some((p) => p[0] === 'attachment' || p[0] === 'Examiner finding')) ents.push(a.d.label); });
+  const opts = [...savedTraces().map((t) => ['trace', t.name]), ...ents.map((v) => ['entity', v])];
+  const box = document.createElement('div'); box.className = 'exp';
+  box.innerHTML = `<div style="flex:1"><b>Quesitos</b><p class="small">The court's questions with your own answers, for the report. Link the saved traces and entities (with their findings and attachments) each answer rests on.</p>
+    <form id="qF" class="grid2"><label>Number <input name="number" type="number" min="1" value="1"></label><label>Question <input name="question"></label>
+    <label style="grid-column:1/-1">Your answer <textarea name="answer" rows="3"></textarea></label>
+    <div style="grid-column:1/-1">${opts.length ? opts.map(([t, v], i) => `<label class="small"><input type="checkbox" data-q="${i}"> ${t === 'trace' ? 'Trace' : 'Entity'}: ${esc(v)}</label>`).join('<br>') : '<p class="small">Save a trace, or confirm a finding or attach evidence on an entity, to link it here.</p>'}</div>
+    <button class="btn sm pri">Add to the report</button></form></div>`;
+  $('expList').append(box);
+  $('qF').onsubmit = (ev) => {
+    ev.preventDefault();
+    const f = Object.fromEntries(new FormData(ev.target)), picked = [...box.querySelectorAll('[data-q]:checked')].map((c) => opts[+c.dataset.q]);
+    if (!f.question.trim() || !f.answer.trim()) { toast('Write the question and your answer'); return; }
+    step('quesito', { number: +f.number, question: f.question.trim(), answer: f.answer.trim(),
+      traces: picked.filter((p) => p[0] === 'trace').map((p) => p[1]), entities: picked.filter((p) => p[0] === 'entity').map((p) => p[1]) });
+    toast(`Quesito ${f.number} logged for the report`);
+    ev.target.number.value = +f.number + 1; ev.target.question.value = ''; ev.target.answer.value = '';
+  };
 }
 
 // ---------- offline mode ----------
