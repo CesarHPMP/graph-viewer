@@ -45,6 +45,13 @@ account, nothing uploaded anywhere.
   dialog masks them in every entity's value, label and properties of the
   exported files, and logs the SHA-256 of the unmasked version; free text
   and attachments are not reviewed.
+- **Exchange replies**: import an exchange's answer to a court order (any
+  CSV with transaction, address and optionally client columns; choose
+  "Exchange reply" in the import dialog) over the case graph. Each
+  transaction is marked **confirmed** (in the graph, touching that
+  address), **contradicting** (in the graph, not touching it) or **not in the
+  graph**, which the report lists as an open lead (5-E). The report's 5-H
+  lists them all; client CPF/CNPJ is masked except in its own property.
 - Build graphs by hand: add entities and links, label them and undo.
 - Exports to CSV, JSON, GraphML or a PNG image of the current view.
 - **Forensic audit trail**: every crawl and every step in the viewer is
@@ -81,12 +88,16 @@ Debian/Ubuntu it's in the `libwebkit2gtk-4.1-0` package (Debian 12+, Ubuntu
 
 **Windows 10 or 11:** download `graph-viewer-<version>-windows-amd64.zip`,
 unzip it and run `graph-viewer.exe`. The window uses Microsoft Edge WebView2,
-which Windows already has. For crawls from a terminal (PowerShell or cmd) use
+which Windows 10 and 11 normally have; on Windows 10 LTSC or Windows Server
+install the free [Evergreen WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
+first. For crawls from a terminal (PowerShell or cmd) use
 `gv-crawl.exe`, since the app has no console. Data goes in
 `%USERPROFILE%\.graph-viewer`. Desktop alerts for watched addresses need
 `notify-send`, so on Windows use ntfy or Telegram instead. The binaries are
 not code-signed, so Windows SmartScreen may ask you to confirm the first run
-(More info → Run anyway).
+(More info → Run anyway). Files the app keeps private on Linux (mode 0600,
+such as the alert settings with a Telegram token) rely on Windows' own
+permissions there: your user folder is closed to other accounts by default.
 
 ## Crawling
 

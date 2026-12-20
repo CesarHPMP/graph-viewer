@@ -126,6 +126,9 @@ func isDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir
 // ShowInFolder opens the folder holding path (or the runs folder) in the
 // file manager.
 func (a *App) ShowInFolder(path string) error {
+	if goruntime.GOOS == "windows" && path != "" {
+		return exec.Command("explorer", "/select,"+path).Start() // the folder, with the file selected
+	}
 	dir := filepath.Dir(path)
 	if path == "" {
 		var err error

@@ -1768,6 +1768,7 @@ const KINDS = [
   ['entities', 'Entities (one per row)'],
   ['labels', 'Labels for entities (value → label)'],
   ['txlabels', 'Labels for transactions (hash → label)'],
+  ['exreply', 'Exchange reply to a court order (transaction → address, client)'],
   ['skip', 'Skip this file'],
 ];
 let pending = []; // [{name, kind:'csv'|'graph', buf?, rows?, map?}]
@@ -1853,6 +1854,7 @@ function mappingFields(f) {
   }
   if (m.kind === 'labels') return row('Value (address)', colSelect(f, 'id', h)) + row('Label', colSelect(f, 'label', h)) + row('Category', colSelect(f, 'cat', h, true));
   if (m.kind === 'txlabels') return row('Transaction hash', colSelect(f, 'hash', h)) + row('Label', colSelect(f, 'label', h));
+  if (m.kind === 'exreply') return row('Transaction hash', colSelect(f, 'hash', h)) + row('Address', colSelect(f, 'id', h)) + row('Client (name, CPF/CNPJ)', colSelect(f, 'label', h, true));
   return '';
 }
 function previewTable(rows) {
@@ -1900,7 +1902,8 @@ $('impGo').onclick = async (ev) => {
   $('dImport').close();
   const items = pending; pending = [];
   try {
-    const graphs = items.filter((f) => f.kind === 'graph'), csvs = items.filter((f) => f.kind === 'csv' && f.map.kind !== 'skip');
+    const graphs = items.filter((f) => f.kind === 'graph'), csvs = items.filter((f) => f.kind === 'csv' && !/^(skip|exreply)$/.test(f.map.kind));
+    const replies = items.filter((f) => f.kind === 'csv' && f.map.kind === 'exreply');
     let m = mode;
     for (const f of graphs) { const g = await parseFiles([{ name: f.name, buf: f.buf }], f.name); busy(''); merge(g, f.name, m); m = 'add'; }
     if (csvs.length) {
@@ -1917,6 +1920,7 @@ $('impGo').onclick = async (ev) => {
         toast(n ? `Labelled ${fmt(n)} entities or links` : 'No entity or transaction in the graph matched these labels');
       } else merge(g, csvs.map((f) => f.name).join(' + '), m);
     }
+    replies.forEach(checkExchangeReply);
   } catch (e) { fail(e); }
 };
 $('impFiles').onclick = (ev) => { ev.preventDefault(); $('file').click(); };

@@ -572,6 +572,44 @@ function judgeFinding(k, verdict) {
   renderDetails(k);
 }
 
+// An exchange's answer to a court order: each transaction it reports is
+// confirmed (in the graph, touching the address it names), contradicting (in
+// the graph, but not touching that address) or not in the graph, which the
+// report lists as an open lead. Client CPF/CNPJ is masked in labels.
+function checkExchangeReply(f) {
+  if (!graph || !graph.order) { toast('Load the case graph first, then the exchange reply'); return; }
+  const norm = (h) => String(h || '').trim().toLowerCase().replace(/^0x/, '');
+  const ends = new Map(); // transaction -> the labels of the entities its links touch
+  graph.forEachEdge((e, a, s, t) => {
+    for (const h of Object.keys((a.tx && a.tx.rows) || {})) {
+      const set = ends.get(norm(h)) || new Set();
+      set.add(nodeLabel(s).toLowerCase()); set.add(nodeLabel(t).toLowerCase()); ends.set(norm(h), set);
+    }
+  });
+  const byValue = new Map(); graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
+  const fmtd = /\d{3}\.?\d{3}\.?\d{3}-?\d{2}|\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/g;
+  const words = { confirmed: 'confirmed', contradicting: 'contradicts the graph', not_in_graph: 'not in the graph (open lead)' };
+  const rows = [], count = { confirmed: 0, contradicting: 0, not_in_graph: 0 };
+  for (const r of f.rows.slice(1)) {
+    const tx = (r[f.map.hash] || '').trim(), addr = (r[f.map.id] || '').trim();
+    if (!tx || !addr) continue;
+    const touched = ends.get(norm(tx));
+    const status = !touched ? 'not_in_graph' : touched.has(addr.toLowerCase()) ? 'confirmed' : 'contradicting';
+    const client = f.map.label >= 0 ? (r[f.map.label] || '').trim() : '';
+    const masked = client.replace(fmtd, (m) => R.maskDoc(m, m.replace(/\D/g, '').length === 11 ? '1' : '2'));
+    count[status]++; rows.push([tx, addr, status, masked]);
+    const k = byValue.get(addr.toLowerCase());
+    if (!k) continue;
+    const d = JSON.parse(JSON.stringify(graph.getNodeAttribute(k, 'd')));
+    d.props.push(['Exchange reply', `${words[status]}: tx ${tx}${masked ? ' · client ' + masked : ''} (${f.name})`]);
+    if (client) d.props.push(['Exchange client (CPF/CNPJ completo)', client]);
+    if (status === 'confirmed' && masked && !d.notes) d.notes = masked;
+    editNode(k, d);
+  }
+  step('exchange reply', { file: f.name, ...count, rows });
+  toast(`Exchange reply: ${fmt(count.confirmed)} confirmed, ${fmt(count.contradicting)} contradicting, ${fmt(count.not_in_graph)} not in the graph`);
+}
+
 // ---------- offline mode ----------
 // While offline the app contacts only this computer and the local network;
 // the Go side refuses everything else, whatever the page asks for.

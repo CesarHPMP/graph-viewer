@@ -34,6 +34,7 @@ func TestReport(t *testing.T) {
 		map[string]any{"value": "0xexch", "label": "Binance <deposit>"}}})
 	l.Attach("resposta.pdf", []byte("exchange reply"), map[string]any{"entity": "0xexch"})
 	l.Add("ptax lookup", map[string]any{"run_folder": "x", "days": 1, "rates": 1})
+	l.Add("exchange reply", map[string]any{"file": "resposta.csv", "rows": [][]string{{"0xh1", "0xseed", "confirmed", "ANA (***.456.789-**)"}, {"0xzz", "0xelse", "not_in_graph", ""}}})
 	l.Add("tags applied", map[string]any{"entities": 1, "values": []any{"0xtagged"}, "exchanges": []any{[]any{"0xnext", "binance"}}})
 	l.Add("finding rejected", map[string]any{"entity": "0xexch", "finding": "Binance deposit", "basis": "ofício 12/2026"})
 	l.Close(map[string]any{"status": "finished"})
@@ -42,7 +43,7 @@ func TestReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-C. Trilhas", "5-B. Conclusões", "Descartado:", "ofício 12/2026", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;", "≈ R$ 7,46 pela PTAX de venda 4,9710", "Valor em reais na data", "entrou WETH e saiu USDT na mesma transação <code>0xs1</code>", "No máximo 1,5 ETH</b> percorreram o caminho inteiro: a ligação #1"} {
+	for _, want := range []string{"ÍNTEGRO", "I – Reconhecimento", "X – Descarte", "0xabc", "api.etherscan.io", "IP &lt;1&gt;", r.Head, "concluída", "5-C. Trilhas", "5-B. Conclusões", "Descartado:", "ofício 12/2026", "Vítima até exchange", "→ 1.5 ETH · 01/12/2026 10:00:00.000", "0xh1 0xh2", "Binance &lt;deposit&gt;", "≈ R$ 7,46 pela PTAX de venda 4,9710", "Valor em reais na data", "5-H. Respostas de exchanges", "ANA (***.456.789-**)", "informado pela exchange (tx 0xzz), fora do grafo", "entrou WETH e saiu USDT na mesma transação <code>0xs1</code>", "No máximo 1,5 ETH</b> percorreram o caminho inteiro: a ligação #1"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("report lacks %q", want)
 		}

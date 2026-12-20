@@ -382,8 +382,8 @@
     const H = header.map(lc);
     const from = pick(H, ['from', 'source', 'src', 'from_address', 'sender', 'input', 'origem']);
     const to = pick(H, ['to', 'target', 'dst', 'to_address', 'recipient', 'receiver', 'output', 'destino']);
-    const id = pick(H, ['address', 'id', 'node', 'name', 'entity', 'value', 'tx_hash', 'hash', 'txid']);
-    const label = pick(H, ['label', 'tag', 'name_tag', 'note', 'notes', 'nome']);
+    const id = pick(H, ['address', 'endereco', 'endereço', 'wallet', 'carteira', 'id', 'node', 'name', 'entity', 'value', 'tx_hash', 'hash', 'txid']);
+    const label = pick(H, ['label', 'tag', 'name_tag', 'note', 'notes', 'nome', 'client', 'cliente', 'titular']);
     const m = {
       kind: 'links', from, to, id, label,
       value: pick(H, ['to_value_btc', 'value_eth', 'value_btc', 'value', 'amount', 'weight', 'valor']),

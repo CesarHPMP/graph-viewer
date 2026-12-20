@@ -852,7 +852,23 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	}
 
 	// 5-E. Where the crawl stopped short: leads still open.
-	if leads := openLeads(tables, direction); len(leads) > 0 {
+	// Transactions an exchange reported that the graph doesn't have are leads too.
+	leads, replies := openLeads(tables, direction), [][]string{}
+	for _, e := range es {
+		if e.Kind != "exchange reply" {
+			continue
+		}
+		rows, _ := e.Data["rows"].([]any)
+		for _, x := range rows {
+			if r, _ := x.([]any); len(r) == 4 {
+				replies = append(replies, []string{str(e.Data["file"]), str(r[0]), str(r[1]), str(r[2]), str(r[3])})
+				if str(r[2]) == "not_in_graph" {
+					leads = append(leads, []string{str(r[1]), "informado pela exchange (tx " + str(r[0]) + "), fora do grafo"})
+				}
+			}
+		}
+	}
+	if len(leads) > 0 {
 		const shown = 100
 		w(`<h2>5-E. Pendências da coleta</h2>
 <p class="small">%d endereços onde a coleta parou antes do fim. Ligações a partir deles não foram seguidas; uma nova coleta a partir deles pode completar o caminho.</p>
@@ -898,6 +914,18 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 			w(`<p class="small">Mais %d no arquivo de ligações da coleta.</p>`, len(tps)-shown)
 		}
 		w(`<p class="small"><b>Dados a solicitar à exchange, por endereço:</b> titular da conta (nome, CPF ou CNPJ) e dados cadastrais e de KYC; endereços de depósito atribuídos à conta; histórico de depósitos e saques, com hashes, valores e datas; contas bancárias e chaves PIX vinculadas; registros de acesso (IP, porta lógica, data e hora com fuso) e dispositivos usados.</p>`)
+	}
+
+	// 5-H. What exchanges answered, checked against the graph.
+	if len(replies) > 0 {
+		w(`<h2>5-H. Respostas de exchanges</h2>
+<p class="small">Transações informadas por exchanges em resposta a ofício, conferidas com o grafo: <b>confirmada</b> quando a transação está no grafo e toca o endereço informado; <b>contradiz o grafo</b> quando está no grafo mas não toca esse endereço; <b>fora do grafo</b> quando o grafo não a tem (listada também em 5-E). CPF e CNPJ mascarados.</p>
+<table><tr><th>Arquivo</th><th>Transação</th><th>Endereço</th><th>Situação</th><th>Cliente</th></tr>`)
+		pt := map[string]string{"confirmed": "confirmada", "contradicting": "contradiz o grafo", "not_in_graph": "fora do grafo"}
+		for _, r := range replies {
+			w(`<tr><td>%s</td><td class="hash">%s</td><td class="hash">%s</td><td>%s</td><td>%s</td></tr>`, h(r[0]), h(r[1]), h(r[2]), h(pt[r[3]]), h(r[4]))
+		}
+		w(`</table>`)
 	}
 
 	// 6. Carimbos de tempo
