@@ -2087,13 +2087,22 @@ const EXPORTS = {
 };
 // Picture of the view as it is on screen: every sigma layer drawn onto one canvas.
 // The WebGL layers are read right after a synchronous render, before the browser clears them.
+// Always light, whatever the theme on screen: the images go into printed reports.
 function snapshotPng() {
+  const root = document.documentElement, was = root.dataset.theme;
+  root.dataset.theme = 'light'; onTheme();
+  try { return lightPng(); } finally {
+    if (was) root.dataset.theme = was; else delete root.dataset.theme;
+    onTheme();
+  }
+}
+function lightPng() {
   renderer.refresh();
   const layers = [...$('sigma').querySelectorAll('canvas')].filter((c) => c.width && c.height);
   const W = layers[0].width, H = layers[0].height, out = document.createElement('canvas');
   out.width = W; out.height = H;
   const ctx = out.getContext('2d');
-  ctx.fillStyle = getComputedStyle(document.body).backgroundColor; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
   for (const c of layers) ctx.drawImage(c, 0, 0, W, H);
   ctx.font = `600 ${Math.round(12 * W / renderer.getDimensions().width)}px Manrope, system-ui, sans-serif`; ctx.fillStyle = T.label; ctx.globalAlpha = 0.7;
   ctx.fillText((meta.label || 'Graph') + ' · ' + new Date().toISOString().slice(0, 10), 12 * W / renderer.getDimensions().width, H - 12 * W / renderer.getDimensions().width);
