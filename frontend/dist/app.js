@@ -1258,18 +1258,21 @@ function bfs(a, b, dir) {
 // Wrapped coins are the same asset as the coin: wrapping is one to one.
 const asset = (unit) => ({ WETH: 'ETH', WTRX: 'TRX' })[unit] || unit;
 // The most that can have gone the whole way along a path: its smallest link,
-// when every link has an amount in one asset. A mixed route is not a flow.
+// when every link has an amount in one asset. A mixed route is not a flow,
+// and a fake token can carry a real coin's symbol.
 function bottleneck(edges, how) {
   if (how === 'mixed') return null;
   const as = edges.map(([e]) => (e ? graph.getEdgeAttributes(e) : {}));
-  if (!as.length || as.some((a) => !(a.amt > 0) || !a.unit || asset(a.unit) !== asset(as[0].unit))) return null;
+  if (!as.length || as.some((a) => isFake(a) || !(a.amt > 0) || !a.unit || asset(a.unit) !== asset(as[0].unit))) return null;
   const i = as.reduce((m, a, j) => (a.amt < as[m].amt ? j : m), 0);
   return { amount: as[i].amt, unit: asset(as[i].unit), hop: i + 1 };
 }
 // Inferred swaps along a path: an address that received one asset and sent
 // another in the same transaction. A lead, not proof of what was exchanged.
-function swaps(edges) {
+// On a mixed route a link may run against its arrow, so nothing is inferred.
+function swaps(edges, how) {
   const out = [];
+  if (how === 'mixed') return out;
   for (let i = 1; i < edges.length; i++) {
     const [a, b] = [edges[i - 1][0], edges[i][0]].map((e) => (e ? graph.getEdgeAttributes(e) : {}));
     if (!a.tx || !b.tx || !a.unit || !b.unit || asset(a.unit) === asset(b.unit)) continue;
@@ -1343,7 +1346,7 @@ function renderPath(nodes, edges, how) {
     else if (undated === edges.length) note += ' No link on this route has a date, so their order in time was not checked.';
     else note += ` ${undated} of the ${edges.length} links have no date; only the dated ones were checked against when the money arrived.`;
   }
-  const neck = bottleneck(edges, how), swapped = swaps(edges);
+  const neck = bottleneck(edges, how), swapped = swaps(edges, how);
   const steps = nodes.map((k, i) => {
     const a = graph.getNodeAttributes(k), n = a.d;
     let hop = '';
