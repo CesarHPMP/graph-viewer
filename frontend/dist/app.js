@@ -2233,6 +2233,15 @@ async function restore() {
 // ---------- crawler ----------
 let desktop = null, proc = null, lastRun = null;
 const store = { get: (k, d) => { try { return localStorage.getItem('gv.' + k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('gv.' + k, v); } catch {} } };
+// Theme: the system's, or dark or light as picked; the choice is remembered.
+function setTheme(t) {
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  store.set('theme', t);
+  $('themeBtn').textContent = { dark: 'Dark', light: 'Light' }[t] || 'Auto';
+  $('themeBtn').title = `Theme: ${t || 'follows the system'}. Click to switch.`;
+}
+setTheme(store.get('theme', ''));
+$('themeBtn').onclick = () => setTheme({ '': 'dark', dark: 'light' }[store.get('theme', '')] || '');
 function crawlArgs(dir) {
   const chain = $('cChain').value, A = [];
   const v = (id) => $(id).value.trim();

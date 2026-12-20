@@ -13,6 +13,8 @@ account, nothing uploaded anywhere.
   transaction. Each address gets its own time
   window after it received the funds. Hubs, contracts and change outputs are
   detected so the crawl doesn't explode.
+- **Theme**: the header button switches between Auto (follows the system), Dark
+  and Light, and the app remembers the choice.
 - **Trace to…**: the shortest money trail between two entities, hop by hop,
   with amounts and dates, numbered on the graph (#1, #2…). You can copy it as
   text for a report.
