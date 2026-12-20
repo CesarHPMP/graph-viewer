@@ -18,8 +18,12 @@ func TestActivator(t *testing.T) {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/TNew/transactions"):
-			w.Write([]byte(`{"data":[` + tx("TriggerSmartContract", busy) + `,` + tx("TransferContract", funder) + `]}`))
+		case strings.HasSuffix(r.URL.Path, "/TNew/transactions"), strings.HasSuffix(r.URL.Path, "/TTokenFirst/transactions"):
+			w.Write([]byte(`{"data":[` + tx("TransferContract", funder) + `]}`))
+		case strings.HasSuffix(r.URL.Path, "/TTokenFirst/transactions/trc20"):
+			w.Write([]byte(`{"data":[{"block_timestamp":1500000000000}]}`))
+		case strings.HasSuffix(r.URL.Path, "/TCallFirst/transactions"):
+			w.Write([]byte(`{"data":[` + tx("TriggerSmartContract", funder) + `]}`))
 		case strings.HasSuffix(r.URL.Path, "/TFromBusy/transactions"):
 			w.Write([]byte(`{"data":[` + tx("TransferContract", busy) + `]}`))
 		case strings.Contains(r.URL.Path, tron.FromHex(busy)):
@@ -36,6 +40,11 @@ func TestActivator(t *testing.T) {
 	f := &Finding{Address: "TNew"}
 	if err := r.activator(f); err != nil || f.Activator == nil || f.Activator.Address != tron.FromHex(funder) || f.Activator.Tx != "t-aa" {
 		t.Fatalf("got %+v, %v", f.Activator, err)
+	}
+	for _, a := range []string{"TTokenFirst", "TCallFirst"} {
+		if g := (&Finding{Address: a}); r.activator(g) != nil || g.Activator != nil {
+			t.Errorf("%s: a TRX sender named although a token transfer came first: %+v", a, g.Activator)
+		}
 	}
 	g := &Finding{Address: "TFromBusy"}
 	if r.activator(g); g.Activator != nil {
