@@ -99,6 +99,8 @@ dd{overflow-wrap:anywhere;white-space:pre-wrap}
 .btn:disabled{opacity:.45;cursor:default}
 .tools{position:absolute;left:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;z-index:3}
 .tools .btn{background:var(--bg);box-shadow:0 2px 10px rgb(0 0 0/.12)}
+.tools .btn.pri{background:var(--acc)}
+.tabs,.tab{display:flex;gap:2px}.tabs{gap:6px;flex-wrap:wrap}
 .modebar{position:absolute;left:50%;top:60px;transform:translateX(-50%);background:var(--acc);color:var(--acc-ink);border-radius:99px;padding:6px 8px 6px 16px;font-weight:600;font-size:14px;display:none;align-items:center;gap:10px;z-index:4;box-shadow:0 6px 20px rgb(0 0 0/.25)}
 .modebar.on{display:flex}
 .modebar button{border:0;background:rgb(0 0 0/.12);border-radius:99px;padding:4px 12px;font-weight:600;color:inherit}
@@ -260,7 +262,8 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
         <button class="btn sm edit" id="addEnt" title="Add entity (N)">+ Entity</button>
         <button class="btn sm edit" id="addLink" title="Add link (L)">+ Link</button>
         <button class="btn sm edit" id="undo" title="Undo (Ctrl+Z)">Undo</button>
-        <button class="btn sm edit" id="newGraph">New graph</button>
+        <button class="btn sm edit" id="newGraph" title="Start an empty graph in a new tab">New graph</button>
+        <span id="tabs" class="tabs" aria-label="Open graphs"></span>
       </div>
       <div class="modebar" id="modeBar"><span id="modeText"></span><button id="modeCancel">Cancel</button></div>
       <div class="toast" id="toast" role="status"></div>

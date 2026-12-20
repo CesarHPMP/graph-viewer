@@ -1157,7 +1157,7 @@ func ptICP(d string) string {
 var kindsPT = map[string]string{
 	"start": "início", "end": "fim", "request": "requisição", "response": "resposta",
 	"input": "arquivo de entrada", "output": "arquivo de saída", "out": "saída", "err": "mensagem",
-	"file opened": "arquivo aberto", "graph loaded": "grafo carregado", "session restored": "sessão restaurada",
+	"file opened": "arquivo aberto", "graph loaded": "grafo carregado", "session restored": "sessão restaurada", "tab switched": "aba trocada", "tab closed": "aba fechada",
 	"export": "exportação", "attachment": "anexo", "view only": "somente leitura", "trace path": "caminho traçado",
 	"crawl started": "coleta iniciada", "crawl loaded": "coleta carregada", "labels applied": "rótulos aplicados",
 	"rows pasted": "linhas coladas", "undo": "desfazer", "copied to clipboard": "copiado",

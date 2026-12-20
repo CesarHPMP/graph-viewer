@@ -79,6 +79,10 @@ account, nothing uploaded anywhere.
   unless you untick that; your own labels on an address don't count. The
   report's 5-K lists them. It counts paths, not money: a shared address may
   hold none of a given victim's funds.
+- **Tabs**: every graph you open (or *New graph*, or a finished crawl) gets
+  its own tab, and *Add* merges into the open one. Tabs are kept between
+  sessions; switching a tab starts its undo history afresh. Closing a tab asks
+  for a second click.
 - Build graphs by hand: add entities and links, label them and undo.
 - Exports to CSV, JSON, GraphML or a PNG image of the current view.
 - **Forensic audit trail**: every crawl and every step in the viewer is

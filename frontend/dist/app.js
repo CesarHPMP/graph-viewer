@@ -198,7 +198,7 @@ function setViewOnly(on, locked) {
   if (graph && selected && graph.hasNode(selected)) renderDetails(selected); else if (graph && selectedEdge && graph.hasEdge(selectedEdge)) renderEdgeDetails(selectedEdge);
   if (was !== on && !locked) step('view only', { on });
 }
-let restoring = false;
+let restoring = ''; // the case-log kind while a saved graph is put back
 function step(kind, data) { if (GV.native) GV.app.LogStep(kind, data || {}).catch(() => {}); }
 async function sha256Hex(data) {
   try {
@@ -213,6 +213,7 @@ function merge(g, label, mode) {
   stopForce();
   ensureGraph();
   const replace = mode === 'replace' || graph.order === 0;
+  if (replace && graph.order && !restoring) { tabs[tabIdx] = tabSnapshot(); tabIdx = tabs.push(null) - 1; } // a new graph opens in a new tab
   if (replace) {
     graph.clear(); undoStack = []; $('undo').disabled = true; typeColors = new Map(); hiddenTypes = new Set();
     selected = selectedEdge = hovered = null; focusSet = null; flowSet = null; ptaxBRL.clear(); pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); flippedClusters = new Set(); homes.clear(); walletOf.clear(); wallets.clear(); closeDetails();
@@ -277,7 +278,8 @@ function merge(g, label, mode) {
     if (mode === 'compare') edgeChange.set(added, 'new');
   }
   const nl = applyLabels(g.labels || [], g.txLabels || []);
-  step(restoring ? 'session restored' : 'graph loaded', {
+  renderTabs();
+  step(restoring || 'graph loaded', {
     source: label || '', format: g.format || '', mode: replace ? 'replace' : mode,
     entities_read: g.nodes.length, links_read: (g.edges || []).length, labels_applied: nl || 0,
     entities_now: graph.order, links_now: graph.size,
@@ -1495,14 +1497,6 @@ $('addLink').onclick = () => {
 };
 $('newGraph').onclick = () => {
   if (blocked('start a new graph')) return;
-  const b = $('newGraph');
-  // The first click only arms the button, so a graph isn't cleared by accident.
-  if (graph && graph.order && b.dataset.armed !== '1') {
-    b.dataset.armed = '1'; b.textContent = 'Click again to clear';
-    setTimeout(() => { b.dataset.armed = ''; b.textContent = 'New graph'; }, 3000);
-    return;
-  }
-  b.dataset.armed = ''; b.textContent = 'New graph';
   merge({ nodes: [], edges: [], types: {}, format: '' }, 'New graph', 'replace');
   $('empty').style.display = 'none';
   setTimeout(() => $('addEnt').click(), 60);
@@ -2213,22 +2207,59 @@ function scheduleSave() {
   saveT = setTimeout(async () => {
     if (!graph) return;
     if (fa2) { scheduleSave(); return; }
-    try { await idbSet({ label: meta.label, format: meta.format, saved: Date.now(), g: compactJson() }); $('saved').textContent = 'Saved'; } catch (e) { $('saved').textContent = ''; }
+    tabs[tabIdx] = tabSnapshot();
+    try { await idbSet({ tabs, active: tabIdx, saved: Date.now() }); $('saved').textContent = 'Saved'; } catch (e) { $('saved').textContent = ''; }
   }, 1500);
 }
 async function restore() {
   try {
     const w = await idbGet();
-    if (w && w.g && w.g.n && w.g.n.length) {
-      const g = R.readJson(w.g); g.format = w.format;
-      restoring = true; try { merge(g, w.label, 'replace'); } finally { restoring = false; }
-      stopForce(); setLayoutButton('');
+    const saved = w && (w.tabs || [w]).filter((t) => t && t.g && t.g.n && t.g.n.length); // older versions kept one graph
+    if (saved && saved.length) {
+      tabs = saved; tabIdx = Math.min(w.active || 0, saved.length - 1);
+      showTab(tabs[tabIdx], 'session restored');
       $('saved').textContent = 'Restored your last session';
       return true;
     }
   } catch (e) { console.warn(e); }
   return false;
 }
+
+// ---------- tabs: one graph each ----------
+// The open tab's graph is the live one; the others wait as saved snapshots.
+let tabs = [null], tabIdx = 0;
+const tabSnapshot = () => ({ label: meta.label, format: meta.format, g: compactJson() });
+function showTab(t, kind) {
+  const g = t && t.g ? R.readJson(t.g) : { nodes: [], edges: [], types: {} };
+  g.format = (t && t.format) || '';
+  restoring = kind; try { merge(g, (t && t.label) || 'New graph', 'replace'); } finally { restoring = ''; }
+  stopForce(); setLayoutButton('');
+  $('empty').style.display = graph.order ? 'none' : '';
+}
+function switchTab(i) {
+  if (i === tabIdx) return;
+  tabs[tabIdx] = tabSnapshot(); tabIdx = i;
+  showTab(tabs[i], 'tab switched'); scheduleSave();
+}
+function closeTab(i) {
+  if (tabs.length === 1) { tabs = [null]; showTab(null, 'tab closed'); scheduleSave(); return; }
+  tabs.splice(i, 1);
+  if (i < tabIdx) tabIdx--;
+  else if (i === tabIdx) { tabIdx = Math.min(i, tabs.length - 1); showTab(tabs[tabIdx], 'tab closed'); }
+  renderTabs(); scheduleSave();
+}
+function renderTabs() {
+  $('tabs').innerHTML = tabs.map((t, i) => {
+    const label = (i === tabIdx ? meta.label : t && t.label) || 'New graph';
+    return `<span class="tab${i === tabIdx ? ' on' : ''}"><button class="btn sm${i === tabIdx ? ' pri' : ''}" data-tab="${i}" title="${esc(label)}">${esc(label.slice(0, 24))}</button><button class="btn sm" data-close="${i}" title="Close this tab">×</button></span>`;
+  }).join('');
+}
+$('tabs').onclick = (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  if (b.dataset.tab) switchTab(+b.dataset.tab);
+  else if (b.dataset.close && b.dataset.armed) closeTab(+b.dataset.close);
+  else if (b.dataset.close) { b.dataset.armed = '1'; b.textContent = 'Close?'; setTimeout(() => { b.dataset.armed = ''; b.textContent = '×'; }, 3000); }
+};
 
 // ---------- crawler ----------
 let desktop = null, proc = null, lastRun = null;
