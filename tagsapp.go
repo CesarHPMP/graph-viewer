@@ -147,6 +147,25 @@ func (a *App) TagsUpdate() (TagsInfo, error) {
 	return a.TagsStatus()
 }
 
+// TagsOpenSanctions downloads OpenSanctions' crypto wallet lists into the
+// library, on the user's request only (their licence is non-commercial).
+func (a *App) TagsOpenSanctions() (TagsInfo, error) {
+	if err := a.writable(); err != nil {
+		return TagsInfo{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	ps, err := tags.UpdateOpenSanctions(ctx, tags.DefaultDir(), nil, time.Now().UTC())
+	libraryChanged()
+	for _, p := range ps {
+		a.LogStep("tag library updated", map[string]any{"source": "OpenSanctions", "title": p.Title, "file": p.File, "sha256": p.SHA256, "tags": p.Tags, "licence": tags.OpenSanctionsLicence})
+	}
+	if err != nil {
+		return TagsInfo{}, err
+	}
+	return a.TagsStatus()
+}
+
 // TagsImport adds a TagPack someone gave you to the library.
 func (a *App) TagsImport(name, content string) (tags.Pack, error) {
 	if err := a.writable(); err != nil {

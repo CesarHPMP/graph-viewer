@@ -302,6 +302,22 @@ $('tUpdate').onclick = async (ev) => {
   catch (e) { $('tLog').textContent += 'Failed: ' + (e.message || e) + '\n'; b.textContent = 'Download GraphSense\'s public tags'; }
   b.disabled = false;
 };
+// OpenSanctions' licence allows non-commercial use only: the user is told
+// before downloading, and the lists are never bundled.
+$('tOS').onclick = async (ev) => {
+  ev.preventDefault();
+  if (offline) { toast('Offline: go online to download the lists'); return; }
+  const b = ev.currentTarget;
+  if (!b.dataset.armed) {
+    b.dataset.armed = '1'; b.textContent = 'Non-commercial use only: download?';
+    $('tLog').style.display = ''; $('tLog').textContent = 'OpenSanctions data is licensed CC BY-NC 4.0: non-commercial use only (opensanctions.org/licensing). A listed address is a lead to confirm with the publisher.\n';
+    return;
+  }
+  b.dataset.armed = ''; b.disabled = true; b.textContent = 'Downloading…';
+  try { tagStatus(await GV.app.TagsOpenSanctions()); await localChecks(); b.textContent = 'Downloaded'; $('tLog').textContent += 'Done.\n'; }
+  catch (e) { $('tLog').textContent += 'Failed: ' + (e.message || e) + '\n'; b.textContent = 'Download OpenSanctions crypto lists'; }
+  b.disabled = false;
+};
 $('tImport').onclick = (ev) => { ev.preventDefault(); $('tFile').click(); };
 $('tFile').onchange = async () => {
   const files = [...$('tFile').files]; $('tFile').value = '';

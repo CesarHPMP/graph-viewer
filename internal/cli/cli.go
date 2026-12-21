@@ -328,6 +328,7 @@ func Tags(prog string, args []string, stdout, stderr io.Writer) int {
 	}
 	usage := func() int {
 		fmt.Fprintf(stderr, `usage: %[1]s tags update            download GraphSense's public TagPacks (MIT) into the library
+       %[1]s tags opensanctions     download OpenSanctions' crypto wallet lists (CC BY-NC 4.0: non-commercial use only)
        %[1]s tags list              list the packs in the library
        %[1]s tags lookup ADDRESS... show who each address belongs to, by which pack and source
        %[1]s tags import FILE...    add TagPack YAML files (yours or a colleague's)
@@ -347,6 +348,17 @@ TagPack format, so files written by the app can be shared or contributed.
 		defer stop()
 		if _, err := tags.Update(ctx, dir, nil, func(f string, a ...any) { fmt.Fprintf(stdout, f+"\n", a...) }); err != nil {
 			fmt.Fprintf(stderr, "tags update: %v\n", err)
+			return 1
+		}
+		return 0
+	case "opensanctions":
+		fmt.Fprintln(stdout, tags.OpenSanctionsLicence)
+		ps, err := tags.UpdateOpenSanctions(context.Background(), dir, nil, time.Now().UTC())
+		for _, p := range ps {
+			fmt.Fprintf(stdout, "%6d  %s  sha256 %s\n", p.Tags, p.File, p.SHA256)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "tags opensanctions: %v\n", err)
 			return 1
 		}
 		return 0

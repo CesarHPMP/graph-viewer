@@ -398,12 +398,10 @@ type Manifest struct {
 	TotalTags int               `json:"total_tags"`
 }
 
-// Update downloads GraphSense's public packs into dir/graphsense, pinned to
-// the repository's current commit, and writes manifest.json. logf reports
-// progress.
-func Update(ctx context.Context, dir string, rt http.RoundTripper, logf func(string, ...any)) (*Manifest, error) {
+// downloader returns a GET with the shared retries, for public files.
+func downloader(ctx context.Context, rt http.RoundTripper) func(string) ([]byte, error) {
 	hc := &http.Client{Timeout: 120 * time.Second, Transport: rt}
-	get := func(url string) ([]byte, error) {
+	return func(url string) ([]byte, error) {
 		b, status, err := crawl.Fetch(ctx, hc, func() (*http.Request, error) {
 			req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 			if err == nil {
@@ -416,6 +414,13 @@ func Update(ctx context.Context, dir string, rt http.RoundTripper, logf func(str
 		}
 		return b, err
 	}
+}
+
+// Update downloads GraphSense's public packs into dir/graphsense, pinned to
+// the repository's current commit, and writes manifest.json. logf reports
+// progress.
+func Update(ctx context.Context, dir string, rt http.RoundTripper, logf func(string, ...any)) (*Manifest, error) {
+	get := downloader(ctx, rt)
 	var commit struct {
 		SHA string `json:"sha"`
 	}

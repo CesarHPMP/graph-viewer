@@ -30,6 +30,7 @@ The app reads these services. It keeps each raw response as evidence with its SH
 | [GraphSense TagPacks](https://github.com/graphsense/graphsense-tagpacks) (MIT) | Public address tags |
 | [CryptoLabel](https://cryptolabel.io) | Free known-owner labels |
 | [OFAC Specially Designated Nationals list](https://sanctionslistservice.ofac.treas.gov/api/publicationpreview/exports/sdn.xml) (U.S. Treasury, Office of Foreign Assets Control) | Sanctioned addresses |
+| [OpenSanctions](https://www.opensanctions.org/licensing/) crypto wallet datasets [il_mod_crypto](https://www.opensanctions.org/datasets/il_mod_crypto/) and [us_fbi_lazarus_crypto](https://www.opensanctions.org/datasets/us_fbi_lazarus_crypto/), **CC BY-NC 4.0 (non-commercial use only)**, downloaded by the user, never bundled | Listed wallets, as leads |
 | [Chainabuse](https://www.chainabuse.com) | Scam reports |
 | [ninjastic.space](https://ninjastic.space) (BitcoinTalk archive), [Hacker News Search by Algolia](https://hn.algolia.com/api), [Reddit](https://www.reddit.com/dev/api/), [GitHub code search](https://docs.github.com/rest/search), [Brave Search API](https://brave.com/search/api/), [Tavily](https://tavily.com) | Public mentions of addresses and transactions |
 | [LayerZero Scan](https://layerzeroscan.com), [Wormholescan](https://wormholescan.io), [Across](https://across.to), [Circle CCTP (Iris API)](https://developers.circle.com/stablecoins/cctp-apis), [deBridge](https://debridge.finance) | Following funds across bridges |

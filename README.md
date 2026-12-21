@@ -352,6 +352,7 @@ is sent anywhere.
 ```bash
 graph-viewer tags update             # GraphSense's public packs (MIT): ~500,000 tagged addresses
 graph-viewer tags lookup 34xp4vRoCGJym3xR7yCVPFHoCNxv4Twseo
+graph-viewer tags opensanctions      # crypto wallet lists, CC BY-NC 4.0: non-commercial use only
 graph-viewer tags import colleague.yaml
 graph-viewer tags list               # every pack with its SHA-256
 ```
@@ -362,6 +363,16 @@ graph-viewer tags list               # every pack with its SHA-256
   `SANCTIONED` with the list's date and SHA-256, and every match goes into the
   case log. The **Tags** button downloads GraphSense's packs and imports tag
   files from colleagues.
+- **OpenSanctions crypto lists (opt-in).** **Tags → Download OpenSanctions
+  crypto lists** (or `graph-viewer tags opensanctions`) adds the wallets on
+  Israel's NBCTF orders and the FBI's Lazarus Group list, as republished by
+  [OpenSanctions](https://www.opensanctions.org), to the library. Each one is
+  labelled "Listado por <publisher> em <order date> (<order number>)",
+  with the order's end date if it ended, and goes into the report as a lead to
+  confirm with the publisher. OpenSanctions licenses this data **CC BY-NC 4.0:
+  non-commercial use only**, so it is never shipped with the app; you download
+  it yourself, and the app says so before downloading. Wallets known only by
+  an exchange account number can't be matched and are counted in the pack.
   An entity's panel lists every tag for it with its pack, source, confidence
   and date.
 - **Your own tags:** label entities, then **Save your labels as a tag file**
