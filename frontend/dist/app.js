@@ -1414,15 +1414,63 @@ function flowFrom(k, timed) {
 // from a only after its last link towards b is left out.
 function connects(a, b) {
   const [fromA] = flowFrom(a, true).times, [, toB] = flowFrom(b, true).times;
-  const nodes = new Set(), edges = new Set();
+  const nodes = new Set(), edges = new Set(), links = new Set();
   for (const [u, t] of fromA) {
     graph.forEachOutEdge(u, (e, x, s, v) => {
       const m = toB.has(v) && linkShown(x) && !hiddenNodes.has(v) ? leave(x, t) : undefined;
       if (m === undefined || m > toB.get(v)) return;
-      nodes.add(u).add(v).add(walletOf.get(u) || u).add(walletOf.get(v) || v); edges.add(e).add(x.pdup || e);
+      nodes.add(u).add(v).add(walletOf.get(u) || u).add(walletOf.get(v) || v); edges.add(e).add(x.pdup || e); links.add(e);
     });
   }
-  return { from: a, to: b, timed: true, nodes, edges };
+  return { from: a, to: b, timed: true, nodes, edges, links };
+}
+// The most that can have gone from a to b over every route at once: max flow
+// on a time-expanded network. Each address has a copy per time money moved
+// there, money waits at an address for free, and each transaction carries
+// its own amount. Undated transactions may happen at any time and bank lines
+// any time that Brasília day, which only raises the bound. One real asset
+// only, as for the per-path bound.
+function maxFlow(a, b, links) {
+  const as = [...links].map((e) => graph.getEdgeAttributes(e));
+  if (!as.length || as.some((x) => isFake(x) || !(x.amt > 0) || !x.unit || asset(x.unit) !== asset(as[0].unit))) return null;
+  const arcs = [], times = new Map();
+  let undated = 0;
+  const at = (k, t) => { (times.get(k) || times.set(k, new Set([-Infinity, Infinity])).get(k)).add(t); return k + '@' + t; };
+  for (const e of links) {
+    const x = graph.getEdgeAttributes(e);
+    for (const [, v, d] of x.tx ? Object.values(x.tx.rows) : [[, x.amt, x.t0]]) {
+      const m = typeof d === 'number' ? d : parseTime(d), day = 864e5;
+      if (isNaN(m)) undated++;
+      const [out, into] = isNaN(m) ? [Infinity, -Infinity] : x.dayOnly ? [m + day + 3 * 36e5 - 1, m] : [m, m];
+      arcs.push([at(graph.source(e), out), at(graph.target(e), into), +v]);
+    }
+  }
+  for (const [k, ts] of times) {
+    const l = [...ts].sort((p, q) => p - q);
+    for (let i = 1; i < l.length; i++) arcs.push([k + '@' + l[i - 1], k + '@' + l[i], Infinity]);
+  }
+  for (const m of wallets.get(a) || [a]) arcs.push(['source', m + '@-Infinity', Infinity]);
+  for (const m of wallets.get(b) || [b]) arcs.push([m + '@Infinity', 'sink', Infinity]);
+  return { amount: maxFlowValue(arcs, 'source', 'sink'), unit: asset(as[0].unit), undated, transactions: arcs.length };
+}
+// Edmonds–Karp: shortest augmenting paths until none is left.
+function maxFlowValue(arcs, S, T) {
+  const to = [], cap = [], adj = new Map();
+  for (const [u, v, w] of arcs) {
+    for (const [p, q, c] of [[u, v, w], [v, u, 0]]) { (adj.get(p) || adj.set(p, []).get(p)).push(to.length); to.push(q); cap.push(c); }
+  }
+  for (let flow = 0; ;) {
+    const via = new Map([[S, -1]]), q = [S];
+    for (let i = 0; i < q.length && !via.has(T); i++) {
+      for (const j of adj.get(q[i]) || []) if (cap[j] > 1e-12 && !via.has(to[j])) { via.set(to[j], j); q.push(to[j]); }
+    }
+    if (!via.has(T)) return flow;
+    let f = Infinity;
+    for (let v = T; v !== S; v = to[via.get(v) ^ 1]) f = Math.min(f, cap[via.get(v)]);
+    if (f === Infinity) return f;
+    for (let v = T; v !== S; v = to[via.get(v) ^ 1]) { cap[via.get(v)] -= f; cap[via.get(v) ^ 1] += f; }
+    flow += f;
+  }
 }
 // Chokepoints of that subgraph: entities without which b is no longer reached
 // from a in time order (Trace to searched again, skipping one). A collapsed
@@ -1431,17 +1479,22 @@ function chokepoints(a, b, c) {
   const ids = new Set([...c.nodes].map((k) => walletOf.get(k) || k));
   ids.delete(walletOf.get(a) || a); ids.delete(walletOf.get(b) || b);
   if (ids.size > 500) return null;
-  return [...ids].filter((x) => !reach(a, 'out', new Set([x, ...(wallets.get(x) || [])])).prev.has(b));
+  // Every time-ordered route from a to b is in the subgraph, so the search stays in it.
+  const without = (x) => ({ has: (k) => k === x || walletOf.get(k) === x || !c.nodes.has(k) });
+  return [...ids].filter((x) => !reach(a, 'out', without(x)).prev.has(b));
 }
 const linksHidden = () => graph.filterEdges((e, x) => !linkShown(x)).length;
 // The routes view on the Trace to panel: grey out what doesn't connect the
 // two ends, and list the chokepoints. Esc or Clear path ends it.
 function showRoutes(a, b) {
   flowSet = connects(a, b); refresh();
-  const ch = chokepoints(a, b, flowSet), name = (k) => `<span title="${esc(nodeLabel(k))}">${esc(shorten(nodeLabel(k)))}</span>`;
+  const ch = chokepoints(a, b, flowSet), mf = maxFlow(a, b, flowSet.links), name = (k) => `<span title="${esc(nodeLabel(k))}">${esc(shorten(nodeLabel(k)))}</span>`;
   step('routes between', { from: nodeLabel(a), to: nodeLabel(b), entities: flowSet.nodes.size, links: flowSet.edges.size,
-    chokepoints: ch ? ch.map(nodeLabel) : 'subgraph too big', links_hidden_by_filters: linksHidden() });
+    chokepoints: ch ? ch.map(nodeLabel) : 'subgraph too big', links_hidden_by_filters: linksHidden(),
+    ...(mf && { max_flow: { amount: mf.amount, unit: mf.unit, undated_transactions: mf.undated } }) });
   $('pRoutes').innerHTML = `<p class="small"><b>Showing only what connects ${name(a)} to ${name(b)}</b> in time order: ${fmt(flowSet.nodes.size)} entities, ${fmt(flowSet.edges.size)} links. Esc clears it.</p>`
+    + (mf ? `<p class="small"><b>At most ${R.roundUp(mf.amount)} ${esc(mf.unit)}</b> can have gone from one end to the other over the transactions in the crawled graph, by all these routes together. That is an upper bound, not what moved.`
+      + (mf.undated ? ` ${fmt(mf.undated)} undated transaction(s) were allowed at any time.` : '') + '</p>' : '')
     + (!ch ? '<p class="small">Too many entities to test for chokepoints (over 500).</p>'
       : ch.length ? `<p class="small">Every time-ordered route found in the crawled graph from ${name(a)} to ${name(b)} passes through:</p>`
         + ch.map((k) => `<div class="row nw small" style="justify-content:space-between;align-items:center">${name(k)}${GV.native ? `<span><button class="btn sm" data-watch="${esc(k)}">Watch</button></span>` : ''}</div>`).join('')

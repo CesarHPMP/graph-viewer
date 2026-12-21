@@ -1201,6 +1201,10 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 		}
 		w(`<p class="small">De <code>%s</code> até <code>%s</code> (entrada %s; %d entidades e %d ligações conectam os dois; %d ligações ocultas por filtros): %s</p>`,
 			h(str(e.Data["from"])), h(str(e.Data["to"])), f.ref[e.Hash], int(num(e.Data["entities"])), int(num(e.Data["links"])), int(num(e.Data["links_hidden_by_filters"])), text)
+		if m, ok := e.Data["max_flow"].(map[string]any); ok {
+			w(`<p class="small"><b>No máximo %s %s</b> podem ter ido de <code>%s</code> a <code>%s</code> pelas transações do grafo coletado, somando todos os caminhos em ordem temporal. É um limite superior, não o valor movimentado; %d transação(ões) sem data foram admitidas em qualquer momento.</p>`,
+				strings.Replace(strconv.FormatFloat(num(m["amount"]), 'f', -1, 64), ".", ",", 1), h(str(m["unit"])), h(str(e.Data["from"])), h(str(e.Data["to"])), int(num(m["undated_transactions"])))
+		}
 	}
 	if len(routes) > 20 {
 		w(`<p class="small">E mais %d análises anteriores no registro (seção 7).</p>`, len(routes)-20)

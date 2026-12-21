@@ -162,7 +162,8 @@ func TestReportCaseChain(t *testing.T) {
 	l2.Add("start", map[string]any{"session": "viewer", "host": "pc-two", "previous_segment": "s1", "previous_final_hash": h1, "previous_closed": true})
 	l2.Add("trace withdrawn", map[string]any{"trace": t1, "name": "Dup"})
 	l2.Add("quesito", map[string]any{"number": 1, "question": "Q", "answer": "A", "traces": []string{t2}})
-	l2.Add("routes between", map[string]any{"from": "0xa", "to": "0xb", "entities": 4, "links": 3, "chokepoints": []string{"0xmid"}, "links_hidden_by_filters": 2})
+	l2.Add("routes between", map[string]any{"from": "0xa", "to": "0xb", "entities": 4, "links": 3, "chokepoints": []string{"0xmid"}, "links_hidden_by_filters": 2,
+		"max_flow": map[string]any{"amount": 2.5, "unit": "ETH", "undated_transactions": 1}})
 	page, r, err := Build(context.Background(), dir, Case{}, false, "test") // the second session is still open
 	if err != nil || !r.OK() || r.Entries != 8 {
 		t.Fatalf("chain: %v %+v, %d entries", err, r.Problems, r.Entries)
@@ -178,6 +179,9 @@ func TestReportCaseChain(t *testing.T) {
 	}
 	if !strings.Contains(page, "(entrada 2.4; 4 entidades e 3 ligações conectam os dois; 2 ligações ocultas por filtros): todos os caminhos em ordem temporal encontrados no grafo coletado passam por <code>0xmid</code>") || !strings.Contains(page, "não expandido pela coleta") {
 		t.Error("chokepoints: want the structural wording and the caveat")
+	}
+	if !strings.Contains(page, "<b>No máximo 2,5 ETH</b> podem ter ido de <code>0xa</code> a <code>0xb</code> pelas transações do grafo coletado") || !strings.Contains(page, "1 transação(ões) sem data") {
+		t.Error("max flow: want the upper-bound wording and the undated count")
 	}
 	es, _ := audit.ReadEntries(filepath.Join(dir, "s1", audit.FileName))
 	if !strings.Contains(page, "<td>"+fmtTime(es[0].Time)+" — não encerrado</td>") || !strings.Contains(page, "pc-one") || !strings.Contains(page, "pc-two") {

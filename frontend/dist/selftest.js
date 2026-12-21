@@ -134,6 +134,16 @@
     csv('from,to\nA,Y\nY,B\nA,Z\nZ,B\n', 'diamond.csv'); await wait(300);
     c = connects(key('A'), key('B'));
     check('parallel undated routes kept, no chokepoint', lab(c.nodes) === 'A,B,Y,Z' && !chokepoints(key('A'), key('B'), c).length, lab(c.nodes));
+    // All routes at once: parallel routes add up; a second link dated before
+    // the first carries nothing; of a link's two transactions only the later counts.
+    const flowOf = () => maxFlow(key('A'), key('B'), new Set(graph.edges())).amount;
+    csv('from,to,value_eth\nA,Y,2\nY,B,2\nA,Z,3\nZ,B,3\n', 'flow-parallel.csv'); await wait(300);
+    check('max flow adds parallel routes', flowOf() === 5, flowOf());
+    csv('from,to,value_eth,timestamp,tx_hash\nA,P,5,2024-01-02T00:00:00Z,f1\nP,B,5,2024-01-01T00:00:00Z,f2\n', 'flow-order.csv'); await wait(300);
+    check('max flow keeps time order', flowOf() === 0, flowOf());
+    csv('from,to,value_eth,timestamp,tx_hash\nA,M,5,2024-01-02T00:00:00Z,g1\nM,B,4,2024-01-01T00:00:00Z,g2\nM,B,3,2024-01-03T00:00:00Z,g3\n', 'flow-multi.csv'); await wait(300);
+    check('max flow uses each transaction by its time', flowOf() === 3, flowOf());
+    csv('from,to\nA,Y\nY,B\nA,Z\nZ,B\n', 'diamond.csv'); await wait(300);
     tracePath(key('A'), key('B')); await wait(200); $('pAll').click(); await wait(200);
     check('routes view says it is on', flowSet?.to && /Esc clears it/.test($('pRoutes').textContent));
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

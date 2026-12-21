@@ -33,7 +33,11 @@ account, nothing uploaded anywhere.
   and lists the chokepoints: entities every such route found in the crawled
   graph passes through (each tested by searching again without it). A crawl
   that didn't expand an address could open another route, and the report
-  (5-L) says so. Esc clears it.
+  (5-L) says so. In one real asset it also gives the most that can have gone
+  from one end to the other by all those routes together: a max flow over the
+  transactions in time order (each address waits for free, each transaction
+  carries its own amount, undated ones count at any time). Like the per-path
+  figure, it is an upper bound, not what moved. Esc clears it.
 - **Value in BRL (PTAX)** on a traced path gives each USDT or USDC hop its
   value in reais: every transaction times the Banco Central's PTAX selling
   rate for its day in Brasília (the last bulletin before it on weekends and
