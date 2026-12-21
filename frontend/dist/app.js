@@ -25,6 +25,8 @@ let linkShown = () => true;
 const isFake = (a) => /NOT THE OFFICIAL/i.test(a.unit) || !!(a.tx && a.tx.poison);
 const day = (t) => new Date(t).toISOString().slice(0, 10);
 const minByUnit = new Map(); // unit -> the amount filter's minimum for links in it
+let filtersOn = 0, railOn = '', railLast = 'filters'; // active filters; the open side panel and the last one
+let findFlag = '', findSet = null; // Findings panel: the chosen flag; entities left bright on the graph
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
 const pathLabels = new Map(); // trace link -> "#3 · 2024-02-15 UTC · 1.2 BTC"
@@ -309,7 +311,7 @@ function merge(g, label, mode) {
     placeNear(added);
     if (added.length) startForce(Math.min(8000, 1500 + graph.order));
   }
-  $('empty').style.display = graph.order ? 'none' : '';
+  $('empty').hidden = !!graph.order;
   busy('');
   if (mode === 'compare' && !replace) toast(changeSummary());
   else if (!replace) toast(`Added ${fmt(added.length)} new entities${nl ? `, labelled ${fmt(nl)}` : ''}`);
@@ -538,11 +540,11 @@ function restyle() {
 
 function stats() {
   const types = typeInfo.size;
-  $('stats').innerHTML = graph && graph.order
-    ? `<b>${esc(meta.label)}</b> · ${fmt(graph.order)} entities · ${fmt(graph.size)} links · ${types} type${types === 1 ? '' : 's'}`
-    : 'Empty graph: add entities, import a CSV or run a crawler';
   const shown = graph ? graph.order - hiddenNodes.size - walletOf.size + wallets.size : 0; // a wallet counts once
-  $('legend').textContent = (meta.format || '') + (graph && shown < graph.order ? ` · showing ${fmt(shown)} of ${fmt(graph.order)} entities` : '');
+  $('stats').innerHTML = graph && graph.order
+    ? `${shown < graph.order ? `drawing ${fmt(shown)} of ` : ''}${fmt(graph.order)} entities · ${fmt(graph.size)} links · ${types} type${types === 1 ? '' : 's'}`
+    : 'Empty graph: add entities, import a CSV or run a crawler';
+  $('stats').title = meta.format || '';
 }
 
 // ---------- positions ----------
@@ -633,7 +635,7 @@ function nodeReducer(k, a) {
     else { r.color = T.dim; r.label = ''; r.zIndex = 0; }
     return r;
   }
-  if (flowSet && !flowSet.nodes.has(k)) { r.color = T.dim; r.label = ''; r.zIndex = 0; return r; }
+  if ((flowSet && !flowSet.nodes.has(k)) || (findSet && !findSet.has(k))) { r.color = T.dim; r.label = ''; r.zIndex = 0; return r; }
   if (!view.labels) r.label = '';
   if (k === linkFrom) { r.highlighted = true; r.forceLabel = true; r.color = T.acc; r.label = a.label; return r; }
   if (!focusSet && labelSet && r.label) { if (labelSet.has(k)) r.forceLabel = true; else r.label = ''; }
@@ -661,6 +663,7 @@ function edgeReducer(k, a) {
     return { ...a, color: T.dim, label: '' };
   }
   if (flowSet && !flowSet.edges.has(k)) return { ...a, color: T.dim, label: '' };
+  if (findSet && !findSet.has(graph.source(k)) && !findSet.has(graph.target(k))) return { ...a, color: T.dim, label: '' };
   if (k === selectedEdge) return { ...a, color: T.edgeSel, size: 3, zIndex: 2, label: a.dlabel === 'link' ? '' : a.dlabel };
   if (a.pdup) return { ...a, hidden: true };
   const lab = a.pn ? a.plabel : a.dlabel === 'link' ? '' : a.dlabel;
@@ -828,6 +831,7 @@ function applyFilters(again) {
   const dayStart = (t) => Date.parse(day(t));
   const dates = !isNaN(flow.t0) && ((!isNaN(day0) && day0 > dayStart(flow.t0)) || (!isNaN(day1) && day1 < dayStart(flow.t1) + 864e5));
   const noFake = $('noFake').checked;
+  filtersOn = [hiddenTypes.size, notes, leaves, minDeg, anyMin, dates, noFake && !$('noFakeL').hidden, $('walletAll').checked].filter(Boolean).length;
   if (anyMin || dates || noFake) {
     const ok = (a) => !(noFake && isFake(a)) && (isNaN(a.amt) || a.amt >= minOf(a)) && (!dates || isNaN(a.t0) || ((isNaN(day1) || a.t0 < day1) && (isNaN(day0) || a.t1 >= day0)));
     linkShown = ok;
@@ -873,7 +877,7 @@ function applyFilters(again) {
   if (sig !== walletSig && again !== true) { walletSig = sig; groupParallel(); applyFilters(true); return; }
   if (selected && hiddenNodes.has(selected)) { selected = null; closeDetails(); }
   if (flowSet) flowSet = graph.hasNode(flowSet.from) ? flowFrom(flowSet.from, flowSet.timed) : null; // follow the filters
-  setFocus(); stats();
+  setFocus(); stats(); filterChip(); renderFindings();
 }
 ['onlyNotes', 'hideLeaves', 'noFake', 'dFrom', 'dTo', 'bundleAuto', 'changes'].forEach((id) => $(id).addEventListener('change', applyFilters));
 $('walletAll').addEventListener('change', () => { flippedClusters.clear(); applyFilters(); });
@@ -1166,7 +1170,7 @@ function addEntity({ type, value, notes }) {
   if (!meta.label) meta.label = 'New graph';
   pushUndo('Add entity', () => graph.hasNode(k) && graph.dropNode(k));
   step('add entity', { value, type: type || 'Address', notes: notes || '' });
-  $('empty').style.display = 'none';
+  $('empty').hidden = true;
   restyle(); select(k, false); scheduleSave();
   return k;
 }
@@ -1353,17 +1357,17 @@ function shapeSVG(s) {
   const pts = [[0, 0]], segs = s.hs.map((h, i) => {
     const r = Math.min(h.deg, 360) * Math.PI / 180, x0 = x, y0 = y;
     x += h.len * Math.cos(r); y -= h.len * Math.sin(r); pts.push([x, y]);
-    return `<line x1="${x0}" y1="${y0}" x2="${x}" y2="${y}" stroke="currentColor" stroke-width="0.02"${h.mixed ? ' stroke-dasharray="0.05 0.04"' : ''}><title>#${i + 1} · no máximo ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)}</title></line>`
-      + `<text x="${(x0 + x) / 2}" y="${(y0 + y) / 2}" font-size="0.09">#${i + 1}</text>`;
+    return `<line x1="${x0}" y1="${y0}" x2="${x}" y2="${y}" stroke="currentColor" stroke-width="0.02"${h.mixed ? ' stroke-dasharray="0.05 0.04"' : ''}><title>#${i + 1} · at most ${(h.len * 100).toFixed(1)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)}</title></line>`
+      + `<text x="${(x0 + x) / 2 + 0.09 * Math.sin(r)}" y="${(y0 + y) / 2 + 0.09 * Math.cos(r) + 0.04}" font-size="0.11" fill="currentColor">#${i + 1}</text>`; // beside the hop's middle
   });
   const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), m = 0.15;
   const box = [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) - Math.min(...xs) + 2 * m, Math.max(...ys) - Math.min(...ys) + 2 * m];
-  return `<svg viewBox="${box.join(' ')}" width="100%" style="max-height:260px" role="img" aria-label="Trail shape">`
-    + `<polygon points="${pts.map((p) => p.join(',')).join(' ')}" fill="currentColor" fill-opacity="0.08" stroke="none"/>${segs.join('')}</svg>`
-    + `<ol class="small">${s.hs.map((h) => `<li>no máximo ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)} after the first hop${h.mixed ? ' · CoinJoin, left out of the median retention' : ''}</li>`).join('')}</ol>`
+  const dot = ([cx, cy], fill) => `<circle cx="${cx}" cy="${cy}" r="0.04" fill="${fill}" stroke="currentColor" stroke-width="0.02"/>`;
+  return `<h2>Trail shape · ● start · ○ end</h2><svg viewBox="${box.join(' ')}" width="100%" style="max-height:160px" role="img" aria-label="Trail shape">${segs.join('')}${dot(pts[0], 'currentColor')}${dot(pts[pts.length - 1], 'none')}</svg>`
+    + `<ol class="small">${s.hs.map((h) => `<li>at most ${(h.len * 100).toFixed(1)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)} after the first hop${h.mixed ? ' · CoinJoin, left out of the median retention' : ''}</li>`).join('')}</ol>`
     + `<table class="small"><tr><td>Hops</td><td>${s.metrics.hops}</td></tr><tr><td>Total span</td><td>${hrs(s.metrics.span_h)}</td></tr>`
     + `<tr><td>Longest dwell</td><td>${hrs(s.metrics.dwell_h)}, before link #${s.metrics.dwell_hop}</td></tr>`
-    + `<tr><td>Retained at end</td><td>no máximo ${(s.metrics.retained * 100).toFixed(1)}%</td></tr><tr><td>Median per-hop retention</td><td>${s.metrics.median_retention === null ? '—' : (s.metrics.median_retention * 100).toFixed(1) + '%'}</td></tr></table>`;
+    + `<tr><td>Retained at end</td><td>at most ${(s.metrics.retained * 100).toFixed(1)}%</td></tr><tr><td>Median per-hop retention</td><td>${s.metrics.median_retention === null ? '—' : (s.metrics.median_retention * 100).toFixed(1) + '%'}</td></tr></table>`;
 }
 function tracePath(a, b) {
   let found = bfs(a, b, 'out'), how = 'forward';
@@ -1442,7 +1446,7 @@ function renderPath(nodes, edges, how) {
       const undatedTx = ea.times && !ea.dayOnly && isFinite(moved) && !ea.times.includes(moved);
       const when = undatedTx ? 'an undated transaction' : !isFinite(t) ? '' : ea.dayOnly ? brazilDay(t) : day(t);
       const date = when && !String(lab).includes(when) ? (undatedTx ? 'undated' : when + (ea.dayOnly ? ' (Brasília)' : ' UTC')) : '';
-      pathLabels.set(e, [`#${i + 1}`, date, lab].filter(Boolean).join(' · '));
+      pathLabels.set(e, [`#${i + 1}`, lab, date].filter(Boolean).join(' · ')); // the amount first: a long label is cut at its end
       const b = ptaxBRL.get(e);
       const brl = b ? ` · ≈ ${b.brl}${b.missing ? ` (${b.missing} undated not valued)` : ''}` : '';
       hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}${esc(brl)}</div>`;
@@ -1454,7 +1458,7 @@ function renderPath(nodes, edges, how) {
   D.innerHTML = `
     <div class="dhead"><span class="pill">Path · ${fmt(hops)} ${hops === 1 ? 'hop' : 'hops'}</span><button class="x" id="closeD" aria-label="Close path">×</button></div>
     <p class="small">${note}</p>
-    ${neck ? `<p class="small"><b>At most ${neck.amount.toLocaleString('en-US', { maximumSignificantDigits: 15 })} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}
+    ${neck ? `<p class="small"><b>At most ${R.roundUp(neck.amount)} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}
     ${swapped.map((s) => `<p class="small"><b>Possible swap</b> after link #${s.hop}: ${esc(s.in)} came in and ${esc(s.out)} went out in the same transaction ${esc(s.tx)}. Inferred from that rule alone; the rate and the amounts exchanged are not known.</p>`).join('')}
     <ol class="path">${steps}</ol>
     <div id="pShapeBox" hidden>${shaped ? shapeSVG(shaped) : ''}</div>
@@ -1529,7 +1533,7 @@ $('addLink').onclick = () => {
 $('newGraph').onclick = () => {
   if (blocked('start a new graph')) return;
   merge({ nodes: [], edges: [], types: {}, format: '' }, 'New graph', 'replace');
-  $('empty').style.display = 'none';
+  $('empty').hidden = true;
   setTimeout(() => $('addEnt').click(), 60);
 };
 
@@ -1631,31 +1635,32 @@ function renderDetails(k, editing) {
       + ` (${esc(props.filter((p) => /^(hub_reason|distinct_senders|distinct_recipients)$/.test(p[0])).map((p) => p[0].replace(/_/g, ' ') + ' ' + p[1]).join(', '))}).`
       + ' Funds reaching it should not be attributed to the suspect without other evidence.</p>' : ''}
     ${nodeChange.has(k) ? `<p class="small">${nodeChange.get(k) === 'new' ? 'New in the compared crawl' : 'Not in the compared crawl'}</p>` : ''}
-    <div class="val">${esc(n.label)}</div>
+    <div class="val" title="${esc(n.label)}">${esc(n.label)}</div>
     <form class="quick edit" id="qNote"><input id="qNoteIn" value="${esc(n.notes)}"
       placeholder="Add a label, e.g. Exchange deposit" aria-label="Label"><button class="btn sm">${n.notes ? 'Update' : 'Add label'}</button></form>
     <div class="acts">
-      <button class="btn sm edit" id="editV">Edit</button>
       <button class="btn sm" id="pathV" title="Find the shortest money trail to another entity">Trace to…</button>
       <button class="btn sm" id="flowV" aria-pressed="${flowSet?.from === k}" title="Grey out everything that isn't upstream or downstream of this entity">${flowSet?.from === k ? 'Clear focus' : 'Focus'}</button>
-      <label class="check small" title="Only links in time order, as Trace to follows them"><input type="checkbox" id="flowTime" ${flowTimed ? 'checked' : ''}> in time order</label>
-      <button class="btn sm edit" id="linkV">Link to…</button>
       <button class="btn sm" id="copyV">Copy</button>
-      <button class="btn sm" id="zoomV">Zoom to</button>
-      <button class="btn sm" id="pinV" aria-pressed="${a.fixed ? 'true' : 'false'}" title="Pinned entities stay put when you run a layout">${a.fixed ? 'Unpin' : 'Pin'}</button>
-      ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k)
-        ? 'Show ' + fmt(bundles.get(k)) + ' bundled'
-        : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
-      ${cluster.length > 1 ? `<button class="btn sm" id="walletV" title="${clusterId(n).startsWith('peel:') ? PEEL_CAVEAT : CLUSTER_CAVEAT}">${walletOf.has(k)
-        ? 'Expand cluster · ' + fmt(wallets.get(walletOf.get(k)).length) : 'Collapse cluster · ' + fmt(cluster.length)} addresses</button>` : ''}
+      <details class="menu"><summary class="btn sm">More</summary><div class="pop">
+      <label class="check small" title="Only links in time order, as Trace to follows them"><input type="checkbox" id="flowTime" ${flowTimed ? 'checked' : ''}> in time order</label>
       ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV"
         title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
       ${GV.native && bridgeTxs(k).length ? `<button class="btn sm edit" id="bridgeV"
         title="Ask LayerZero, Wormhole, Across, Circle CCTP, deBridge and THORChain where funds in these transactions crossed to another chain">Follow bridge</button>` : ''}
       ${chain && GV.native && !/^(0x)?[0-9a-f]{64}$/i.test(n.label) ? `<button class="btn sm" id="watchV" aria-pressed="${isWatched(n.label)}"
         title="Alert me when funds move at this address">${isWatched(n.label) ? 'Watching' : 'Watch'}</button>` : ''}
+      <button class="btn sm" id="zoomV">Zoom to</button>
+      <button class="btn sm edit" id="editV">Edit</button>
+      <button class="btn sm edit" id="linkV">Link to…</button>
+      <button class="btn sm" id="pinV" aria-pressed="${a.fixed ? 'true' : 'false'}" title="Pinned entities stay put when you run a layout">${a.fixed ? 'Unpin' : 'Pin'}</button>
+      ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k)
+        ? 'Show ' + fmt(bundles.get(k)) + ' bundled'
+        : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
+      ${cluster.length > 1 ? `<button class="btn sm" id="walletV" title="${clusterId(n).startsWith('peel:') ? PEEL_CAVEAT : CLUSTER_CAVEAT}">${walletOf.has(k)
+        ? 'Expand cluster · ' + fmt(wallets.get(walletOf.get(k)).length) : 'Collapse cluster · ' + fmt(cluster.length)} addresses</button>` : ''}
       ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}
-      <button class="btn sm danger edit" id="delV">Delete</button>
+      </div></details>
     </div>
     ${props.length ? `<h2>Properties</h2><dl>${props.map((p) => `<dt>${esc(p[0])}</dt><dd>${linkify(p[1])}</dd>`).join('')}</dl>` : ''}
     <div id="tagBox"></div><div id="mirrorBox"></div>
@@ -1676,7 +1681,8 @@ function renderDetails(k, editing) {
       <button class="btn sm pri">Record</button></form></details>` : ''}
     ${n.bookmark >= 0 ? `<p class="small">Bookmarked in Maltego (colour ${n.bookmark})</p>` : ''}
     <h2>Incoming links · ${fmt(inc.length)}</h2>${inc.length ? neighborRows(inc) : '<p class="small">None</p>'}
-    <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}`;
+    <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}
+    <div class="acts dz edit"><button class="btn sm danger" id="delV">Delete entity</button></div>`;
   D.classList.add('on'); D.scrollTop = 0;
   tagBox(k); mirrorBox(k, n.label);
   if ($('watchV')) $('watchV').onclick = () => toggleWatch(k);
@@ -1770,6 +1776,11 @@ let hits = [], cursor = -1, searchT = 0;
 function runSearch() {
   const qs = $('q').value.trim().toLowerCase();
   if (!qs || !graph) { hideResults(); return; }
+  hits = findEntities(qs);
+  cursor = hits.length ? 0 : -1;
+  drawResults();
+}
+function findEntities(qs) {
   if (!searchIndex) {
     searchIndex = [];
     graph.forEachNode((k, a) => {
@@ -1786,9 +1797,7 @@ function runSearch() {
     if (qs.length > 1 || r < 2) rank.set(k, r); // one letter matches almost everything: starts-with only
 
   }
-  hits = [...rank.keys()].sort((x, y) => rank.get(x) - rank.get(y) || graph.degree(y) - graph.degree(x)).slice(0, 60);
-  cursor = hits.length ? 0 : -1;
-  drawResults();
+  return [...rank.keys()].sort((x, y) => rank.get(x) - rank.get(y) || graph.degree(y) - graph.degree(x)).slice(0, 60);
 }
 function drawResults() {
   const r = $('results');
@@ -1828,8 +1837,10 @@ setTimeout(() => { if (!store.get('help-seen') && !document.querySelector('dialo
 
 // ---------- keyboard ----------
 addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) { e.preventDefault(); openCmd(); return; }
   if (e.target.matches('input,textarea,select') || document.querySelector('dialog[open]')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); showPanel(railOn || railLast); }
   else if (viewOnly && !(e.ctrlKey || e.metaKey || e.altKey) && /^(n|l|Delete)$/i.test(e.key)) { e.preventDefault(); blocked(); }
   else if (e.ctrlKey || e.metaKey || e.altKey) return;
   else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
@@ -1839,6 +1850,7 @@ addEventListener('keydown', (e) => {
     else if (pathNodes) clearPath();
     else if (linkFrom) endLinkMode();
     else if (flowSet) setFlow(null);
+    else if (findSet) { $('fDim').checked = false; findSet = null; refresh(); }
     else { selected = null; selectedEdge = null; closeDetails(); setFocus(); }
   }
   else if (e.key === 'Delete' && selectedEdge) deleteEdge(selectedEdge);
@@ -2025,7 +2037,102 @@ addEventListener('dragenter', (e) => { if ([...e.dataTransfer.types].includes('F
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dropping'); } });
 addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; document.body.classList.remove('dropping'); openFiles(e.dataTransfer.files); });
-$('toggleSide').onclick = () => $('side').classList.toggle('open');
+
+// ---------- rail: one side panel at a time ----------
+// An icon opens its panel, the same icon or Ctrl+B folds it.
+function showPanel(p) {
+  if (railOn === 'findings') { // leaving Findings: don't keep the graph greyed out with no visible cause
+    $('fDim').checked = false;
+    findSet = null;
+    refresh();
+  }
+  railOn = p === railOn ? '' : p;
+  if (railOn) railLast = railOn;
+  $('side').hidden = !railOn;
+  document.querySelectorAll('#rail [data-p], #side>[data-p]').forEach((el) => el.classList.toggle('on', el.dataset.p === railOn));
+  filterChip(); renderFindings();
+}
+$('rail').onclick = (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  if (b.dataset.p === 'help') openHelp(); else showPanel(b.dataset.p);
+};
+// Buttons that stand in for another one, or open a panel.
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('[data-click]'); if (!t) return;
+  const [a, b] = t.dataset.click.split(':');
+  if (a === 'rail') showPanel(b); else $(a).click();
+});
+// With the filters folded away, a chip says how many are on.
+function filterChip() {
+  $('filterChip').hidden = !filtersOn || railOn === 'filters';
+  $('filterChip').textContent = `Filters · ${filtersOn}`;
+}
+$('filterChip').onclick = () => showPanel('filters');
+
+// ---------- command bar (Ctrl+K) ----------
+// Every visible button of the menus, rail and tools, plus matching entities.
+let cmdItems = [], cmdCur = 0;
+const cmdName = (b) => (b.textContent.trim() || b.getAttribute('aria-label') || b.title).replace(/…$/, '');
+function openCmd() { $('cmdQ').value = ''; drawCmd(); $('dCmd').showModal(); }
+function drawCmd() {
+  const q = $('cmdQ').value.trim().toLowerCase();
+  const btns = [...document.querySelectorAll('header .pop button, #rail button, .tools button, #side>[data-p] .col button, #side>[data-p]>button')]
+    .filter((b) => !b.disabled && !b.closest('[hidden]') && cmdName(b).toLowerCase().includes(q))
+    .filter((b, i, all) => all.findIndex((x) => cmdName(x) === cmdName(b)) === i); // the same action from two places once
+  const ents = q && graph ? findEntities(q).slice(0, 8) : [];
+  cmdItems = [...btns.map((b) => [cmdName(b), () => b.click(), '']),
+    ...ents.map((k) => [nodeLabel(k), () => select(k, true), fmt(graph.degree(k)) + ' links'])];
+  cmdCur = Math.min(cmdCur, Math.max(0, cmdItems.length - 1));
+  $('cmdList').innerHTML = cmdItems.map(([l, , t], i) => `<button class="nb" role="option" data-i="${i}" aria-selected="${i === cmdCur}"><span class="l">${esc(l)}</span><span class="e">${esc(t)}</span></button>`).join('') || '<p class="small">Nothing matches</p>';
+}
+function runCmd(i) { const c = cmdItems[i]; $('dCmd').close(); if (c) c[1](); }
+$('cmdQ').oninput = () => { cmdCur = 0; drawCmd(); };
+$('cmdQ').onkeydown = (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    cmdCur = (cmdCur + (e.key === 'ArrowDown' ? 1 : -1) + cmdItems.length) % Math.max(1, cmdItems.length);
+    drawCmd(); $('cmdList').querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') { e.preventDefault(); runCmd(cmdCur); }
+};
+$('cmdList').onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) runCmd(+b.dataset.i); };
+$('cmdList').onmousemove = (e) => { const b = e.target.closest('[data-i]'); if (b && +b.dataset.i !== cmdCur) { cmdCur = +b.dataset.i; drawCmd(); } }; // one highlight, mouse or keys
+$('dCmd').onclick = (e) => { if (e.target === $('dCmd')) $('dCmd').close(); }; // click outside
+
+// ---------- findings: OSINT results, filtered ----------
+const findSource = { ofac_entity: 'OFAC', tag_label: 'Tags', chainabuse_reports: 'Chainabuse', github_mentions: 'GitHub', mentions: 'Mentions',
+  etherscan_tag: 'Etherscan', owner_name: 'Owner', frozen: 'Frozen lists', usdt_blacklist_history: 'Frozen lists', delegated_to: 'Delegation' };
+function findings() {
+  const out = [];
+  graph.forEachNode((k, a) => {
+    const p = new Map(a.d.props.map((x) => [x[2] || x[0], x[1]]));
+    const flags = (p.get('osint_flags') || '').split(/\s+/).filter(Boolean), errors = p.get('osint_errors') || '';
+    const sources = [...new Set([...p.keys()].map((x) => findSource[x]).filter(Boolean))];
+    if (flags.length || errors) out.push({ k, a, flags, errors, sources });
+  });
+  return out;
+}
+function renderFindings() {
+  if (railOn !== 'findings' && !findSet) return;
+  const all = graph ? findings() : [], src = $('fSrc').value, q = $('fText').value.trim().toLowerCase();
+  const counts = new Map();
+  all.forEach((f) => f.flags.forEach((x) => counts.set(x, (counts.get(x) || 0) + 1)));
+  if (!counts.has(findFlag)) findFlag = '';
+  $('fChips').innerHTML = [...counts].sort((x, y) => y[1] - x[1])
+    .map(([f, n]) => `<button class="btn sm${f === findFlag ? ' pri' : ''}" data-f="${esc(f)}" aria-pressed="${f === findFlag}">${esc(f)} · ${fmt(n)}</button>`).join('');
+  $('fSrc').innerHTML = '<option value="">All sources</option>'
+    + [...new Set(all.flatMap((f) => f.sources))].sort().map((s) => `<option${s === src ? ' selected' : ''}>${esc(s)}</option>`).join('');
+  const shown = all.filter((f) => (!findFlag || f.flags.includes(findFlag)) && (!src || f.sources.includes(src)) && (!$('fErr').checked || f.errors)
+    && (!q || [f.a.d.label, f.a.d.notes, ...f.flags, f.errors].join(' ').toLowerCase().includes(q)));
+  findSet = $('fDim').checked ? new Set(shown.map((f) => f.k)) : null;
+  $('fList').innerHTML = !all.length ? '<p class="small">No OSINT results yet: run OSINT from ⋯ or on an entity.</p>'
+    : shown.slice(0, 300).map((f) => `<button class="nb" data-k="${esc(f.k)}"><span class="dot" style="background:${f.a.color}"></span>`
+      + `<span class="l">${esc(f.a.d.label)}</span><span class="e">${esc(f.flags.join(' ') || 'lookup failed')}</span></button>`).join('')
+      + (shown.length > 300 ? `<p class="small">and ${fmt(shown.length - 300)} more</p>` : '') + (shown.length ? '' : '<p class="small">None match</p>');
+}
+$('fChips').onclick = (e) => { const b = e.target.closest('[data-f]'); if (!b) return; findFlag = findFlag === b.dataset.f ? '' : b.dataset.f; renderFindings(); refresh(); };
+['fSrc', 'fText', 'fErr', 'fDim'].forEach((id) => ($(id).oninput = () => { renderFindings(); refresh(); }));
+$('fList').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b && graph.hasNode(b.dataset.k)) select(b.dataset.k, true); };
+$('traceTool').onclick = () => (selected && $('pathV') ? $('pathV').click() : toast('Select an entity first, then Trace'));
 
 // ---------- export ----------
 function compactJson() {
@@ -2300,7 +2407,7 @@ function showTab(t, kind) {
   g.format = (t && t.format) || '';
   restoring = kind; try { merge(g, (t && t.label) || 'New graph', 'replace'); } finally { restoring = ''; }
   stopForce(); setLayoutButton('');
-  $('empty').style.display = graph.order ? 'none' : '';
+  $('empty').hidden = !!graph.order;
 }
 function switchTab(i) {
   if (i === tabIdx) return;

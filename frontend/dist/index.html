@@ -23,10 +23,10 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Manrope,system
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
 .app{display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh}
-header{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--bg);flex-wrap:wrap;position:relative;z-index:5}
+header{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--bg);position:relative;z-index:5}
 h1{font-size:17px;font-weight:700;margin:0;white-space:nowrap;display:flex;align-items:center;gap:8px}
 h1 i{width:14px;height:14px;border-radius:50%;background:var(--acc);box-shadow:9px 6px 0 -3px #4e9cf5,-2px 10px 0 -4px #3cc48a}
-.stats{color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 160px}
+.stats{color:var(--mute);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stats b{color:var(--ink);font-weight:600}
 .btn{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:0 14px;min-height:38px;font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .btn:hover{background:var(--hover)}
@@ -34,7 +34,7 @@ h1 i{width:14px;height:14px;border-radius:50%;background:var(--acc);box-shadow:9
 .btn.pri:hover{filter:brightness(.96)}
 .btn[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 :focus-visible{outline:2px solid #4e9cf5;outline-offset:2px}
-.search{position:relative;flex:1 1 260px;max-width:460px}
+.search{position:relative;flex:1 1 220px;max-width:520px;margin-left:auto}
 .search input{width:100%;min-height:38px;border:1px solid var(--line);background:var(--field);border-radius:8px;padding:0 12px 0 34px;font-size:16px}
 .search svg{position:absolute;left:11px;top:11px;color:var(--mute)}
 .results{position:absolute;left:0;right:0;top:44px;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgb(0 0 0/.25);max-height:min(60vh,420px);overflow:auto;display:none;padding:4px}
@@ -45,7 +45,18 @@ h1 i{width:14px;height:14px;border-radius:50%;background:var(--acc);box-shadow:9
 .results .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .results p{margin:8px 10px;color:var(--mute);font-size:14px}
 .dot{width:10px;height:10px;border-radius:50%;flex:none}
-main{position:relative;display:grid;grid-template-columns:250px minmax(0,1fr) auto;min-height:0}
+main{position:relative;display:grid;grid-template-columns:44px auto minmax(0,1fr) auto;min-height:0}
+#rail{display:flex;flex-direction:column;gap:4px;padding:8px 6px;border-right:1px solid var(--line);background:var(--bg)}
+#rail button{width:32px;height:32px;border:0;border-radius:8px;background:none;color:var(--mute);display:grid;place-items:center}
+#rail button:hover,#rail button.on{background:var(--hover);color:var(--ink)}
+#rail svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#rail [data-p=help]{margin-top:auto}
+aside{width:260px;grid-column:2}#stage{grid-column:3}#details{grid-column:4}aside>[data-p]{display:none}aside>[data-p].on{display:block}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}#fList{max-height:none}#fSrc,#fText{width:100%;margin:4px 0}
+#cmdList{max-height:50dvh;overflow:auto;padding:4px}#cmdList .nb:hover{background:none}#cmdList .nb[aria-selected=true]{background:var(--hover)}
+#cmdQ{width:100%;border:0;border-bottom:1px solid var(--line);padding:14px 16px;font-size:15px;background:none;color:var(--ink);outline:0}
+.col{display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
 aside{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:14px;min-height:0}
 aside h2,#details h2{font-size:12px;font-weight:600;color:var(--mute);margin:18px 0 8px}
 aside h2:first-child{margin-top:0}
@@ -56,7 +67,7 @@ aside details:first-child summary h2{margin-top:0}
 .menu .pop{position:absolute;right:0;top:calc(100% + 6px);display:flex;flex-direction:column;gap:4px;padding:6px;min-width:170px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgb(0 0 0/.18);z-index:20}
 .menu .pop.left{left:0;right:auto}
 body:is(.viewonly,.offline) #moreBtn{background:var(--acc);color:var(--acc-ink)}
-body.viewonly #moreBtn::after{content:'View only'}body.offline #moreBtn::after{content:'Offline'}body.viewonly.offline #moreBtn::after{content:'View only · Offline'}.menu .pop .btn{justify-content:flex-start}
+body.viewonly #moreBtn::after{content:'View only'}body.offline #moreBtn::after{content:'Offline'}body.viewonly.offline #moreBtn::after{content:'View only · Offline'}.menu .pop .btn{justify-content:flex-start;border-color:transparent;background:none;min-height:32px;color:inherit}.menu .pop .btn:hover{background:var(--hover)}
 .types label{display:flex;align-items:center;gap:9px;padding:5px 6px;border-radius:6px;cursor:pointer;font-size:14px}
 .types label:hover{background:var(--hover)}
 .types input{accent-color:var(--ink);width:16px;height:16px;margin:0}
@@ -65,22 +76,24 @@ body.viewonly #moreBtn::after{content:'View only'}body.offline #moreBtn::after{c
 .row{display:flex;gap:6px;flex-wrap:wrap}
 .row .btn{flex:1 1 auto;justify-content:center;min-height:36px;padding:0 10px;font-size:13px}
 .check{display:flex;gap:8px;align-items:center;font-size:14px;padding:4px 0;cursor:pointer}
-.check[hidden]{display:none}
+[hidden]{display:none!important}
 .check input{width:16px;height:16px;accent-color:var(--ink);margin:0}
 input[type=range]{width:100%;accent-color:var(--ink)}
 .small{font-size:12px;color:var(--mute);margin:4px 0 0}
 #stage{position:relative;min-height:0;background:var(--bg);overflow:hidden}
-#sigma{position:absolute;inset:0}
+#sigma{position:absolute;inset:0 0 64px} /* Fit leaves the bottom for the tool pill */
 #details{width:360px;background:var(--bg);border-left:1px solid var(--line);overflow:auto;padding:16px;display:none}
 #details.on{display:block}
 .dhead{display:flex;align-items:flex-start;gap:8px}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--panel);border:1px solid var(--line)}
 .x{margin-left:auto;border:0;background:none;width:36px;height:36px;border-radius:8px;font-size:20px;line-height:1;color:var(--mute);flex:none}
 .x:hover{background:var(--hover)}
-.val{font-size:17px;font-weight:700;margin:10px 0 4px;overflow-wrap:anywhere;line-height:1.35}
+.val{font:600 12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:10px 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.val.lead{font-size:12px;font-weight:400;color:var(--mute)}
 .note{background:var(--acc);color:var(--acc-ink);padding:6px 10px;border-radius:6px;font-weight:600;display:inline-block;margin:6px 0}
 .acts{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px}
 .acts .btn{min-height:34px;font-size:13px;padding:0 10px;text-decoration:none}
+.acts.dz{margin-top:18px;padding-top:12px;border-top:1px solid var(--line)}
 dl{margin:0;display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr);gap:0;font-size:13px}
 dt,dd{padding:6px 0;border-bottom:1px solid var(--line);margin:0}
 dt{color:var(--mute);padding-right:10px}
@@ -90,6 +103,8 @@ dd{overflow-wrap:anywhere;white-space:pre-wrap}
 .nb .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .nb .e{color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
 .empty{position:absolute;inset:0;display:grid;place-items:center;padding:24px;overflow:auto}
+.btn.big{min-height:44px;min-width:170px;flex:none;justify-content:center}#stage:has(#empty:not([hidden])) .tools{display:none}
+.linkish{border:0;background:none;color:var(--mute);text-decoration:underline;font:inherit;cursor:pointer}
 .drop{max-width:620px;width:100%;text-align:center}
 .drop h2{font-size:clamp(28px,4vw,44px);line-height:1.05;margin:0 0 12px;font-weight:700}
 .drop p{color:var(--mute);margin:0 auto 22px;max-width:480px}
@@ -97,23 +112,21 @@ dd{overflow-wrap:anywhere;white-space:pre-wrap}
 .busy{position:absolute;left:50%;top:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:99px;font-size:13px;font-weight:600;display:none;z-index:4;white-space:nowrap}
 .busy.on{display:block}
 .err{color:#e5484d;font-weight:600}
-.hud{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;gap:6px;z-index:3}
-.hud button{width:40px;height:40px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-size:18px;display:grid;place-items:center}
-.hud button:hover{background:var(--hover)}
-.legend{position:absolute;left:12px;bottom:12px;font-size:12px;color:var(--mute);z-index:3;pointer-events:none}
-.only-m{display:none}
 
 .btn.sm{min-height:34px;font-size:13px;padding:0 10px;text-decoration:none}
 .btn.danger{color:#e5484d}
 .btn:disabled{opacity:.45;cursor:default}
-.tools{position:absolute;left:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;z-index:3}
-.tools .btn{background:var(--bg);box-shadow:0 2px 10px rgb(0 0 0/.12)}
-.tools .btn.pri{background:var(--acc)}
-.tabs,.tab{display:flex;gap:2px}.tabs{gap:6px;flex-wrap:wrap}
+.tools{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:2px;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--bg);box-shadow:0 4px 18px rgb(0 0 0/.16);z-index:3;max-width:calc(100% - 24px);overflow-x:auto}
+.tools .btn{border-color:transparent;background:none}.tools .btn:hover{background:var(--hover)}
+.menu .pop.up{top:auto;bottom:calc(100% + 8px);left:0;right:auto}
+.corner{position:absolute;left:12px;top:10px;display:flex;gap:8px;align-items:center;z-index:3;max-width:calc(100% - 24px)}
+.tabs,.tab{display:flex;gap:2px}.tabs{gap:4px;flex:0 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
+header>*{flex:none}header .search{flex:1 1 220px}header .tabs,header .stats{flex:0 1 auto}.tab{flex:none}
+.tabs .btn{min-height:30px;border-color:transparent;background:none;font-weight:500}.tabs .btn.pri{background:var(--hover);color:var(--ink);font-weight:600}
 .modebar{position:absolute;left:50%;top:60px;transform:translateX(-50%);background:var(--acc);color:var(--acc-ink);border-radius:99px;padding:6px 8px 6px 16px;font-weight:600;font-size:14px;display:none;align-items:center;gap:10px;z-index:4;box-shadow:0 6px 20px rgb(0 0 0/.25)}
 .modebar.on{display:flex}
 .modebar button{border:0;background:rgb(0 0 0/.12);border-radius:99px;padding:4px 12px;font-weight:600;color:inherit}
-.toast{position:absolute;left:50%;bottom:22px;transform:translate(-50%,20px);opacity:0;background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:10px;font-size:14px;font-weight:600;transition:.2s;pointer-events:none;z-index:7;max-width:90%}
+.toast{position:absolute;left:50%;bottom:70px;transform:translate(-50%,20px);opacity:0;background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:10px;font-size:14px;font-weight:600;transition:.2s;pointer-events:none;z-index:7;max-width:90%}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .lay{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .lay .btn{justify-content:center;min-height:36px;font-size:13px;padding:0 8px}
@@ -168,7 +181,7 @@ dialog form{display:flex;flex-direction:column;max-height:90dvh}
 .radios label,.cb{display:flex;gap:6px;align-items:center;font-size:14px;cursor:pointer}
 .exp{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .exp p{margin:2px 0 0}
-body.viewonly .edit,body.viewlocked .imp{display:none!important}
+body.viewonly .edit,body.viewlocked .nolock{display:none!important}
 #viewBtn[aria-pressed="true"]{background:var(--acc);color:var(--acc-ink);border-color:transparent}
 #viewBtn:disabled{opacity:1;cursor:default}
 .audit .hash,.audit .path{font-family:ui-monospace,monospace;font-size:11px;word-break:break-all;margin:2px 0 0}
@@ -183,16 +196,11 @@ pre.cmd,pre.log{background:var(--panel);border:1px solid var(--line);border-radi
 .note2{background:var(--panel);border-left:4px solid var(--acc);padding:10px 12px;border-radius:6px;font-size:14px;margin:8px 0}
 details.adv summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
 .saved{font-size:12px;color:var(--mute);margin-top:10px}
-@media(max-width:900px){.tools{top:8px;left:8px}.tools .btn{min-height:36px;padding:0 10px}}
 @media(max-width:900px){
-  main{grid-template-columns:minmax(0,1fr)}
-  aside{position:absolute;z-index:6;left:0;top:0;bottom:0;width:min(300px,86vw);transform:translateX(-102%);transition:transform .2s;box-shadow:0 0 40px rgb(0 0 0/.3)}
-  aside.open{transform:none}
+  main{grid-template-columns:44px minmax(0,1fr)}#stage{grid-column:2}
+  aside{position:absolute;z-index:6;left:44px;top:0;bottom:0;width:min(300px,80vw);box-shadow:0 0 40px rgb(0 0 0/.3)}
   #details{position:absolute;z-index:6;left:0;right:0;bottom:0;width:auto;max-height:58%;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0;box-shadow:0 -10px 40px rgb(0 0 0/.25)}
-  .only-m{display:inline-flex}
-  .stats{order:5;flex-basis:100%}
 }
-@media(prefers-reduced-motion:reduce){aside{transition:none}}
 .tlist{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px 8px;margin:6px 0}
 .tlist label{display:flex;gap:8px;align-items:center;font-size:13px;padding:2px 0}
 .tlist code{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46%}
@@ -208,33 +216,36 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
 <div class="app">
   <header>
     <h1><i></i>Graph Viewer</h1>
-    <button class="btn only-m" id="toggleSide" aria-label="Show filters">Filters</button>
+    <span id="tabs" class="tabs" aria-label="Open graphs"></span><span class="stats" id="stats">No graph open</span>
     <div class="search">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="q" type="search" placeholder="Search addresses, hashes, labels…  ( / )" autocomplete="off" aria-label="Search entities">
       <div class="results" id="results" role="listbox"></div>
     </div>
-    <div class="stats" id="stats">No graph open</div>
-    <details class="menu"><summary class="btn">Investigate ▾</summary><div class="pop">
-      <button class="btn edit" id="crawlBtn">Crawl</button>
-      <button class="btn edit" id="osintBtn" title="Sanctions, owners, balances and public mentions of the graph's addresses">OSINT</button>
-      <button class="btn" id="tagsBtn" title="Who addresses belong to: your own tags, colleagues' and GraphSense's public tags, checked on this computer">Tags</button>
-      <button class="btn" id="watchBtn" title="Watched addresses: alerts when funds move">Watch</button>
-      <button class="btn" id="convBtn" title="With several victims' crawls added together: the addresses most of their money paths reach">Victims converge</button>
-    </div></details>
-    <details class="menu"><summary class="btn" id="moreBtn" aria-label="Settings and help">⋯</summary><div class="pop">
+    <details class="menu"><summary class="btn" id="moreBtn" aria-label="More">⋯</summary><div class="pop">
+      <button class="btn edit" id="crawlBtn">Crawl…</button>
+      <button class="btn edit" id="osintBtn" title="Sanctions, owners, balances and public mentions of the graph's addresses">OSINT…</button>
+      <button class="btn" id="exportBtn">Export…</button>
+      <hr>
       <button class="btn view" id="viewBtn" aria-pressed="false" title="Click to switch to view only">Editing</button>
       <button class="btn view" id="offBtn" aria-pressed="false" hidden title="Online: crawls and lookups contact outside services. Click to go offline.">Online</button>
       <button class="btn" id="themeBtn" aria-label="Switch theme">Auto</button>
       <button class="btn" id="helpBtn" aria-label="Help and shortcuts" title="Help and shortcuts">Help</button>
     </div></details>
-    <button class="btn" id="exportBtn">Export</button>
-    <button class="btn pri imp" id="open">Import</button>
+    <button class="btn pri nolock" id="open">Import</button>
     <input id="file" type="file" multiple accept=".mtgl,.mtgx,.graphml,.xml,.csv,.tsv,.txt,.json" hidden>
   </header>
   <main>
-    <aside id="side">
-      <details open><summary><h2>Entity types</h2></summary>
+    <nav id="rail" aria-label="Panels">
+      <button data-p="filters" title="Filters (Ctrl+B)" aria-label="Filters"><svg viewBox="0 0 24 24"><path d="M4 5h16l-6 8v5l-4 2v-7z"/></svg></button>
+      <button data-p="layout" title="Layout and display" aria-label="Layout and display"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8 7l8 1M7.5 8l2 7.5M16.5 10l-5 6"/></svg></button>
+      <button data-p="findings" title="Findings: OSINT results" aria-label="Findings"><svg viewBox="0 0 24 24"><path d="M5 21V4h11l-2 4 2 4H5"/></svg></button>
+      <button data-p="case" title="Case: export, report, package" aria-label="Case"><svg viewBox="0 0 24 24"><path d="M4 8h16v11H4zM9 8V5h6v3"/></svg></button>
+      <button data-p="tags" title="Tags and Watch" aria-label="Tags and Watch"><svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg></button>
+      <button data-p="help" id="railHelp" title="Help and shortcuts (?)" aria-label="Help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17.5v.5"/></svg></button>
+    </nav>
+    <aside id="side" hidden>
+      <div data-p="filters"><details open><summary><h2>Entity types</h2></summary>
       <div class="types" id="types"><p class="small">Open a graph to see its entity types.</p></div>
       <div class="row" style="margin-top:8px"><button class="btn" id="allT">Show all</button><button class="btn" id="noneT">Hide all</button></div></details>
       <details open><summary><h2>Filters</h2></summary>
@@ -248,8 +259,8 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <label class="check" id="walletAllL" hidden title="Draw each cluster of addresses spent together (crawl with --analyze) as one entity. They may share an owner; the common-input heuristic can be wrong."><input type="checkbox" id="walletAll"> Collapse clusters</label>
       <div id="amtFilter" hidden><label class="fl">Hide links below this amount<input type="number" id="minAmt" min="0" step="any" placeholder="e.g. 0.001" inputmode="decimal"></label><select id="amtUnit" aria-label="Unit of the minimum" hidden></select></div>
       <div id="dateFilter" hidden><div class="dates"><label class="fl">Links from<input type="date" id="dFrom"></label><label class="fl">to<input type="date" id="dTo"></label></div><div class="row play"><button class="btn sm" id="dReset" type="button">All dates</button><button class="btn sm" id="dPlay" type="button" title="Show the links appearing in date order">▶ Play</button></div><input type="range" id="dSlide" min="0" max="100" value="100" aria-label="Show links up to this date"></div>
-      </details>
-      <details><summary><h2>Layout</h2></summary>
+      </details></div>
+      <div data-p="layout"><details open><summary><h2>Layout</h2></summary>
       <div class="lay" id="layouts">
         <button class="btn" data-l="force" title="Live force-directed layout">Force</button>
         <button class="btn" data-l="hierarchy" title="Columns from the seed or selected entity, following the money">Hierarchy</button>
@@ -262,24 +273,44 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       </div>
       <p class="small">Hierarchy and Radial start from the selected entity, or from the seed. Dragging an entity pins it, and layouts leave pinned entities where they are. Undo with Ctrl+Z.</p>
       <button class="btn sm" id="unpinAll" type="button" hidden>Unpin all</button></details>
-      <details><summary><h2>Display</h2></summary>
+      <details open><summary><h2>Display</h2></summary>
       <label class="check"><input type="checkbox" id="showLabels" checked> Entity labels</label>
       <label class="check"><input type="checkbox" id="showEdges" checked> Links</label>
       <label class="check" id="widthAmtL" hidden><input type="checkbox" id="widthAmt" checked> Thicker links for bigger amounts</label>
-      <label class="fl">Link values<select id="edgeLabelMode"><option value="select">On the selected entity</option><option value="always">Always</option><option value="off">Never</option></select></label></details>
+      <label class="fl">Link values<select id="edgeLabelMode"><option value="select">On the selected entity</option><option value="always">Always</option><option value="off">Never</option></select></label></details></div>
+      <div data-p="findings"><h2>Findings</h2>
+        <div id="fChips" class="chips"></div>
+        <select id="fSrc" aria-label="Source"></select>
+        <input id="fText" type="search" placeholder="Filter findings…" aria-label="Filter findings">
+        <label class="check"><input type="checkbox" id="fErr"> Only failed lookups</label>
+        <label class="check"><input type="checkbox" id="fDim"> Grey out the rest on the graph</label>
+        <div id="fList" class="plist"></div></div>
+      <div data-p="case"><h2>Case</h2>
+        <p class="small">Export the graph, the case log, the chain-of-custody report and the case package.</p>
+        <button class="btn" data-click="exportBtn">Export and finish case…</button></div>
+      <div data-p="tags"><h2>Tags and Watch</h2>
+        <div class="col">
+          <button class="btn" id="tagsBtn" title="Who addresses belong to: your own tags, colleagues' and GraphSense's public tags, checked on this computer">Tag library…</button>
+          <button class="btn" id="watchBtn" title="Watched addresses: alerts when funds move">Watched addresses…</button>
+          <button class="btn" id="convBtn" title="With several victims' crawls added together: the addresses most of their money paths reach">Victims converge</button>
+        </div></div>
       <p class="small" style="margin-top:14px">Drop .mtgl, .mtgx, GraphML or any CSV anywhere. Files stay on this computer.</p>
       <p class="saved" id="saved"></p>
     </aside>
     <section id="stage">
       <div id="sigma"></div>
+      <div class="corner"><button class="btn sm" id="filterChip" hidden></button></div>
       <div class="tools">
-        <details class="menu edit"><summary class="btn sm" aria-label="Add">+</summary><div class="pop left">
+        <details class="menu edit"><summary class="btn sm" aria-label="Add">+ Add</summary><div class="pop up">
           <button class="btn sm" id="addEnt" title="Add entity (N)">Entity</button>
           <button class="btn sm" id="addLink" title="Add link (L)">Link</button>
           <button class="btn sm" id="newGraph" title="Start an empty graph in a new tab">New graph</button>
         </div></details>
+        <button class="btn sm" id="traceTool" title="Trace from the selected entity">Trace</button>
+        <button class="btn sm" data-click="rail:layout" title="Layout and display">Layout</button>
+        <button class="btn sm" id="fit" aria-label="Fit graph to screen" title="Fit (F)">Fit</button>
+        <button class="btn sm" id="zout" aria-label="Zoom out">−</button><button class="btn sm" id="zin" aria-label="Zoom in">+</button>
         <button class="btn sm edit" id="undo" title="Undo (Ctrl+Z)">Undo</button>
-        <span id="tabs" class="tabs" aria-label="Open graphs"></span>
       </div>
       <div class="modebar" id="modeBar"><span id="modeText"></span><button id="modeCancel">Cancel</button></div>
       <div class="toast" id="toast" role="status"></div>
@@ -287,16 +318,11 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
         <div class="drop">
           <h2>Drop a Maltego graph or a CSV here</h2>
           <p>Opens .mtgl and .mtgx files from Maltego, GraphML and any CSV. Build graphs by hand, label entities and transactions, or crawl Bitcoin and Ethereum fund flows. Everything stays on this computer.</p>
-          <div class="row" style="justify-content:center"><button class="btn pri imp" id="open2" style="min-height:44px;padding:0 22px">Choose files</button><button class="btn edit" id="crawl2" style="min-height:44px;padding:0 22px">Run a crawler</button></div>
+          <div class="row" style="justify-content:center"><button class="btn pri nolock big" id="open2">Choose files</button><button class="btn edit big" id="crawl2">Run a crawler</button></div>
+          <p class="edit"><button class="linkish" data-click="newGraph">or start an empty graph and add entities by hand</button></p>
         </div>
       </div>
       <div class="busy" id="busy"></div>
-      <div class="legend" id="legend"></div>
-      <div class="hud">
-        <button id="zin" aria-label="Zoom in">+</button>
-        <button id="zout" aria-label="Zoom out">−</button>
-        <button id="fit" aria-label="Fit graph to screen" title="Fit (F)">⤢</button>
-      </div>
     </section>
     <section id="details" aria-live="polite"></section>
   </main>
@@ -350,19 +376,21 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <section><h3>Move around</h3><p>Scroll to zoom, drag the background to pan, press F to fit everything. Drag an entity to move it; it stays pinned until you unpin it.</p></section>
       <section><h3>Inspect</h3><p>Click an entity to see its properties and every link in and out with its amount. Press / to search by address, hash or label.</p></section>
       <section><h3>Follow the money</h3><p>Open an entity, press Trace to…, then click or search the second entity. The shortest trail is highlighted, hop by hop, and can be copied for a report.</p></section>
-      <section><h3>Cut the clutter</h3><p>Bundle big fan-outs hides the single-link addresses around an entity behind a “+N” count. Hide small amounts, narrow the dates, or hide entity types on the left.</p></section>
+      <section><h3>Cut the clutter</h3><p>Bundle big fan-outs hides the single-link addresses around an entity behind a “+N” count. Hide small amounts, narrow the dates, or hide entity types in the Filters panel (the icons on the left; Ctrl+B folds it).</p></section>
       <section><h3>Build and share</h3><p>Label entities and links, add your own with N and L, and export CSV, GraphML, a workspace you can reopen, or a PNG image of the view.</p></section>
-      <section><h3>Review without changing</h3><p>Press Editing in the top bar to switch to View only: nothing in the graph can be changed until you switch back. Every step is kept in a hash-chained case log, shown under Export.</p></section>
+      <section><h3>Review without changing</h3><p>Choose Editing under ⋯ to switch to View only: nothing in the graph can be changed until you switch back. Every step is kept in a hash-chained case log, shown under Export.</p></section>
     </div>
     <h3>Keyboard</h3>
-    <dl class="keys"><dt>/</dt><dd>Search</dd><dt>F</dt><dd>Fit the graph</dd><dt>Esc</dt><dd>Clear the selection, path or mode</dd><dt>Ctrl+Z</dt><dd>Undo</dd><dt>N</dt><dd>New entity</dd><dt>L</dt><dd>New link</dd><dt>Delete</dt><dd>Delete the selected link</dd><dt>?</dt><dd>This help</dd></dl>
+    <dl class="keys"><dt>/</dt><dd>Search</dd><dt>F</dt><dd>Fit the graph</dd><dt>Esc</dt><dd>Clear the selection, path or mode</dd><dt>Ctrl+Z</dt><dd>Undo</dd><dt>N</dt><dd>New entity</dd><dt>L</dt><dd>New link</dd><dt>Delete</dt><dd>Delete the selected link</dd><dt>Ctrl+K</dt><dd>Command bar: run any action or jump to an entity</dd><dt>Ctrl+B</dt><dd>Show or fold the side panel</dd><dt>?</dt><dd>This help</dd></dl>
   </div>
   <div class="df"><button class="btn pri" id="helpClose">Got it</button></div>
 </form></dialog>
 
-<dialog id="dExport" class="narrow"><form>
+<dialog id="dCmd" class="narrow" aria-label="Command bar"><input id="cmdQ" type="search" placeholder="Type a command or an address…" autocomplete="off"><div id="cmdList" role="listbox"></div></dialog>
+
+<dialog id="dExport"><form>
   <h2 class="dh">Export</h2>
-  <div class="db"><label class="fl" style="flex-direction:row;gap:8px"><input type="checkbox" id="expMask"> Mask CPF/CNPJ in the files below</label>
+  <div class="db"><label class="check"><input type="checkbox" id="expMask"> Mask CPF/CNPJ in the files below</label>
     <p class="small">CPF/CNPJ mascarados nos campos de identificação; texto livre e anexos não revisados. The case log keeps the SHA-256 of the unmasked version.</p>
     <div id="expList"></div></div>
   <div class="df"><span class="sp">Your edits are also kept in the app automatically.</span><button class="btn" id="expClose">Done</button></div>
