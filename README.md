@@ -659,8 +659,15 @@ The report keeps three things apart:
 
 ## Case packages
 
-**Export → Make package** writes one `.zip` to hand to a colleague or attach to
-the case, in `~/.graph-viewer/case-packages/`:
+**Export → Finish case** does it all at once: it writes the chain-of-custody
+report, then the case package, timestamped with the saved settings, and
+records one "case finished" step in the case log. The package's own log lists
+the SHA-256 of every file in it, the report and case log included, and is the
+part that gets timestamped. The separate Verify, Timestamp, Report and Make
+package buttons are under **Advanced**.
+
+The package is one `.zip` to hand to a colleague or attach to the case, in
+`~/.graph-viewer/case-packages/`:
 
 - `case/graph.json` (the graph) and `case/view.png` (the view at that moment);
 - this session's case log, and every crawl, OSINT and watch run it refers to

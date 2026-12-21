@@ -238,7 +238,7 @@ async function tagCheckGraph() {
   if (depositGuesses.size) match += ' goes to one exchange. That is a guess, and is marked as one.';
   if (depositClusters.size) match += ` ${fmt(depositClusters.size)} addresses paid a deposit address a tag names, so each may be that exchange customer. Anyone can pay a deposit address, the victim or someone paying for something included: confirm with the exchange.`;
   match += !sanctions.asOf ? ' No sanctions list is saved yet: an OSINT run with OFAC on saves one.'
-    : ` ${fmt(sanctions.found.size)} on the OFAC list saved ${sanctions.asOf.slice(0, 10)}.`;
+    : ` ${fmt(sanctions.found.size)} on the OFAC list saved ${sanctions.asOf.slice(0, 10)}${sdnOld()}.`;
   $('tMatch').textContent = match;
 }
 // The local checks run after every crawl or import: the tag library and the
@@ -376,7 +376,7 @@ function applyChecks() {
   const sig = (d) => JSON.stringify([d.notes, d.props.map(String).sort()]);
   const first = new Map(before.slice().reverse());
   n = [...first].filter(([k, d]) => graph.hasNode(k) && sig(d) !== sig(graph.getNodeAttribute(k, 'd'))).length;
-  if (!n) return;
+  if (!n) { if (sdnOld()) toast('Local checks: nothing new' + sdnOld()); return; }
   searchIndex = null;
   pushUndo('Tags from the library', () => { for (const [k, d] of before.reverse()) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
   applyFilters(); refresh(); scheduleSave();
@@ -387,7 +387,7 @@ function applyChecks() {
     sanctioned: [...sanctions.found].slice(0, 500).map(([v, ss]) => [v, ss.map((s) => s.name)]), sanctions_list_saved: sanctions.asOf || '', sanctions_list_sha256: sanctions.sha256 || '',
     likely_deposits: deposits, exchanges: exchanges.slice(0, 500) });
   if (depositClusters.size) step('deposit clusters', { members: [...depositClusters].slice(0, 500).map(([k, m]) => [graph.getNodeAttribute(k, 'd').label, m.deposits, m.funder]) });
-  toast(`Local checks: ${fmt(n)} entities tagged` + (sanctions.found.size ? ` · ${fmt(sanctions.found.size)} SANCTIONED` + sdnOld() : ''));
+  toast(`Local checks: ${fmt(n)} entities tagged` + (sanctions.found.size ? ` · ${fmt(sanctions.found.size)} SANCTIONED` : '') + sdnOld());
   if (selected) renderDetails(selected);
 }
 $('tSave').onclick = async (ev) => {

@@ -2514,7 +2514,11 @@ async function showCaseLog() {
       ><button class="btn sm" id="${id}T" type="button" title="Timestamp the log's latest entry (and so everything before it)">Timestamp</button
       ><button class="btn sm" id="${id}R" type="button"
         title="Chain-of-custody report in Portuguese (CPP art. 158-B), to print or save as PDF">Report</button></div></div>`;
-  box.innerHTML = `<details class="stampcfg"><summary>Timestamps and report settings</summary>
+  box.innerHTML = `<div class="exp"><div style="min-width:0;flex:1"><b>Finish case</b>
+      <p class="small">Writes the chain-of-custody report, then the case package with everything it refers to,
+        timestamped with the settings below. One step in the case log.</p><p class="small" id="fiV"></p></div>
+      <div class="row nw"><button class="btn sm pri" id="fiGo" type="button">Finish case</button></div></div>
+    <details class="stampcfg"><summary>Timestamps and report settings</summary>
       <label class="chk"><input type="checkbox" id="sOts" ${ts.ots ? 'checked' : ''}> OpenTimestamps (free, anchored in Bitcoin after a few hours)</label>
       <label>RFC 3161 timestamp authority <input id="sTsa" placeholder="your ICP-Brasil ACT's URL, or freetsa to test" value="${esc(ts.tsa)}"></label>
       <p class="small">In Brazil, timestamps from an ACT accredited by ICP-Brasil have full legal standing.
@@ -2524,6 +2528,7 @@ async function showCaseLog() {
       <label>Examiner <input id="sExam" value="${esc(ts.examiner)}"></label>
       <label>Organisation <input id="sOrg" value="${esc(ts.org)}"></label>
     </details>`
+    + '<details class="stampcfg"><summary>Advanced: each step on its own</summary>'
     + row('Case log of this session',
       `${fmt(info.entries)} entries so far: files opened and exported with their SHA-256, crawls, edits and traced paths.`
         + ' Each step is hash-chained to the one before it.',
@@ -2538,8 +2543,8 @@ async function showCaseLog() {
         and timestamps. A package log lists the SHA-256 of every file and is timestamped too. Opening it with
         <code>graph-viewer --view-only FILE.zip</code> checks everything and shows the graph locked;
         <code>graph-viewer verify FILE.zip</code> checks it in a terminal.</p><p class="small" id="pkV"></p></div>
-      <div class="row nw"><button class="btn sm pri" id="pkMake">Make package</button
-        ><button class="btn sm" id="pkShow" hidden>Show in folder</button></div></div>`;
+      <div class="row nw"><button class="btn sm" id="pkMake">Make package</button
+        ><button class="btn sm" id="pkShow" hidden>Show in folder</button></div></div></details>`;
   const save = () => {
     store.set('stampOts', $('sOts').checked ? '1' : '');
     store.set('tsaUrl', $('sTsa').value.trim());
@@ -2588,9 +2593,9 @@ async function showCaseLog() {
       step('report written', { path: r.path, sha256: r.sha256, log: path });
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
-  $('pkMake').onclick = async () => {
+  const pack = async (id) => {
     save(); const s = stampSettings();
-    say('pk', '', 'Packaging' + (s.ots || s.tsa ? ' and timestamping' : '') + '…'); $('pkMake').disabled = true;
+    say(id, '', 'Packaging' + (s.ots || s.tsa ? ' and timestamping' : '') + '…');
     try {
       let image = '';
       try { image = await GV.toB64(await snapshotPng()); } catch {}
@@ -2602,10 +2607,23 @@ async function showCaseLog() {
       if (r.stamped) msg += ' · timestamped';
       if (r.stamp_error) msg += ' · timestamp failed: ' + r.stamp_error;
       if (r.skipped && r.skipped.length) msg += ` · ${r.skipped.length} folder(s) no longer exist and were left out`;
-      say('pk', r.stamp_error ? 'bad' : 'good', msg);
+      say(id, r.stamp_error ? 'bad' : 'good', msg);
       $('pkShow').hidden = false; $('pkShow').onclick = () => GV.app.ShowInFolder(r.path);
-    } catch (e) { say('pk', 'bad', String(e.message || e)); }
-    $('pkMake').disabled = false;
+    } catch (e) { say(id, 'bad', String(e.message || e)); }
+  };
+  $('pkMake').onclick = async () => { $('pkMake').disabled = true; await pack('pk'); $('pkMake').disabled = false; };
+  // The package's own log is timestamped and lists the SHA-256 of every file
+  // in it, the report and the case log included, so one timestamp covers all.
+  $('fiGo').onclick = async () => {
+    save(); const s = stampSettings();
+    $('fiGo').disabled = true; say('fi', '', 'Writing the report…');
+    try {
+      const r = await GV.app.MakeReport(info.path, { Number: s.caseNo, Examiner: s.examiner, Org: s.org, Notes: '' }, !offline);
+      step('case finished', { report: r.path, report_sha256: r.sha256, log_problems: r.problems || 0,
+        timestamps: offline ? [] : [s.ots && 'OpenTimestamps', s.tsa].filter(Boolean) });
+      await pack('fi');
+    } catch (e) { say('fi', 'bad', String(e.message || e)); }
+    $('fiGo').disabled = false;
   };
   const wire = (id, file, dir) => {
     $(id + 'F').onclick = () => GV.app.ShowInFolder(file);
