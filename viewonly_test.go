@@ -13,6 +13,7 @@ import (
 func TestWriteTextFileStaysInRuns(t *testing.T) {
 	tempHome(t)
 	a := &App{}
+	defer a.closeCaseLogs() // Windows can't remove a folder with a file still open
 	runs, _ := a.RunsDir()
 	if err := a.WriteTextFile(filepath.Join(runs, "eth-1", "labels.csv"), "x"); err != nil {
 		t.Errorf("inside the runs folder: %v", err)

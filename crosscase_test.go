@@ -16,6 +16,7 @@ func TestCrossCaseLookup(t *testing.T) {
 	os.WriteFile(filepath.Join(other, "run", "n.csv"), []byte("address,role\n0xAbC,PATH\n0xhub,HUB_TERMINAL\n"), 0o644)
 	os.WriteFile(filepath.Join(other, "e.csv"), []byte("from,to\n0xabc,0xdef\n"), 0o644)
 	a := &App{active: "c1"}
+	defer a.closeCaseLogs() // Windows can't remove a folder with a file still open
 	if got := a.CrossCaseLookup([]string{"0xabc"}, nil, nil); len(got) != 0 {
 		t.Fatalf("off by default, got %v", got)
 	}
