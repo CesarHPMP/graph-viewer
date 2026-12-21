@@ -388,9 +388,9 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
 
 <dialog id="dCmd" class="narrow" aria-label="Command bar"><input id="cmdQ" type="search" placeholder="Type a command or an address…" autocomplete="off"><div id="cmdList" role="listbox"></div></dialog>
 
-<dialog id="dExport" class="narrow"><form>
+<dialog id="dExport"><form>
   <h2 class="dh">Export</h2>
-  <div class="db"><label class="fl" style="flex-direction:row;gap:8px"><input type="checkbox" id="expMask"> Mask CPF/CNPJ in the files below</label>
+  <div class="db"><label class="check"><input type="checkbox" id="expMask"> Mask CPF/CNPJ in the files below</label>
     <p class="small">CPF/CNPJ mascarados nos campos de identificação; texto livre e anexos não revisados. The case log keeps the SHA-256 of the unmasked version.</p>
     <div id="expList"></div></div>
   <div class="df"><span class="sp">Your edits are also kept in the app automatically.</span><button class="btn" id="expClose">Done</button></div>

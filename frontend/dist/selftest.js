@@ -91,6 +91,12 @@
     check('shape labels clear of the lines', !hit, hit && hit.textContent);
     clearPath();
 
+    // Export lists every format with its description: it needs the wide dialog.
+    $('exportBtn').click(); await wait(200);
+    check('export dialog wide', rect($('dExport')).width >= 700, rect($('dExport')).width);
+    check('export mask is a checkbox, not a stretched box', rect($('expMask')).width < 40, rect($('expMask')).width);
+    $('dExport').close();
+
     // Findings: grey-out ends when the panel closes or on Esc.
     showPanel('findings'); $('fDim').checked = true; $('fDim').oninput();
     showPanel('filters');
