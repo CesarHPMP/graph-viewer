@@ -12,3 +12,9 @@ test('roundUp keeps four significant digits and rounds up (an upper bound)', () 
   assert.equal(R.roundUp(0.000012345), '0.00001235');
   assert.equal(R.roundUp(15), '15');
 });
+
+test('a link\'s total value is rounded like its label', () => {
+  const rows = R.parseCsv('from,to,value_eth\n0x' + '1'.repeat(40) + ',0x' + '2'.repeat(40) + ',2.46502860710987\n');
+  const [e] = R.readCsvs([{ name: 'a.csv', rows, map: R.guessMapping(rows[0], 'a.csv') }]).edges;
+  assert.equal(e.props.find((p) => p[0] === 'Total value')[1], e.label); // was 2.46502860710987 ETH
+});

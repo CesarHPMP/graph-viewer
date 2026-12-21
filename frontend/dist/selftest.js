@@ -37,6 +37,22 @@
     // The address in the inspector stays on one line.
     select(key(A('2')));
     check('address on one line', getComputedStyle(document.querySelector('#details .val')).whiteSpace === 'nowrap');
+    // The inspector's everyday actions fit one row; the rest are behind More.
+    const tops = [...document.querySelectorAll('#details .acts:not(.dz) > .btn, #details .acts > .menu')].map((b) => rect(b).top);
+    check('inspector actions on one row', new Set(tops).size === 1, tops.join());
+    // Ctrl+K: the mouse moves the one highlight, it doesn't add a second.
+    openCmd(); $('cmdList').children[3].dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    check('command bar one highlight', $('cmdList').querySelectorAll('[aria-selected=true]').length === 1 && cmdCur === 3);
+    $('dCmd').close();
+    // Hidden entities: the stats line says how many are drawn of the total.
+    $('minDeg').value = 2; applyFilters();
+    check('stats drawn of total', /drawing 2 of 4 entities/.test($('stats').textContent), $('stats').textContent);
+    $('minDeg').value = 0; applyFilters();
+    // Circle is a circle, centred on the stage.
+    document.querySelector('#layouts [data-l=circle]').click(); await wait(900);
+    const vp = graph.nodes().map((k) => renderer.framedGraphToViewport(renderer.getNodeDisplayData(k)));
+    const w = Math.max(...vp.map((p) => p.x)) - Math.min(...vp.map((p) => p.x)), h = Math.max(...vp.map((p) => p.y)) - Math.min(...vp.map((p) => p.y));
+    check('circle is round', Math.abs(w - h) < 0.1 * w, `${Math.round(w)}x${Math.round(h)}`);
 
     // Fit keeps every entity clear of the tool pill, even a tall graph.
     stopForce();
@@ -54,6 +70,7 @@
     // Shape: one precision for every percentage; no hop label on a junction.
     const svg = shapeSVG(shape([...pathEdges].map((e) => [e, true, graph.getEdgeAttributes(e).t0]), 'forward'));
     const text = svg.replace(/<[^>]*>/g, ' '); // what is read, not attributes such as width="100%"
+    check('shape marks start and end', (svg.match(/<circle/g) || []).length === 2);
     check('shape percentages one precision', !/[^.\d]\d+%/.test(text), (text.match(/[^.\d]\d+%/) || [])[0]);
     // Drawn: no line may cross a hop label's box.
     const box = document.createElement('div');

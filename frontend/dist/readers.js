@@ -590,8 +590,7 @@
     const hashes = [...e.tx.keys()].filter((h) => h[0] !== '\u0000');
     const props = [['Transactions', String(e.n), 'count']];
     if (e.network) props.push(['Network', e.network, 'network']);
-    // The label rounds big totals; the property keeps the exact one.
-    if (e.hasV) props.push(['Total value', e.v.toLocaleString('en-US', { maximumSignificantDigits: 15 }) + e.unit, 'value']);
+    if (e.hasV) props.push(['Total value', fmtNum(e.v) + e.unit, 'value']);
     if (e.first) props.push(['First seen', e.first, 'first'], ['Last seen', e.last, 'last']);
     if (e.coinjoin) props.push(['CoinJoin', `${e.coinjoin} of these look like CoinJoin mixing: the sender can't be tied to a specific output`, 'coinjoin']);
     if (e.postmix) props.push(['Post-mix merge', 'Spends two or more CoinJoin outputs together: a lead that the mixed coins came back to one wallet, not proof', 'postmix']);

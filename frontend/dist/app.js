@@ -540,11 +540,11 @@ function restyle() {
 
 function stats() {
   const types = typeInfo.size;
-  $('stats').innerHTML = graph && graph.order
-    ? `<b>${esc(meta.label)}</b> · ${fmt(graph.order)} entities · ${fmt(graph.size)} links · ${types} type${types === 1 ? '' : 's'}`
-    : 'Empty graph: add entities, import a CSV or run a crawler';
   const shown = graph ? graph.order - hiddenNodes.size - walletOf.size + wallets.size : 0; // a wallet counts once
-  $('legend').textContent = (meta.format || '') + (graph && shown < graph.order ? ` · showing ${fmt(shown)} of ${fmt(graph.order)} entities` : '');
+  $('stats').innerHTML = graph && graph.order
+    ? `${shown < graph.order ? `drawing ${fmt(shown)} of ` : ''}${fmt(graph.order)} entities · ${fmt(graph.size)} links · ${types} type${types === 1 ? '' : 's'}`
+    : 'Empty graph: add entities, import a CSV or run a crawler';
+  $('stats').title = meta.format || '';
 }
 
 // ---------- positions ----------
@@ -1362,7 +1362,8 @@ function shapeSVG(s) {
   });
   const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), m = 0.15;
   const box = [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) - Math.min(...xs) + 2 * m, Math.max(...ys) - Math.min(...ys) + 2 * m];
-  return `<svg viewBox="${box.join(' ')}" width="100%" style="max-height:160px" role="img" aria-label="Trail shape">${segs.join('')}</svg>`
+  const dot = ([cx, cy], fill) => `<circle cx="${cx}" cy="${cy}" r="0.04" fill="${fill}" stroke="currentColor" stroke-width="0.02"/>`;
+  return `<h2>Trail shape · ● start · ○ end</h2><svg viewBox="${box.join(' ')}" width="100%" style="max-height:160px" role="img" aria-label="Trail shape">${segs.join('')}${dot(pts[0], 'currentColor')}${dot(pts[pts.length - 1], 'none')}</svg>`
     + `<ol class="small">${s.hs.map((h) => `<li>at most ${(h.len * 100).toFixed(1)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)} after the first hop${h.mixed ? ' · CoinJoin, left out of the median retention' : ''}</li>`).join('')}</ol>`
     + `<table class="small"><tr><td>Hops</td><td>${s.metrics.hops}</td></tr><tr><td>Total span</td><td>${hrs(s.metrics.span_h)}</td></tr>`
     + `<tr><td>Longest dwell</td><td>${hrs(s.metrics.dwell_h)}, before link #${s.metrics.dwell_hop}</td></tr>`
@@ -1640,6 +1641,8 @@ function renderDetails(k, editing) {
     <div class="acts">
       <button class="btn sm" id="pathV" title="Find the shortest money trail to another entity">Trace to…</button>
       <button class="btn sm" id="flowV" aria-pressed="${flowSet?.from === k}" title="Grey out everything that isn't upstream or downstream of this entity">${flowSet?.from === k ? 'Clear focus' : 'Focus'}</button>
+      <button class="btn sm" id="copyV">Copy</button>
+      <details class="menu"><summary class="btn sm">More</summary><div class="pop">
       <label class="check small" title="Only links in time order, as Trace to follows them"><input type="checkbox" id="flowTime" ${flowTimed ? 'checked' : ''}> in time order</label>
       ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV"
         title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
@@ -1647,9 +1650,6 @@ function renderDetails(k, editing) {
         title="Ask LayerZero, Wormhole, Across, Circle CCTP, deBridge and THORChain where funds in these transactions crossed to another chain">Follow bridge</button>` : ''}
       ${chain && GV.native && !/^(0x)?[0-9a-f]{64}$/i.test(n.label) ? `<button class="btn sm" id="watchV" aria-pressed="${isWatched(n.label)}"
         title="Alert me when funds move at this address">${isWatched(n.label) ? 'Watching' : 'Watch'}</button>` : ''}
-    </div>
-    <div class="acts quiet">
-      <button class="btn sm" id="copyV">Copy</button>
       <button class="btn sm" id="zoomV">Zoom to</button>
       <button class="btn sm edit" id="editV">Edit</button>
       <button class="btn sm edit" id="linkV">Link to…</button>
@@ -1660,6 +1660,7 @@ function renderDetails(k, editing) {
       ${cluster.length > 1 ? `<button class="btn sm" id="walletV" title="${clusterId(n).startsWith('peel:') ? PEEL_CAVEAT : CLUSTER_CAVEAT}">${walletOf.has(k)
         ? 'Expand cluster · ' + fmt(wallets.get(walletOf.get(k)).length) : 'Collapse cluster · ' + fmt(cluster.length)} addresses</button>` : ''}
       ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}
+      </div></details>
     </div>
     ${props.length ? `<h2>Properties</h2><dl>${props.map((p) => `<dt>${esc(p[0])}</dt><dd>${linkify(p[1])}</dd>`).join('')}</dl>` : ''}
     <div id="tagBox"></div><div id="mirrorBox"></div>
@@ -2094,6 +2095,7 @@ $('cmdQ').onkeydown = (e) => {
   } else if (e.key === 'Enter') { e.preventDefault(); runCmd(cmdCur); }
 };
 $('cmdList').onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) runCmd(+b.dataset.i); };
+$('cmdList').onmousemove = (e) => { const b = e.target.closest('[data-i]'); if (b && +b.dataset.i !== cmdCur) { cmdCur = +b.dataset.i; drawCmd(); } }; // one highlight, mouse or keys
 $('dCmd').onclick = (e) => { if (e.target === $('dCmd')) $('dCmd').close(); }; // click outside
 
 // ---------- findings: OSINT results, filtered ----------

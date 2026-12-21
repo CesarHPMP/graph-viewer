@@ -203,7 +203,7 @@ async function mirrorBox(k, v) {
   else if (chainOf(v) === 'tron') mirrors = [['eth', await same(v)]];
   const shown = mirrors.filter(([, m]) => m && m !== v);
   if (selected !== k || !shown.length || !$('mirrorBox')) return;
-  $('mirrorBox').innerHTML = shown.map(([to, m], i) => `<h2>Same key on ${to === 'tron' ? 'Tron' : 'EVM networks'}</h2><div class="val">${esc(m)}</div>`
+  $('mirrorBox').innerHTML = shown.map(([to, m], i) => `<h2>Same key on ${to === 'tron' ? 'Tron' : 'EVM networks'}</h2><div class="val lead">${esc(m)}</div>`
     + `<button class="btn sm edit" data-mirror="${i}">Crawl it</button>`).join('')
     + '<p class="small">If this is a wallet and not a contract, the same private key controls these addresses. That is a lead, not proof that the same person does.</p>';
   $('mirrorBox').querySelectorAll('[data-mirror]').forEach((b) => {

@@ -53,7 +53,7 @@ main{position:relative;display:grid;grid-template-columns:44px auto minmax(0,1fr
 #rail [data-p=help]{margin-top:auto}
 aside{width:260px;grid-column:2}#stage{grid-column:3}#details{grid-column:4}aside>[data-p]{display:none}aside>[data-p].on{display:block}
 .chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}#fList{max-height:none}#fSrc,#fText{width:100%;margin:4px 0}
-#cmdList{max-height:50dvh;overflow:auto;padding:4px}#cmdList .nb[aria-selected=true]{background:var(--hover)}
+#cmdList{max-height:50dvh;overflow:auto;padding:4px}#cmdList .nb:hover{background:none}#cmdList .nb[aria-selected=true]{background:var(--hover)}
 #cmdQ{width:100%;border:0;border-bottom:1px solid var(--line);padding:14px 16px;font-size:15px;background:none;color:var(--ink);outline:0}
 .col{display:flex;flex-direction:column;gap:6px;align-items:stretch}
 .menu hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
@@ -67,7 +67,7 @@ aside details:first-child summary h2{margin-top:0}
 .menu .pop{position:absolute;right:0;top:calc(100% + 6px);display:flex;flex-direction:column;gap:4px;padding:6px;min-width:170px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgb(0 0 0/.18);z-index:20}
 .menu .pop.left{left:0;right:auto}
 body:is(.viewonly,.offline) #moreBtn{background:var(--acc);color:var(--acc-ink)}
-body.viewonly #moreBtn::after{content:'View only'}body.offline #moreBtn::after{content:'Offline'}body.viewonly.offline #moreBtn::after{content:'View only · Offline'}.menu .pop .btn{justify-content:flex-start}
+body.viewonly #moreBtn::after{content:'View only'}body.offline #moreBtn::after{content:'Offline'}body.viewonly.offline #moreBtn::after{content:'View only · Offline'}.menu .pop .btn{justify-content:flex-start;border-color:transparent;background:none;min-height:32px;color:inherit}.menu .pop .btn:hover{background:var(--hover)}
 .types label{display:flex;align-items:center;gap:9px;padding:5px 6px;border-radius:6px;cursor:pointer;font-size:14px}
 .types label:hover{background:var(--hover)}
 .types input{accent-color:var(--ink);width:16px;height:16px;margin:0}
@@ -88,11 +88,11 @@ input[type=range]{width:100%;accent-color:var(--ink)}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--panel);border:1px solid var(--line)}
 .x{margin-left:auto;border:0;background:none;width:36px;height:36px;border-radius:8px;font-size:20px;line-height:1;color:var(--mute);flex:none}
 .x:hover{background:var(--hover)}
-.val{font:600 12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:10px 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.val{font:600 14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:10px 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.val.lead{font-size:12px;font-weight:400;color:var(--mute)}
 .note{background:var(--acc);color:var(--acc-ink);padding:6px 10px;border-radius:6px;font-weight:600;display:inline-block;margin:6px 0}
 .acts{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px}
 .acts .btn{min-height:34px;font-size:13px;padding:0 10px;text-decoration:none}
-.acts.quiet{margin-top:0}.acts.quiet .btn{min-height:28px;border-color:transparent;background:none;color:var(--mute)}.acts.quiet .btn:hover{background:var(--hover);color:var(--ink)}
 .acts.dz{margin-top:18px;padding-top:12px;border-top:1px solid var(--line)}
 dl{margin:0;display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr);gap:0;font-size:13px}
 dt,dd{padding:6px 0;border-bottom:1px solid var(--line);margin:0}
@@ -112,7 +112,6 @@ dd{overflow-wrap:anywhere;white-space:pre-wrap}
 .busy{position:absolute;left:50%;top:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:99px;font-size:13px;font-weight:600;display:none;z-index:4;white-space:nowrap}
 .busy.on{display:block}
 .err{color:#e5484d;font-weight:600}
-.legend{position:absolute;left:12px;top:40px;font-size:12px;color:var(--mute);z-index:3;pointer-events:none}
 
 .btn.sm{min-height:34px;font-size:13px;padding:0 10px;text-decoration:none}
 .btn.danger{color:#e5484d}
@@ -122,7 +121,7 @@ dd{overflow-wrap:anywhere;white-space:pre-wrap}
 .menu .pop.up{top:auto;bottom:calc(100% + 8px);left:0;right:auto}
 .corner{position:absolute;left:12px;top:10px;display:flex;gap:8px;align-items:center;z-index:3;max-width:calc(100% - 24px)}
 .tabs,.tab{display:flex;gap:2px}.tabs{gap:4px;flex:0 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
-header>*{flex:none}header .search{flex:1 1 220px}header .tabs{flex:0 1 auto}.tab{flex:none}
+header>*{flex:none}header .search{flex:1 1 220px}header .tabs,header .stats{flex:0 1 auto}.tab{flex:none}
 .tabs .btn{min-height:30px;border-color:transparent;background:none;font-weight:500}.tabs .btn.pri{background:var(--hover);color:var(--ink);font-weight:600}
 .modebar{position:absolute;left:50%;top:60px;transform:translateX(-50%);background:var(--acc);color:var(--acc-ink);border-radius:99px;padding:6px 8px 6px 16px;font-weight:600;font-size:14px;display:none;align-items:center;gap:10px;z-index:4;box-shadow:0 6px 20px rgb(0 0 0/.25)}
 .modebar.on{display:flex}
@@ -216,8 +215,8 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
 <body>
 <div class="app">
   <header>
-    <h1 title="Graph Viewer"><i></i></h1>
-    <span id="tabs" class="tabs" aria-label="Open graphs"></span>
+    <h1><i></i>Graph Viewer</h1>
+    <span id="tabs" class="tabs" aria-label="Open graphs"></span><span class="stats" id="stats">No graph open</span>
     <div class="search">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="q" type="search" placeholder="Search addresses, hashes, labels…  ( / )" autocomplete="off" aria-label="Search entities">
@@ -300,7 +299,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
     </aside>
     <section id="stage">
       <div id="sigma"></div>
-      <div class="corner"><button class="btn sm" id="filterChip" hidden></button><span class="stats" id="stats">No graph open</span></div>
+      <div class="corner"><button class="btn sm" id="filterChip" hidden></button></div>
       <div class="tools">
         <details class="menu edit"><summary class="btn sm" aria-label="Add">+ Add</summary><div class="pop up">
           <button class="btn sm" id="addEnt" title="Add entity (N)">Entity</button>
@@ -324,7 +323,6 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
         </div>
       </div>
       <div class="busy" id="busy"></div>
-      <div class="legend" id="legend"></div>
     </section>
     <section id="details" aria-live="polite"></section>
   </main>
