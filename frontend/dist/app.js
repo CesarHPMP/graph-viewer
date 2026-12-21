@@ -26,6 +26,7 @@ const isFake = (a) => /NOT THE OFFICIAL/i.test(a.unit) || !!(a.tx && a.tx.poison
 const day = (t) => new Date(t).toISOString().slice(0, 10);
 const minByUnit = new Map(); // unit -> the amount filter's minimum for links in it
 let filtersOn = 0, railOn = '', railLast = 'filters'; // active filters; the open side panel and the last one
+let findFlag = '', findSet = null; // Findings panel: the chosen flag; entities left bright on the graph
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
 const pathLabels = new Map(); // trace link -> "#3 · 2024-02-15 UTC · 1.2 BTC"
@@ -634,7 +635,7 @@ function nodeReducer(k, a) {
     else { r.color = T.dim; r.label = ''; r.zIndex = 0; }
     return r;
   }
-  if (flowSet && !flowSet.nodes.has(k)) { r.color = T.dim; r.label = ''; r.zIndex = 0; return r; }
+  if ((flowSet && !flowSet.nodes.has(k)) || (findSet && !findSet.has(k))) { r.color = T.dim; r.label = ''; r.zIndex = 0; return r; }
   if (!view.labels) r.label = '';
   if (k === linkFrom) { r.highlighted = true; r.forceLabel = true; r.color = T.acc; r.label = a.label; return r; }
   if (!focusSet && labelSet && r.label) { if (labelSet.has(k)) r.forceLabel = true; else r.label = ''; }
@@ -662,6 +663,7 @@ function edgeReducer(k, a) {
     return { ...a, color: T.dim, label: '' };
   }
   if (flowSet && !flowSet.edges.has(k)) return { ...a, color: T.dim, label: '' };
+  if (findSet && !findSet.has(graph.source(k)) && !findSet.has(graph.target(k))) return { ...a, color: T.dim, label: '' };
   if (k === selectedEdge) return { ...a, color: T.edgeSel, size: 3, zIndex: 2, label: a.dlabel === 'link' ? '' : a.dlabel };
   if (a.pdup) return { ...a, hidden: true };
   const lab = a.pn ? a.plabel : a.dlabel === 'link' ? '' : a.dlabel;
@@ -875,7 +877,7 @@ function applyFilters(again) {
   if (sig !== walletSig && again !== true) { walletSig = sig; groupParallel(); applyFilters(true); return; }
   if (selected && hiddenNodes.has(selected)) { selected = null; closeDetails(); }
   if (flowSet) flowSet = graph.hasNode(flowSet.from) ? flowFrom(flowSet.from, flowSet.timed) : null; // follow the filters
-  setFocus(); stats(); filterChip();
+  setFocus(); stats(); filterChip(); renderFindings();
 }
 ['onlyNotes', 'hideLeaves', 'noFake', 'dFrom', 'dTo', 'bundleAuto', 'changes'].forEach((id) => $(id).addEventListener('change', applyFilters));
 $('walletAll').addEventListener('change', () => { flippedClusters.clear(); applyFilters(); });
@@ -1772,6 +1774,11 @@ let hits = [], cursor = -1, searchT = 0;
 function runSearch() {
   const qs = $('q').value.trim().toLowerCase();
   if (!qs || !graph) { hideResults(); return; }
+  hits = findEntities(qs);
+  cursor = hits.length ? 0 : -1;
+  drawResults();
+}
+function findEntities(qs) {
   if (!searchIndex) {
     searchIndex = [];
     graph.forEachNode((k, a) => {
@@ -1788,9 +1795,7 @@ function runSearch() {
     if (qs.length > 1 || r < 2) rank.set(k, r); // one letter matches almost everything: starts-with only
 
   }
-  hits = [...rank.keys()].sort((x, y) => rank.get(x) - rank.get(y) || graph.degree(y) - graph.degree(x)).slice(0, 60);
-  cursor = hits.length ? 0 : -1;
-  drawResults();
+  return [...rank.keys()].sort((x, y) => rank.get(x) - rank.get(y) || graph.degree(y) - graph.degree(x)).slice(0, 60);
 }
 function drawResults() {
   const r = $('results');
@@ -1830,6 +1835,7 @@ setTimeout(() => { if (!store.get('help-seen') && !document.querySelector('dialo
 
 // ---------- keyboard ----------
 addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) { e.preventDefault(); openCmd(); return; }
   if (e.target.matches('input,textarea,select') || document.querySelector('dialog[open]')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); showPanel(railOn || railLast); }
@@ -2036,7 +2042,7 @@ function showPanel(p) {
   if (railOn) railLast = railOn;
   $('side').hidden = !railOn;
   document.querySelectorAll('#rail [data-p], #side>[data-p]').forEach((el) => el.classList.toggle('on', el.dataset.p === railOn));
-  filterChip();
+  filterChip(); renderFindings();
 }
 $('rail').onclick = (ev) => {
   const b = ev.target.closest('button'); if (!b) return;
@@ -2054,6 +2060,67 @@ function filterChip() {
   $('filterChip').textContent = `Filters · ${filtersOn}`;
 }
 $('filterChip').onclick = () => showPanel('filters');
+
+// ---------- command bar (Ctrl+K) ----------
+// Every visible button of the menus, rail and tools, plus matching entities.
+let cmdItems = [], cmdCur = 0;
+const cmdName = (b) => (b.textContent.trim() || b.getAttribute('aria-label') || b.title).replace(/…$/, '');
+function openCmd() { $('cmdQ').value = ''; drawCmd(); $('dCmd').showModal(); }
+function drawCmd() {
+  const q = $('cmdQ').value.trim().toLowerCase();
+  const btns = [...document.querySelectorAll('header .pop button, #rail button, .tools button, #side>[data-p] .col button, #side>[data-p]>button')]
+    .filter((b) => !b.disabled && !b.closest('[hidden]') && cmdName(b).toLowerCase().includes(q));
+  const ents = q && graph ? findEntities(q).slice(0, 8) : [];
+  cmdItems = [...btns.map((b) => [cmdName(b), () => b.click(), '']),
+    ...ents.map((k) => [nodeLabel(k), () => select(k, true), fmt(graph.degree(k)) + ' links'])];
+  cmdCur = Math.min(cmdCur, Math.max(0, cmdItems.length - 1));
+  $('cmdList').innerHTML = cmdItems.map(([l, , t], i) => `<button class="nb" role="option" data-i="${i}" aria-selected="${i === cmdCur}"><span class="l">${esc(l)}</span><span class="e">${esc(t)}</span></button>`).join('') || '<p class="small">Nothing matches</p>';
+}
+function runCmd(i) { const c = cmdItems[i]; $('dCmd').close(); if (c) c[1](); }
+$('cmdQ').oninput = () => { cmdCur = 0; drawCmd(); };
+$('cmdQ').onkeydown = (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    cmdCur = (cmdCur + (e.key === 'ArrowDown' ? 1 : -1) + cmdItems.length) % Math.max(1, cmdItems.length);
+    drawCmd(); $('cmdList').querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') { e.preventDefault(); runCmd(cmdCur); }
+};
+$('cmdList').onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) runCmd(+b.dataset.i); };
+$('dCmd').onclick = (e) => { if (e.target === $('dCmd')) $('dCmd').close(); }; // click outside
+
+// ---------- findings: OSINT results, filtered ----------
+const findSource = { ofac_entity: 'OFAC', tag_label: 'Tags', chainabuse_reports: 'Chainabuse', github_mentions: 'GitHub', mentions: 'Mentions',
+  etherscan_tag: 'Etherscan', owner_name: 'Owner', frozen: 'Frozen lists', usdt_blacklist_history: 'Frozen lists', delegated_to: 'Delegation' };
+function findings() {
+  const out = [];
+  graph.forEachNode((k, a) => {
+    const p = new Map(a.d.props.map((x) => [x[2] || x[0], x[1]]));
+    const flags = (p.get('osint_flags') || '').split(/\s+/).filter(Boolean), errors = p.get('osint_errors') || '';
+    const sources = [...new Set([...p.keys()].map((x) => findSource[x]).filter(Boolean))];
+    if (flags.length || errors) out.push({ k, a, flags, errors, sources });
+  });
+  return out;
+}
+function renderFindings() {
+  if (railOn !== 'findings' && !findSet) return;
+  const all = graph ? findings() : [], src = $('fSrc').value, q = $('fText').value.trim().toLowerCase();
+  const counts = new Map();
+  all.forEach((f) => f.flags.forEach((x) => counts.set(x, (counts.get(x) || 0) + 1)));
+  $('fChips').innerHTML = [...counts].sort((x, y) => y[1] - x[1])
+    .map(([f, n]) => `<button class="btn sm${f === findFlag ? ' pri' : ''}" data-f="${esc(f)}" aria-pressed="${f === findFlag}">${esc(f)} · ${fmt(n)}</button>`).join('');
+  $('fSrc').innerHTML = '<option value="">All sources</option>'
+    + [...new Set(all.flatMap((f) => f.sources))].sort().map((s) => `<option${s === src ? ' selected' : ''}>${esc(s)}</option>`).join('');
+  const shown = all.filter((f) => (!findFlag || f.flags.includes(findFlag)) && (!src || f.sources.includes(src)) && (!$('fErr').checked || f.errors)
+    && (!q || [f.a.d.label, f.a.d.notes, ...f.flags, f.errors].join(' ').toLowerCase().includes(q)));
+  findSet = $('fDim').checked ? new Set(shown.map((f) => f.k)) : null;
+  $('fList').innerHTML = !all.length ? '<p class="small">No OSINT results yet: run OSINT from ⋯ or on an entity.</p>'
+    : shown.slice(0, 300).map((f) => `<button class="nb" data-k="${esc(f.k)}"><span class="dot" style="background:${f.a.color}"></span>`
+      + `<span class="l">${esc(f.a.d.notes || f.a.d.label)}</span><span class="e">${esc(f.flags.join(' ') || 'lookup failed')}</span></button>`).join('')
+      + (shown.length > 300 ? `<p class="small">and ${fmt(shown.length - 300)} more</p>` : '') + (shown.length ? '' : '<p class="small">None match</p>');
+}
+$('fChips').onclick = (e) => { const b = e.target.closest('[data-f]'); if (!b) return; findFlag = findFlag === b.dataset.f ? '' : b.dataset.f; renderFindings(); refresh(); };
+['fSrc', 'fText', 'fErr', 'fDim'].forEach((id) => ($(id).oninput = () => { renderFindings(); refresh(); }));
+$('fList').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b && graph.hasNode(b.dataset.k)) select(b.dataset.k, true); };
 $('traceTool').onclick = () => (selected && $('pathV') ? $('pathV').click() : toast('Select an entity first, then Trace'));
 
 // ---------- export ----------

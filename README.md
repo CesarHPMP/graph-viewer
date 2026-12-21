@@ -87,7 +87,12 @@ account, nothing uploaded anywhere.
   it, and a "Filters · N" chip says how many filters are on while folded.
   Crawl, OSINT, Watch and Trace to… also sit on the selected entity. A pill
   at the bottom of the canvas adds entities, links and new graphs, traces,
-  opens the layouts, fits, zooms and undoes.
+  opens the layouts, fits, zooms and undoes. **Ctrl+K** opens a command
+  bar that runs any of those actions or jumps to a matching entity.
+- **Findings panel** (flag icon): the OSINT results on the graph, with a
+  chip per flag and its count, a source filter, a text filter, "Only failed
+  lookups", and "Grey out the rest on the graph". Click a row to select and
+  centre that entity.
 - **Tabs**: every graph you open (or *New graph*, or a finished crawl) gets
   its own tab, and *Add* merges into the open one. Tabs are kept between
   sessions; switching a tab starts its undo history afresh and clears a
