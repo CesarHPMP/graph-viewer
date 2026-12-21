@@ -61,7 +61,7 @@ func (a *App) RunsDir() (string, error) {
 
 // NewRunDir creates a fresh folder for one crawl and returns its path.
 func (a *App) NewRunDir(chain string) (string, error) {
-	if chain != "eth" && chain != "btc" && chain != "tron" && chain != "osint" && chain != "bridge" && chain != "ptax" {
+	if chain != "eth" && chain != "btc" && chain != "tron" && chain != "osint" && chain != "bridge" && chain != "ptax" && chain != "bcb" {
 		return "", fmt.Errorf("unknown chain %q", chain)
 	}
 	base, err := a.RunsDir()

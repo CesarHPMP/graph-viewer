@@ -2,6 +2,7 @@ package report
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -189,5 +190,24 @@ func TestReportCaseChain(t *testing.T) {
 	es, _ := audit.ReadEntries(filepath.Join(dir, "s1", audit.FileName))
 	if !strings.Contains(page, "<td>"+fmtTime(es[0].Time)+" — não encerrado</td>") || !strings.Contains(page, "pc-one") || !strings.Contains(page, "pc-two") {
 		t.Error("the header must give the first session's start, no end while open, and every session's computer")
+	}
+}
+
+// The BCB lists section: listings by CNPJ root, "não consta" only after a
+// good answer, and inconclusive for all when the lookup failed.
+func TestReportBCBLists(t *testing.T) {
+	ok := audit.Entry{Kind: "bcb lists", Data: map[string]any{"consulted_at": "2026-12-21T18:00:00Z", "run_folder": "/r", "counts": map[string]any{"art. 22": 25.0, "art. 88": 120.0},
+		"results": map[string]any{"39695312": []any{map[string]any{"list": "art. 88", "title": "Exch S.A.", "kind": "Corretora", "phase": "Em exame"}}, "12345678": []any{}}, "unrecognised": []any{"***.456.789-**"}}}
+	var b strings.Builder
+	bcbSection(func(f string, a ...any) { fmt.Fprintf(&b, f, a...) }, ok, "2.3")
+	for _, want := range []string{"art. 88: Exch S.A., Corretora, Em exame", "não consta em nenhuma das duas listas", "art. 22: 25; art. 88: 120", "Não é certidão", "entrada 2.3", "não consultado (1): ***.456.789-**"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("lacks %q", want)
+		}
+	}
+	b.Reset()
+	bcbSection(func(f string, a ...any) { fmt.Fprintf(&b, f, a...) }, audit.Entry{Kind: "bcb lists", Data: map[string]any{"inconclusive": true, "error": "BCB art. 22 list: no entries"}}, "1")
+	if !strings.Contains(b.String(), "Inconclusivo") || strings.Contains(b.String(), "não consta") {
+		t.Error("a failed lookup must be inconclusive, never not listed")
 	}
 }

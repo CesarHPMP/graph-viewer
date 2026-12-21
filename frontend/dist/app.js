@@ -1756,6 +1756,7 @@ function renderDetails(k, editing) {
         title="Ask LayerZero, Wormhole, Across, Circle CCTP, deBridge and THORChain where funds in these transactions crossed to another chain">Follow bridge</button>` : ''}
       ${chain && GV.native && !/^(0x)?[0-9a-f]{64}$/i.test(n.label) ? `<button class="btn sm" id="watchV" aria-pressed="${isWatched(n.label)}"
         title="Alert me when funds move at this address">${isWatched(n.label) ? 'Watching' : 'Watch'}</button>` : ''}
+      ${GV.native && cnpjOf(n) ? '<button class="btn sm" id="bcbV" title="This entity\'s CNPJ in the Banco Central\'s lists of virtual-asset providers (Res. BCB 520), kept as evidence for the report">BCB lists</button>' : ''}
       <button class="btn sm" id="zoomV">Zoom to</button>
       <button class="btn sm edit" id="editV">Edit</button>
       <button class="btn sm edit" id="linkV">Link to…</button>
@@ -1792,6 +1793,7 @@ function renderDetails(k, editing) {
   D.classList.add('on'); D.scrollTop = 0;
   tagBox(k); mirrorBox(k, n.label);
   if ($('watchV')) $('watchV').onclick = () => toggleWatch(k);
+  if ($('bcbV')) $('bcbV').onclick = () => bcbLists(n);
   if ($('seizeF')) $('seizeF').onsubmit = (ev) => { ev.preventDefault(); recordSeizure(k, Object.fromEntries(new FormData(ev.target))); };
   $('findF').querySelectorAll('button[data-v]').forEach((b) => { b.onclick = (ev) => { ev.preventDefault(); judgeFinding(k, b.dataset.v); }; });
   if ($('attachV')) $('attachV').onclick = async () => {

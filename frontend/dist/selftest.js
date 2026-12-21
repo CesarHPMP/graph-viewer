@@ -38,6 +38,11 @@
     select(key(A('2')));
     const val = document.querySelector('#details .val');
     check('address on one line, not cut', getComputedStyle(val).whiteSpace === 'nowrap' && val.scrollWidth <= val.clientWidth && val.title === A('2'), `${val.scrollWidth} > ${val.clientWidth}`);
+    // BCB lists is offered only for an entity with a CNPJ.
+    const props3 = graph.getNodeAttribute(key(A('3')), 'd').props;
+    props3.push(['CNPJ', '12.345.678/0001-90']); select(key(A('3')));
+    const withCnpj = !!$('bcbV'); props3.pop(); select(key(A('2')));
+    check('BCB lists only with a CNPJ', withCnpj && !$('bcbV'));
     // The inspector's everyday actions fit one row; the rest are behind More.
     const tops = [...document.querySelectorAll('#details .acts:not(.dz) > .btn, #details .acts > .menu')].map((b) => rect(b).top);
     check('inspector actions on one row', new Set(tops).size === 1, tops.join());

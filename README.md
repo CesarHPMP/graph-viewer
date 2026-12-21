@@ -406,6 +406,15 @@ graph-viewer tags list               # every pack with its SHA-256
   an exchange account number can't be matched and are counted in the pack.
   Other official crypto lists, such as Japan's MoF and the UK's OFSI, aren't
   included yet.
+- **BCB lists of virtual-asset providers.** On an entity with a `CNPJ`
+  property, **More → BCB lists** checks every CNPJ in the graph, by its
+  8-digit root, against the Banco Central's two public lists: institutions
+  authorised to offer virtual-asset services (art. 22) and providers in the
+  authorisation process (art. 88, with their phase). Both answers are kept as
+  evidence in an audited run folder and the result goes into the report
+  (section 5-M) with the time consulted. The lists carry no dates, so the
+  report says the status is as of that time only. If either list can't be read
+  the lookup is inconclusive, never "not listed".
   An entity's panel lists every tag for it with its pack, source, confidence
   and date.
 - **Your own tags:** label entities, then **Save your labels as a tag file**

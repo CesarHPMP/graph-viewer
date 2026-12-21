@@ -1173,6 +1173,17 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 		}
 	}
 
+	// 5-M. The Banco Central's lists of virtual-asset providers, latest lookup.
+	var bcb *audit.Entry
+	for i := range es {
+		if es[i].Kind == "bcb lists" {
+			bcb = &es[i]
+		}
+	}
+	if bcb != nil {
+		bcbSection(w, *bcb, f.ref[bcb.Hash])
+	}
+
 	// 5-L. Entities every time-ordered route between two ends passes through.
 	var routes []audit.Entry
 	for _, e := range es {
@@ -1436,4 +1447,47 @@ func list(ls []string) string {
 	}
 	b.WriteString("</ul>")
 	return b.String()
+}
+
+// bcbSection prints a "bcb lists" step: each CNPJ root's listings, or
+// inconclusive for all when the lookup failed.
+func bcbSection(w func(string, ...any), e audit.Entry, ref string) {
+	d := e.Data
+	w(`<h2>5-M. Listas do Banco Central (Res. BCB 520)</h2>
+<p class="small">Situação nas listas publicadas pelo Banco Central (art. 22 / art. 88, Res. BCB 520), consultadas em %s (entrada %s; respostas guardadas com SHA-256 em <code>%s</code>). Não é certidão; a fonte não informa a data da lista. Busca apenas pela raiz do CNPJ (8 dígitos) registrada pelo examinador na entidade.</p>`,
+		h(fmtTime(str(d["consulted_at"]))), ref, h(str(d["run_folder"])))
+	if b, _ := d["inconclusive"].(bool); b {
+		w(`<p><b>Inconclusivo</b> para todos os CNPJs consultados: %s</p>`, h(str(d["error"])))
+		return
+	}
+	c, _ := d["counts"].(map[string]any)
+	w(`<p class="small">Itens nas listas: art. 22: %d; art. 88: %d.</p><table><tr><th>Raiz do CNPJ</th><th>Situação</th></tr>`, int(num(c["art. 22"])), int(num(c["art. 88"])))
+	rs, _ := d["results"].(map[string]any)
+	roots := slices.Sorted(maps.Keys(rs))
+	for _, r := range roots[:min(50, len(roots))] {
+		var where []string
+		ls, _ := rs[r].([]any)
+		for _, x := range ls {
+			m, _ := x.(map[string]any)
+			where = append(where, h(strings.Trim(str(m["list"])+": "+str(m["title"])+", "+str(m["kind"])+", "+str(m["phase"]), ", ")))
+		}
+		if len(where) == 0 {
+			where = []string{"não consta em nenhuma das duas listas"}
+		}
+		w(`<tr><td class="hash">%s</td><td>%s</td></tr>`, h(r), strings.Join(where, "<br>"))
+	}
+	w(`</table>`)
+	if len(roots) > 50 {
+		w(`<p class="small">E mais %d raízes de CNPJ (seção 7).</p>`, len(roots)-50)
+	}
+	if u, _ := d["unrecognised"].([]any); len(u) > 0 {
+		var docs []string
+		for _, x := range u[:min(50, len(u))] {
+			docs = append(docs, h(str(x)))
+		}
+		w(`<p>CNPJ não reconhecido (nem raiz de 8 nem CNPJ de 14 dígitos): não consultado (%d): %s</p>`, len(u), strings.Join(docs, "; "))
+		if len(u) > 50 {
+			w(`<p class="small">E mais %d.</p>`, len(u)-50)
+		}
+	}
 }

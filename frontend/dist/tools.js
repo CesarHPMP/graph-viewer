@@ -944,3 +944,18 @@ async function followBridge(k) {
 $('undo').disabled = true;
 setLayoutButton('');
 initCapabilities().then((opened) => { if (!opened) restore(); });
+
+// ---------- Banco Central lists of virtual-asset providers ----------
+// The examiner puts an exchange's CNPJ on its entity as a property; every
+// such CNPJ in the graph is looked up at once, by its 8-digit root only.
+const cnpjOf = (n) => (n.props.find((p) => /^cnpj$/i.test(p[0])) || [])[1] || '';
+async function bcbLists(n) {
+  if (offline) { toast('Offline: the BCB lists are an online service'); return; }
+  const all = []; graph.forEachNode((k, a) => { if (cnpjOf(a.d)) all.push(cnpjOf(a.d)); });
+  const r = await GV.app.BCBLists(all);
+  const mine = r.results && r.results[r.roots[cnpjOf(n)]];
+  toast(r.inconclusive ? 'BCB lists: inconclusive (' + r.error + ')'
+    : !mine ? 'BCB lists: that CNPJ is not 8 or 14 digits'
+      : mine.length ? 'BCB lists: ' + mine.map((x) => `${x.list}: ${x.title}, ${[x.kind, x.phase].filter(Boolean).join(', ')}`).join('; ')
+        : 'BCB lists: in neither list (art. 22 or art. 88)');
+}
