@@ -598,7 +598,9 @@ destination transaction. The chains' own canonical bridges are not covered yet.
 
 **THORChain** swaps are followed too, through THORNode's
 `/thorchain/tx/status` on Liquify's public gateway (no key; its URL is named
-in the audit log). Each outbound carries `OUT:<inbound hash>` (or `REFUND:`)
+in the audit log). Every transaction sent to Follow bridge, Ethereum ones
+included, is therefore also sent to Liquify, a third party; offline mode
+blocks it like the other explorers. Each outbound carries `OUT:<inbound hash>` (or `REFUND:`)
 as its memo, which ties it to the inbound; refunds are their own status, and a
 streaming swap can pay out several times. Before any outbound exists, the
 inbound's memo only states where the swap should pay. On a Bitcoin address,

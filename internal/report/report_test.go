@@ -64,6 +64,9 @@ func TestReport(t *testing.T) {
 	if strings.Contains(page, `"hash">0xtagged`) || strings.Contains(page, "0xold") || strings.Contains(page, "0xprev") {
 		t.Error("a tagged hub or an out-of-window link is listed")
 	}
+	if !strings.Contains(page, "<b>Perdas em DEX.</b>") || !strings.Contains(page, "PARK, E.") || strings.Contains(page, "REITER") {
+		t.Error("an ETH crawl's annex: want the DEX note and its source, and no co-spend source")
+	}
 	if !strings.Contains(page, "5-F. Anexos") || !strings.Contains(page, "resposta.pdf") || !strings.Contains(page, "dados pessoais") || !r.OK() {
 		t.Errorf("attachment not listed, or the log fails: %v", r.Problems)
 	}
