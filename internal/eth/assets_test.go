@@ -246,3 +246,19 @@ func TestBlockscoutBadKey(t *testing.T) {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 }
+
+// Keyless Blockscout allows about 10 calls per 12 minutes: the crawl starts
+// at that pace whatever --rate-sleep says, and says so, so it doesn't look hung.
+func TestBlockscoutKeylessPace(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) }))
+	defer srv.Close()
+	oldURL, oldPace := Blockscout["42220"], KeylessPace
+	Blockscout["42220"], KeylessPace = srv.URL+"/api", 0.001
+	defer func() { Blockscout["42220"], KeylessPace = oldURL, oldPace }()
+	dir, out := t.TempDir(), &bytes.Buffer{}
+	pa, _ := crawl.Parse("t", []string{"--source", "blockscout", "--network", "celo", "--seed", "0x0000000000000000000000000000000000000001", "--rate-sleep", "0", "--out", filepath.Join(dir, "e.csv"), "--nodes-out", filepath.Join(dir, "n.csv")}, Options)
+	Run(context.Background(), ConfigFrom(pa), crawl.Log{Out: out, Err: out})
+	if !strings.Contains(out.String(), "one call every 0.001 s") {
+		t.Fatalf("pace not raised to the keyless limit:\n%s", out)
+	}
+}

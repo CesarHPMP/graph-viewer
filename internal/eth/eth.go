@@ -36,6 +36,10 @@ var APIBase = "https://api.etherscan.io/v2/api"
 // about 10 calls per 12 minutes without one.
 var BlockscoutPro = "https://api.blockscout.com/"
 
+// KeylessPace is the least time between keyless Blockscout calls: the
+// public explorers allow about 10 calls per 12 minutes.
+var KeylessPace = 72.0
+
 var Blockscout = map[string]string{"10": "https://explorer.optimism.io/api", "42220": "https://celo.blockscout.com/api"}
 
 // Config holds the command-line options.
@@ -194,7 +198,7 @@ func (c *client) fetch(method, u, body string) (map[string]any, error) {
 // need a paid plan.
 var refusals = map[string]string{
 	"apikey":                      "etherscan refused the API key",
-	"freeapiaccessisnotsupported": "etherscan serves this network only on a paid plan (pago no Etherscan)",
+	"freeapiaccessisnotsupported": "etherscan serves this network only on a paid plan (pago no Etherscan); for optimism and celo use --source blockscout",
 	"unsupportedchainid":          "etherscan doesn't support this network",
 	"freeapilimitreached":         "etherscan's daily limit for free keys on this network is used up",
 }
@@ -781,7 +785,8 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		blockscout = BlockscoutPro + cfg.Net.ID + "/api"
 		log.Printf("[source] Blockscout Pro API with your key: %s", blockscout)
 	default:
-		log.Printf("[source] Blockscout without a key: %s (about 10 calls per 12 minutes; a free key from dev.blockscout.com allows 5 a second)", blockscout)
+		cfg.RateSleep = max(cfg.RateSleep, KeylessPace)
+		log.Printf("[source] Blockscout without a key: %s, one call every %g s, so this is slow (a free key from dev.blockscout.com allows 5 a second)", blockscout, cfg.RateSleep)
 	}
 	if cfg.Net.ID != "1" || cfg.Tokens.on() || cfg.Internal {
 		what := []string{"network " + cfg.Net.Name + " (chain " + cfg.Net.ID + ")"}
@@ -1029,7 +1034,7 @@ var Options = []crawl.Opt{
 	{Name: "--reexpand-hubs", Kind: "flag"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
 	{Name: "--source", Kind: "str", Default: "etherscan", Choices: []string{"etherscan", "blockscout"}, Help: "Where to read the network: Etherscan (needs --api-key) or Blockscout (optimism and celo; a free key is optional but far faster)"},
-	{Name: "--network", Kind: "str", Default: "ethereum", Help: "EVM network to crawl through Etherscan: ethereum, polygon, arbitrum, linea, celo; bsc, base, optimism and avalanche need a paid Etherscan plan; or a chain id"},
+	{Name: "--network", Kind: "str", Default: "ethereum", Help: "EVM network to crawl through Etherscan: ethereum, polygon, arbitrum, linea, celo; bsc, base, optimism and avalanche need a paid Etherscan plan (optimism and celo also work keyless with --source blockscout); or a chain id"},
 	{Name: "--tokens", Kind: "list", Help: "Also follow ERC-20 transfers: 'all', or tokens by symbol (USDT USDC DAI WETH, BRZ BRLA BRL1; official contracts only) or contract address"},
 	{Name: "--internal", Kind: "flag", Help: "Also follow internal transfers (value moved by contracts)"},
 	{Name: "--identify-contracts", Kind: "flag", Help: "After the crawl, ask Etherscan for the verified name of every contract found and classify it as SWAP (router, DEX), BRIDGE (funds leave for another chain), MIXER, TOKEN or CONTRACT; adds contract_name and contract_kind to the nodes file"},
