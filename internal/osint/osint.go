@@ -929,7 +929,12 @@ func (r *runner) write(items []*Finding) error {
 			flagged++
 		}
 		row := pycsv.NewRow()
-		set := func(k string, v pycsv.Value) { row.Set(k, v) }
+		set := func(k string, v pycsv.Value) {
+			if s, ok := v.(string); ok {
+				v = crawl.SafeCell(s) // names and links come from outside sources
+			}
+			row.Set(k, v)
+		}
 		set("address", f.Address)
 		set("chain", f.Chain)
 		set("label", f.Summary())

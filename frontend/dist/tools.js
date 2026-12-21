@@ -101,8 +101,8 @@ function applyOsint(rows) {
     updated++;
     const props = d.props.filter((p) => !keep.includes(p[2] || p[0]));
     for (const h of keep) {
-      const v = row[col(h)];
-      if (v === undefined || v === '' || v === 'False' || h === 'balance_unit') continue;
+      const v = String(row[col(h)] ?? '').replace(/^'(?=[=+\-@])/, ''); // see SafeCell
+      if (v === '' || v === 'False' || h === 'balance_unit') continue;
       props.push([h === 'balance' ? 'balance (' + (row[col('balance_unit')] || '') + ')' : h, v, h]);
     }
     d.props = props;

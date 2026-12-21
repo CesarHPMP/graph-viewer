@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
@@ -147,5 +148,24 @@ func TestFetchFailed(t *testing.T) {
 	nodes, _ := os.ReadFile(filepath.Join(dir, "n.csv"))
 	if !bytes.Contains(nodes, []byte(a+",FETCH_FAILED")) || !bytes.Contains(errb.Bytes(), []byte("could not be fetched")) {
 		t.Fatalf("nodes:\n%s\nlog:\n%s", nodes, errb.String())
+	}
+}
+
+// A refused API key stops the crawl at once.
+func TestBadKey(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		json.NewEncoder(w).Encode(map[string]any{"status": "0", "message": "NOTOK", "result": "Invalid API Key (#err2)|1"})
+	}))
+	defer srv.Close()
+	old := APIBase
+	APIBase = srv.URL
+	defer func() { APIBase = old }()
+	dir := t.TempDir()
+	pa, _ := crawl.Parse("t", []string{"--api-key", "bad", "--seed", "0x0000000000000000000000000000000000000001", "--rate-sleep", "0", "--out", filepath.Join(dir, "e.csv"), "--nodes-out", filepath.Join(dir, "n.csv")}, Options)
+	err := Run(context.Background(), ConfigFrom(pa), crawl.Log{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}})
+	if err == nil || !strings.Contains(err.Error(), "refused the API key") || calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 }

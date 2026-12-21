@@ -143,7 +143,14 @@ func (c *client) get(params url.Values) (map[string]any, error) {
 		return nil, fmt.Errorf("%w: Etherscan answered HTTP %d", crawl.ErrFetchFailed, status)
 	}
 	var data map[string]any
-	return data, json.Unmarshal(body, &data)
+	if err := json.Unmarshal(body, &data); err != nil {
+		return nil, err
+	}
+	// A refused key fails every call alike: stop the crawl, not one address.
+	if r := fmt.Sprint(data["result"]); data["status"] == "0" && strings.Contains(strings.ToLower(strings.ReplaceAll(r, " ", "")), "apikey") {
+		return nil, fmt.Errorf("etherscan refused the API key: %s", r)
+	}
+	return data, nil
 }
 
 // code is the address's contract code, "0x" for a plain wallet. A failed
@@ -377,7 +384,7 @@ func (k *crawler) classifyHub(addr string) (hubResult, error) {
 	if len(senders) > th || len(recipients) > th {
 		r.isHub, r.reason = true, "high_fanout_eoa"
 	} else if truncated { // more than Etherscan lists: too busy to expand, as in the BTC crawler
-		r.isHub, r.reason = true, "history_truncated"
+		r.isHub, r.reason = true, "history_possibly_truncated"
 	}
 	k.hubCache[addr] = r
 	return r, nil
@@ -461,7 +468,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 			return err
 		}
 		k.log.Printf("[anchor] seed received_at = %s  (%s)\n", crawl.ISO(recv), source)
-		k.recordNode(seed, "SEED", 0, recv, nil, map[bool]string{true: "history_truncated"}[truncated], nil, nil)
+		k.recordNode(seed, "SEED", 0, recv, nil, map[bool]string{true: "history_possibly_truncated"}[truncated], nil, nil)
 		queue = append(queue, queued{seed, 0, recv, txs, true, 0})
 	} else {
 		k.log.Printf("[resume] re-queuing %d frontier address(es) as new depth 0 (depth_offset=%d)\n", len(frontier), k.depthOffset)
@@ -527,7 +534,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				return err
 			}
 			if truncated {
-				k.nodes[addr].HubReason = "history_truncated"
+				k.nodes[addr].HubReason = "history_possibly_truncated"
 			}
 		}
 

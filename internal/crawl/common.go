@@ -26,6 +26,15 @@ type Log struct{ Out, Err io.Writer }
 func (l Log) Printf(format string, a ...any) { fmt.Fprintf(l.Out, format+"\n", a...) }
 func (l Log) Errorf(format string, a ...any) { fmt.Fprintf(l.Err, format+"\n", a...) }
 
+// SafeCell keeps a spreadsheet from running text as a formula: text that
+// starts with = + - or @ (and isn't a number) gets a leading quote.
+func SafeCell(s string) string {
+	if _, err := strconv.ParseFloat(s, 64); err != nil && s != "" && strings.ContainsRune("=+-@", rune(s[0])) {
+		return "'" + s
+	}
+	return s
+}
+
 // Sleep waits, or returns the context's error as soon as the run is stopped.
 func Sleep(ctx context.Context, seconds float64) error {
 	if seconds <= 0 {

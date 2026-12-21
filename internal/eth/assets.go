@@ -133,7 +133,7 @@ func (k *crawler) extended() bool {
 
 // list fetches every page of an account list action ("txlist",
 // "txlistinternal", "tokentx"). Etherscan serves at most 10,000 rows this
-// way: truncated says the address has more.
+// way: truncated says all of them came back, so there may be more.
 func (c *client) list(action, address string, extra url.Values) (all []Tx, truncated bool, err error) {
 	const pageSize, maxPages = 1000, 10
 	for page := 1; page <= maxPages; page++ {
@@ -169,7 +169,7 @@ func (c *client) list(action, address string, extra url.Values) (all []Tx, trunc
 			return all, false, nil
 		}
 	}
-	c.log.Errorf("  [!] %s has more than %d rows of %s: only the first %d were read", address, pageSize*maxPages, action, pageSize*maxPages)
+	c.log.Errorf("  [!] %s has %d or more rows of %s, the most Etherscan lists: its history may be longer", address, pageSize*maxPages, action)
 	return all, true, nil
 }
 

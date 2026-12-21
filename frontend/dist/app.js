@@ -2010,7 +2010,12 @@ function compactJson() {
   graph.forEachEdge((k, a, s, t) => { const p = (a.p || []).map(keep); if (a.note) p.unshift(['Transaction label', a.note]); e.push([idx.get(s), idx.get(t), a.label, p, a.tx]); });
   return { format: 'Graph viewer workspace', types: meta.types, n, e };
 }
-const csvCell = (v) => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+// A leading quote keeps spreadsheets from running text as a formula.
+const csvCell = (v) => {
+  let s = String(v ?? '');
+  if (/^[=+\-@]/.test(s) && isNaN(Number(s))) s = "'" + s;
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+};
 function entitiesCsv() {
   const keys = new Set(); graph.forEachNode((k, a) => a.d.props.forEach((p) => { if (keys.size < 60) keys.add(p[0]); }));
   const cols = [...keys];

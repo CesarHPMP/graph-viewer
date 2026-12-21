@@ -381,8 +381,8 @@ func openLeads(tables []table, direction string) [][]string {
 			switch {
 			case role == "FETCH_FAILED":
 				add(a, "consulta falhou")
-			case t.get(r, "hub_reason") == "history_truncated":
-				add(a, "histórico maior que o limite da API: só as primeiras transações foram lidas")
+			case t.get(r, "hub_reason") == "history_possibly_truncated":
+				add(a, "histórico talvez maior que o limite da API: só as primeiras transações foram lidas")
 			case !expanded[a] && role != "HUB_TERMINAL" && t.get(r, "change_candidate") != "True":
 				add(a, "encontrado e não expandido: limite de endereços")
 			}
