@@ -32,6 +32,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -611,6 +612,8 @@ func (r *runner) ethStablecoins(f *Finding) error {
 	for _, s := range freezable["eth"] {
 		held, err := r.ethCall(s.contract, balanceOf+word)
 		if err != nil {
+			f.Balance.USDT, f.Balance.USDC = 0, 0
+			f.Unchecked = append(f.Unchecked, "stablecoin balance")
 			return fmt.Errorf("%s balance: %w", s.token, err)
 		}
 		v, _ := new(big.Float).Quo(new(big.Float).SetInt(held), big.NewFloat(1e6)).Float64()
@@ -885,10 +888,11 @@ func (r *runner) flag(f *Finding) {
 		if b.IsContract {
 			add("CONTRACT")
 		}
+		known := !slices.Contains(f.Unchecked, "stablecoin balance") // else neither high nor emptied is known
 		high := (b.Unit == "BTC" && b.Amount > r.cfg.FlagBTC) || (b.Unit == "ETH" && b.Amount > r.cfg.FlagETH) || b.USDT+b.USDC > r.cfg.FlagUSDT
-		if high {
+		if known && high {
 			add("HIGH_BALANCE")
-		} else if b.Amount == 0 && b.USDT == 0 && b.USDC == 0 && (b.Received > 0 || b.TxCount > 0) {
+		} else if known && b.Amount == 0 && b.USDT == 0 && b.USDC == 0 && (b.Received > 0 || b.TxCount > 0) {
 			add("EMPTIED")
 		}
 	}
@@ -994,12 +998,12 @@ func (r *runner) write(items []*Finding) error {
 		if b := f.Balance; b != nil {
 			set("balance", b.Amount)
 			set("balance_unit", b.Unit)
-			if b.Unit != "BTC" {
+			if b.Unit != "BTC" && !slices.Contains(f.Unchecked, "stablecoin balance") {
 				set("usdt_balance", b.USDT)
 			} else {
 				set("usdt_balance", "")
 			}
-			if b.Unit == "ETH" {
+			if b.Unit == "ETH" && !slices.Contains(f.Unchecked, "stablecoin balance") {
 				set("usdc_balance", b.USDC)
 			} else {
 				set("usdc_balance", "")

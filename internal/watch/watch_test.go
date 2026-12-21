@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/CesarHPMP/graph-viewer/internal/osint"
 )
 
 func TestStoreAndDiff(t *testing.T) {
@@ -61,5 +63,13 @@ func TestSend(t *testing.T) {
 	out = Send(context.Background(), Notify{TelegramToken: "badtoken", TelegramChat: "1"}, title, body, nil)
 	if !strings.Contains(out[0], "not sent (HTTP 401)") || strings.Contains(out[0], "badtoken") {
 		t.Fatal(out)
+	}
+}
+
+func TestFailed(t *testing.T) {
+	ok := osint.Finding{Balance: &osint.Balance{Unit: "ETH"}}
+	partial := osint.Finding{Balance: &osint.Balance{Unit: "ETH"}, Errors: []string{"balance: USDT balance: HTTP 500"}}
+	if failed(ok) || !failed(partial) || !failed(osint.Finding{}) {
+		t.Error("a check with a failed balance read must keep the last state")
 	}
 }

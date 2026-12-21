@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -135,7 +136,11 @@ func TestEthStablecoins(t *testing.T) {
 		t.Fatalf("got USDT %v, USDC %v, %v", f.Balance.USDT, f.Balance.USDC, err)
 	}
 	broken = true
-	if err := r.ethStablecoins(f); err == nil {
-		t.Error("a failed read was taken as a balance")
+	f.Balance.TxCount = 3 // an empty-looking address with activity would be EMPTIED
+	if err := r.ethStablecoins(f); err == nil || !slices.Contains(f.Unchecked, "stablecoin balance") {
+		t.Errorf("a failed read was taken as a balance: %v %v", err, f.Unchecked)
+	}
+	if r.flag(f); len(f.Flags) != 0 {
+		t.Errorf("flags from an unread balance: %v", f.Flags)
 	}
 }

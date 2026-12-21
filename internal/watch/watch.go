@@ -242,7 +242,7 @@ func Check(ctx context.Context, s *Store, o Options, log crawl.Log) (Result, err
 		if !ok {
 			continue
 		}
-		if f.Balance == nil || slices.ContainsFunc(f.Errors, func(s string) bool { return strings.HasPrefix(s, "balance:") }) {
+		if failed(f) {
 			msg := e.Address + ": no balance"
 			if len(f.Errors) > 0 {
 				msg += " (" + strings.Join(f.Errors, "; ") + ")"
@@ -265,6 +265,12 @@ func Check(ctx context.Context, s *Store, o Options, log crawl.Log) (Result, err
 		return res, err
 	}
 	return res, nil
+}
+
+// failed says whether a check could not read the address's balance, in part
+// or whole; its last state is then kept.
+func failed(f osint.Finding) bool {
+	return f.Balance == nil || slices.ContainsFunc(f.Errors, func(s string) bool { return strings.HasPrefix(s, "balance:") })
 }
 
 func diff(a, b State) string {
