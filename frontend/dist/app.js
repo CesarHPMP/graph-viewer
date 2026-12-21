@@ -4,6 +4,8 @@ const $ = (id) => document.getElementById(id);
 document.addEventListener('submit', (ev) => ev.preventDefault(), true);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => n.toLocaleString('en-US');
+// Four significant digits, never fewer than the whole part, rounded up: for upper bounds.
+const roundUp = (x) => x.toLocaleString('en-US', { maximumSignificantDigits: Math.min(21, Math.max(4, String(Math.trunc(x)).length)), roundingMode: 'ceil' });
 const R = MaltegoReader;
 
 const PALETTE = ['#4e9cf5', '#f08c2e', '#3cc48a', '#e8618c', '#a07cf0', '#2fbfcf', '#c9b02a', '#8fbf3a', '#d65db1', '#8a9bb0', '#6f7cf2', '#d9822b'];
@@ -311,7 +313,7 @@ function merge(g, label, mode) {
     placeNear(added);
     if (added.length) startForce(Math.min(8000, 1500 + graph.order));
   }
-  $('empty').style.display = graph.order ? 'none' : '';
+  $('empty').hidden = !!graph.order;
   busy('');
   if (mode === 'compare' && !replace) toast(changeSummary());
   else if (!replace) toast(`Added ${fmt(added.length)} new entities${nl ? `, labelled ${fmt(nl)}` : ''}`);
@@ -1170,7 +1172,7 @@ function addEntity({ type, value, notes }) {
   if (!meta.label) meta.label = 'New graph';
   pushUndo('Add entity', () => graph.hasNode(k) && graph.dropNode(k));
   step('add entity', { value, type: type || 'Address', notes: notes || '' });
-  $('empty').style.display = 'none';
+  $('empty').hidden = true;
   restyle(); select(k, false); scheduleSave();
   return k;
 }
@@ -1357,17 +1359,16 @@ function shapeSVG(s) {
   const pts = [[0, 0]], segs = s.hs.map((h, i) => {
     const r = Math.min(h.deg, 360) * Math.PI / 180, x0 = x, y0 = y;
     x += h.len * Math.cos(r); y -= h.len * Math.sin(r); pts.push([x, y]);
-    return `<line x1="${x0}" y1="${y0}" x2="${x}" y2="${y}" stroke="currentColor" stroke-width="0.02"${h.mixed ? ' stroke-dasharray="0.05 0.04"' : ''}><title>#${i + 1} · no máximo ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)}</title></line>`
-      + `<text x="${(x0 + x) / 2}" y="${(y0 + y) / 2}" font-size="0.09">#${i + 1}</text>`;
+    return `<line x1="${x0}" y1="${y0}" x2="${x}" y2="${y}" stroke="currentColor" stroke-width="0.02"${h.mixed ? ' stroke-dasharray="0.05 0.04"' : ''}><title>#${i + 1} · at most ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)}</title></line>`
+      + `<text x="${x + 0.03}" y="${y - 0.03}" font-size="0.11" fill="currentColor">#${i + 1}</text>`; // at the hop's end, off the line
   });
   const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), m = 0.15;
   const box = [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) - Math.min(...xs) + 2 * m, Math.max(...ys) - Math.min(...ys) + 2 * m];
-  return `<svg viewBox="${box.join(' ')}" width="100%" style="max-height:260px" role="img" aria-label="Trail shape">`
-    + `<polygon points="${pts.map((p) => p.join(',')).join(' ')}" fill="currentColor" fill-opacity="0.08" stroke="none"/>${segs.join('')}</svg>`
-    + `<ol class="small">${s.hs.map((h) => `<li>no máximo ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)} after the first hop${h.mixed ? ' · CoinJoin, left out of the median retention' : ''}</li>`).join('')}</ol>`
+  return `<svg viewBox="${box.join(' ')}" width="100%" style="max-height:160px" role="img" aria-label="Trail shape">${segs.join('')}</svg>`
+    + `<ol class="small">${s.hs.map((h) => `<li>at most ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)} after the first hop${h.mixed ? ' · CoinJoin, left out of the median retention' : ''}</li>`).join('')}</ol>`
     + `<table class="small"><tr><td>Hops</td><td>${s.metrics.hops}</td></tr><tr><td>Total span</td><td>${hrs(s.metrics.span_h)}</td></tr>`
     + `<tr><td>Longest dwell</td><td>${hrs(s.metrics.dwell_h)}, before link #${s.metrics.dwell_hop}</td></tr>`
-    + `<tr><td>Retained at end</td><td>no máximo ${(s.metrics.retained * 100).toFixed(1)}%</td></tr><tr><td>Median per-hop retention</td><td>${s.metrics.median_retention === null ? '—' : (s.metrics.median_retention * 100).toFixed(1) + '%'}</td></tr></table>`;
+    + `<tr><td>Retained at end</td><td>at most ${(s.metrics.retained * 100).toFixed(1)}%</td></tr><tr><td>Median per-hop retention</td><td>${s.metrics.median_retention === null ? '—' : (s.metrics.median_retention * 100).toFixed(1) + '%'}</td></tr></table>`;
 }
 function tracePath(a, b) {
   let found = bfs(a, b, 'out'), how = 'forward';
@@ -1458,7 +1459,7 @@ function renderPath(nodes, edges, how) {
   D.innerHTML = `
     <div class="dhead"><span class="pill">Path · ${fmt(hops)} ${hops === 1 ? 'hop' : 'hops'}</span><button class="x" id="closeD" aria-label="Close path">×</button></div>
     <p class="small">${note}</p>
-    ${neck ? `<p class="small"><b>At most ${neck.amount.toLocaleString('en-US', { maximumSignificantDigits: 15 })} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}
+    ${neck ? `<p class="small"><b>At most ${roundUp(neck.amount)} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}
     ${swapped.map((s) => `<p class="small"><b>Possible swap</b> after link #${s.hop}: ${esc(s.in)} came in and ${esc(s.out)} went out in the same transaction ${esc(s.tx)}. Inferred from that rule alone; the rate and the amounts exchanged are not known.</p>`).join('')}
     <ol class="path">${steps}</ol>
     <div id="pShapeBox" hidden>${shaped ? shapeSVG(shaped) : ''}</div>
@@ -1533,7 +1534,7 @@ $('addLink').onclick = () => {
 $('newGraph').onclick = () => {
   if (blocked('start a new graph')) return;
   merge({ nodes: [], edges: [], types: {}, format: '' }, 'New graph', 'replace');
-  $('empty').style.display = 'none';
+  $('empty').hidden = true;
   setTimeout(() => $('addEnt').click(), 60);
 };
 
@@ -1635,31 +1636,32 @@ function renderDetails(k, editing) {
       + ` (${esc(props.filter((p) => /^(hub_reason|distinct_senders|distinct_recipients)$/.test(p[0])).map((p) => p[0].replace(/_/g, ' ') + ' ' + p[1]).join(', '))}).`
       + ' Funds reaching it should not be attributed to the suspect without other evidence.</p>' : ''}
     ${nodeChange.has(k) ? `<p class="small">${nodeChange.get(k) === 'new' ? 'New in the compared crawl' : 'Not in the compared crawl'}</p>` : ''}
-    <div class="val">${esc(n.label)}</div>
+    <div class="val" title="${esc(n.label)}">${esc(n.label)}</div>
     <form class="quick edit" id="qNote"><input id="qNoteIn" value="${esc(n.notes)}"
       placeholder="Add a label, e.g. Exchange deposit" aria-label="Label"><button class="btn sm">${n.notes ? 'Update' : 'Add label'}</button></form>
     <div class="acts">
-      <button class="btn sm edit" id="editV">Edit</button>
       <button class="btn sm" id="pathV" title="Find the shortest money trail to another entity">Trace to…</button>
       <button class="btn sm" id="flowV" aria-pressed="${flowSet?.from === k}" title="Grey out everything that isn't upstream or downstream of this entity">${flowSet?.from === k ? 'Clear focus' : 'Focus'}</button>
       <label class="check small" title="Only links in time order, as Trace to follows them"><input type="checkbox" id="flowTime" ${flowTimed ? 'checked' : ''}> in time order</label>
-      <button class="btn sm edit" id="linkV">Link to…</button>
-      <button class="btn sm" id="copyV">Copy</button>
-      <button class="btn sm" id="zoomV">Zoom to</button>
-      <button class="btn sm" id="pinV" aria-pressed="${a.fixed ? 'true' : 'false'}" title="Pinned entities stay put when you run a layout">${a.fixed ? 'Unpin' : 'Pin'}</button>
-      ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k)
-        ? 'Show ' + fmt(bundles.get(k)) + ' bundled'
-        : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
-      ${cluster.length > 1 ? `<button class="btn sm" id="walletV" title="${clusterId(n).startsWith('peel:') ? PEEL_CAVEAT : CLUSTER_CAVEAT}">${walletOf.has(k)
-        ? 'Expand cluster · ' + fmt(wallets.get(walletOf.get(k)).length) : 'Collapse cluster · ' + fmt(cluster.length)} addresses</button>` : ''}
       ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV"
         title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
       ${GV.native && bridgeTxs(k).length ? `<button class="btn sm edit" id="bridgeV"
         title="Ask LayerZero, Wormhole, Across, Circle CCTP, deBridge and THORChain where funds in these transactions crossed to another chain">Follow bridge</button>` : ''}
       ${chain && GV.native && !/^(0x)?[0-9a-f]{64}$/i.test(n.label) ? `<button class="btn sm" id="watchV" aria-pressed="${isWatched(n.label)}"
         title="Alert me when funds move at this address">${isWatched(n.label) ? 'Watching' : 'Watch'}</button>` : ''}
+    </div>
+    <div class="acts quiet">
+      <button class="btn sm" id="copyV">Copy</button>
+      <button class="btn sm" id="zoomV">Zoom to</button>
+      <button class="btn sm edit" id="editV">Edit</button>
+      <button class="btn sm edit" id="linkV">Link to…</button>
+      <button class="btn sm" id="pinV" aria-pressed="${a.fixed ? 'true' : 'false'}" title="Pinned entities stay put when you run a layout">${a.fixed ? 'Unpin' : 'Pin'}</button>
+      ${(leavesOf.get(k) || []).length >= 2 ? `<button class="btn sm" id="bundleV">${bundles.has(k)
+        ? 'Show ' + fmt(bundles.get(k)) + ' bundled'
+        : 'Bundle ' + fmt(leavesOf.get(k).length) + ' single-link'}</button>` : ''}
+      ${cluster.length > 1 ? `<button class="btn sm" id="walletV" title="${clusterId(n).startsWith('peel:') ? PEEL_CAVEAT : CLUSTER_CAVEAT}">${walletOf.has(k)
+        ? 'Expand cluster · ' + fmt(wallets.get(walletOf.get(k)).length) : 'Collapse cluster · ' + fmt(cluster.length)} addresses</button>` : ''}
       ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}
-      <button class="btn sm danger edit" id="delV">Delete</button>
     </div>
     ${props.length ? `<h2>Properties</h2><dl>${props.map((p) => `<dt>${esc(p[0])}</dt><dd>${linkify(p[1])}</dd>`).join('')}</dl>` : ''}
     <div id="tagBox"></div><div id="mirrorBox"></div>
@@ -1680,7 +1682,8 @@ function renderDetails(k, editing) {
       <button class="btn sm pri">Record</button></form></details>` : ''}
     ${n.bookmark >= 0 ? `<p class="small">Bookmarked in Maltego (colour ${n.bookmark})</p>` : ''}
     <h2>Incoming links · ${fmt(inc.length)}</h2>${inc.length ? neighborRows(inc) : '<p class="small">None</p>'}
-    <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}`;
+    <h2>Outgoing links · ${fmt(out.length)}</h2>${out.length ? neighborRows(out) : '<p class="small">None</p>'}
+    <div class="acts dz edit"><button class="btn sm danger" id="delV">Delete entity</button></div>`;
   D.classList.add('on'); D.scrollTop = 0;
   tagBox(k); mirrorBox(k, n.label);
   if ($('watchV')) $('watchV').onclick = () => toggleWatch(k);
@@ -2404,7 +2407,7 @@ function showTab(t, kind) {
   g.format = (t && t.format) || '';
   restoring = kind; try { merge(g, (t && t.label) || 'New graph', 'replace'); } finally { restoring = ''; }
   stopForce(); setLayoutButton('');
-  $('empty').style.display = graph.order ? 'none' : '';
+  $('empty').hidden = !!graph.order;
 }
 function switchTab(i) {
   if (i === tabIdx) return;
