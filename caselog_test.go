@@ -18,6 +18,7 @@ import (
 func TestCaseLogsPerCaseAndChained(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	a := &App{ctx: context.Background()}
+	defer a.closeCaseLogs() // Windows can't remove a folder with a file still open
 	a.LogStep("caseA", "add entity", map[string]any{"value": "only-in-A"})
 	a.LogStep("caseB", "add entity", map[string]any{"value": "only-in-B"})
 	a.step("export", map[string]any{"path": "x"}) // the app's own step: the case of the latest step
@@ -52,8 +53,14 @@ func TestCaseLogsPerCaseAndChained(t *testing.T) {
 	if err != nil || !r.OK() || len(all) != r.Entries || !r.Closed {
 		t.Fatalf("chain should verify: %v %+v", err, r.Problems)
 	}
-	// A removed segment breaks the chain.
-	os.Rename(segs[0], filepath.Join(t.TempDir(), "gone"))
+	// A removed segment breaks the chain. The first is still open (the app
+	// "died"), which Windows won't let go, so remove the second of three.
+	c := &App{}
+	c.LogStep("caseA", "add entity", map[string]any{"value": "day three"})
+	c.closeCaseLogs()
+	if err := os.Rename(segs[1], filepath.Join(t.TempDir(), "gone")); err != nil {
+		t.Fatal(err)
+	}
 	if r, _, _ := audit.CheckCase(context.Background(), caseDir("caseA"), false); r.OK() {
 		t.Error("a removed segment went unnoticed")
 	}
