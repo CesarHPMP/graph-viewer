@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 )
 
 func TestTHORChain(t *testing.T) {
@@ -26,7 +28,8 @@ func TestTHORChain(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	THORNodeAPI = srv.URL
+	THORNodeAPI, crawl.RetryScale = srv.URL, 0
+	defer func() { crawl.RetryScale = 1 }()
 	ctx, hc := context.Background(), srv.Client()
 	a, _ := thorchain(ctx, hc, strings.ToLower(in('A')))
 	if len(a) != 2 || a[0].DstTx != "OUTTX" || a[0].DstChain != "ethereum" || a[0].Amount != "1.5" || a[0].App != "streaming swap" || Grade(a[0]) != "confirmada" || a[1].DstTx != "" {
