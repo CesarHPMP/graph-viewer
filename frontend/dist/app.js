@@ -2614,16 +2614,23 @@ async function showCaseLog() {
   $('pkMake').onclick = async () => { $('pkMake').disabled = true; await pack('pk'); $('pkMake').disabled = false; };
   // The package's own log is timestamped and lists the SHA-256 of every file
   // in it, the report and the case log included, so one timestamp covers all.
+  // A log with problems stops after the report; a second click packages it anyway.
   $('fiGo').onclick = async () => {
+    const b = $('fiGo'), anyway = b.dataset.armed;
     save(); const s = stampSettings();
-    $('fiGo').disabled = true; say('fi', '', 'Writing the report…');
+    b.disabled = true; b.dataset.armed = ''; say('fi', '', 'Writing the report…');
     try {
       const r = await GV.app.MakeReport(info.path, { Number: s.caseNo, Examiner: s.examiner, Org: s.org, Notes: '' }, !offline);
-      step('case finished', { report: r.path, report_sha256: r.sha256, log_problems: r.problems || 0,
-        timestamps: offline ? [] : [s.ots && 'OpenTimestamps', s.tsa].filter(Boolean) });
-      await pack('fi');
+      if (r.problems && !anyway) {
+        say('fi', 'bad', `O registro tem ${r.problems} problemas: veja o relatório. Clique de novo para empacotar assim mesmo.`);
+        b.dataset.armed = '1';
+      } else {
+        step('case finished', { report: r.path, report_sha256: r.sha256, log_problems: r.problems || 0,
+          timestamps: offline ? [] : [s.ots && 'OpenTimestamps', s.tsa].filter(Boolean) });
+        await pack('fi');
+      }
     } catch (e) { say('fi', 'bad', String(e.message || e)); }
-    $('fiGo').disabled = false;
+    b.disabled = false;
   };
   const wire = (id, file, dir) => {
     $(id + 'F').onclick = () => GV.app.ShowInFolder(file);
