@@ -165,8 +165,7 @@ func changeGuess(ins, outs []typedOut) (string, string) {
 func (k *crawler) analyze() *analysis {
 	a := &analysis{coinjoin: map[string]bool{}, postmix: map[string]bool{}, change: map[string]map[string]string{}, cluster: map[string]string{}, size: map[string]int{}, members: map[string][]string{}, joinedBy: map[string]string{}, mergedBy: map[string]string{}, peel: map[string]string{}, evm: map[string]string{}}
 	parent := map[string]string{}
-	var find func(string) string
-	find = func(x string) string {
+	find := func(x string) string {
 		for parent[x] != x {
 			parent[x] = parent[parent[x]]
 			x = parent[x]

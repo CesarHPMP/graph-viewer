@@ -126,11 +126,8 @@ func Prepare(prog, chain string, args []string) (*Job, error) {
 	}
 	if reuse != 0 {
 		dir := apicache.DefaultDir()
-		w := func(rt http.RoundTripper) http.RoundTripper { return apicache.Wrap(rt, dir, reuse, j.secrets) }
-		j.ethCfg.Transport = w(j.ethCfg.Transport)
-		j.tronCfg.Transport = w(j.tronCfg.Transport)
-		j.osintCfg.Transport = w(j.osintCfg.Transport)
-		j.btcCfg.Transport = w(j.btcCfg.Transport)
+		t := j.transport()
+		*t = apicache.Wrap(*t, dir, reuse, j.secrets)
 	}
 	for _, in := range [][2]string{{"labels", label}, {"resume nodes", rn}, {"resume edges", re}, {"resume unfinished", rn + ".unfinished"}} {
 		if in[1] != "" && in[1] != ".unfinished" {
@@ -138,6 +135,19 @@ func Prepare(prog, chain string, args []string) (*Job, error) {
 		}
 	}
 	return j, nil
+}
+
+// transport is the HTTP transport of the chosen chain's config.
+func (j *Job) transport() *http.RoundTripper {
+	switch j.Chain {
+	case "eth":
+		return &j.ethCfg.Transport
+	case "tron":
+		return &j.tronCfg.Transport
+	case "osint":
+		return &j.osintCfg.Transport
+	}
+	return &j.btcCfg.Transport
 }
 
 // Run runs the crawl. With an audit folder it records the whole run there and
@@ -171,15 +181,8 @@ func (j *Job) Run(ctx context.Context, log crawl.Log) error {
 		}
 	}
 	ow, ew := al.Writer("out", log.Out), al.Writer("err", log.Err)
-	if j.Chain == "eth" {
-		j.ethCfg.Transport = al.Transport(j.ethCfg.Transport)
-	} else if j.Chain == "tron" {
-		j.tronCfg.Transport = al.Transport(j.tronCfg.Transport)
-	} else if j.Chain == "osint" {
-		j.osintCfg.Transport = al.Transport(j.osintCfg.Transport)
-	} else {
-		j.btcCfg.Transport = al.Transport(j.btcCfg.Transport)
-	}
+	t := j.transport()
+	*t = al.Transport(*t)
 	began := time.Now()
 	runErr := j.run(ctx, crawl.Log{Out: ow, Err: ew})
 	audit.FlushWriter(ow)

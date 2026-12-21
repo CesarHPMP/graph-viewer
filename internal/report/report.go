@@ -11,7 +11,6 @@
 package report
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"encoding/csv"
@@ -53,7 +52,7 @@ func Build(ctx context.Context, dir string, c Case, online bool, version string)
 	if err != nil {
 		return "", r, err
 	}
-	entries, err := readEntries(r.Path)
+	entries, err := audit.ReadEntries(r.Path)
 	if err != nil {
 		return "", r, err
 	}
@@ -490,24 +489,6 @@ func taggedValues(es []audit.Entry) map[string]bool {
 	return out
 }
 
-func readEntries(path string) ([]audit.Entry, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	var out []audit.Entry
-	for sc.Scan() {
-		var e audit.Entry
-		if json.Unmarshal(sc.Bytes(), &e) == nil {
-			out = append(out, e)
-		}
-	}
-	return out, sc.Err()
-}
-
 type facts struct {
 	start, end         *audit.Entry
 	requests, failures int
@@ -758,6 +739,82 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		w(`</table>`)
 	}
 
+	findings(w, es, f, r, hopChecks, direction)
+
+	// 6. Carimbos de tempo
+	w(`<h2>6. Carimbos de tempo</h2>`)
+	if len(r.Timestamps) == 0 {
+		w(`<p>Nenhum carimbo de tempo foi obtido para este registro. O horário das entradas é o do relógio deste computador e, nas respostas, o informado por cada servidor.</p>`)
+	} else {
+		w(`<table><tr><th>Tipo</th><th>Entrada coberta</th><th>Situação</th><th>Data/hora</th><th>Arquivo</th></tr>`)
+		for _, t := range r.Timestamps {
+			kind := t.Kind
+			st := h(ptStatus(t))
+			if t.Problem != "" {
+				st = `<span class="bad">` + h(t.Problem) + `</span>`
+			}
+			extra := ""
+			if t.Authority != "" {
+				extra = `<br><span class="small">` + h(t.Authority) + `</span>`
+			}
+			for _, d := range t.Details {
+				if strings.Contains(d, "ICP-Brasil") {
+					extra += `<br><span class="small">` + h(ptICP(d)) + `</span>`
+				}
+			}
+			w(`<tr><td>%s</td><td>%d</td><td>%s%s</td><td>%s</td><td><code>%s</code></td></tr>`, h(kind), t.Seq, st, extra, h(orDash(t.Time)), h(t.File))
+		}
+		w(`</table><p class="small">O carimbo de tempo prova que o hash final (e, por ele, todo o registro) já existia no momento indicado. No Brasil, o carimbo emitido por Autoridade de Carimbo do Tempo (ACT) credenciada na ICP-Brasil (MP 2.200-2/2001) tem presunção de validade; o OpenTimestamps ancora o hash na blockchain do Bitcoin e pode ser conferido por qualquer pessoa, sem depender de terceiros.</p>`)
+	}
+
+	// 7. Registro de eventos
+	w(`<h2>7. Registro de eventos</h2><table><tr><th>#</th><th>Data/hora (UTC)</th><th>Evento</th><th>Detalhes</th><th>Hash da entrada</th></tr>`)
+	for _, e := range es {
+		w(`<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, e.Seq, h(fmtTime(e.Time)), h(ptKind(e.Kind)), h(summary(e)), h(e.Hash[:min(16, len(e.Hash))])+"…")
+	}
+	w(`</table>`)
+
+	// 8. Problemas e observações
+	if len(r.Problems)+len(r.Notes) > 0 {
+		w(`<h2>8. Problemas e observações da verificação</h2><ul>`)
+		for _, p := range r.Problems {
+			w(`<li class="bad">Entrada %d: %s</li>`, p.Line, h(p.What))
+		}
+		for _, n := range r.Notes {
+			w(`<li>%s</li>`, h(n))
+		}
+		w(`</ul>`)
+	}
+
+	// 9. Como conferir
+	dir := filepath.Dir(r.Path)
+	w(`<h2>9. Como conferir de forma independente</h2><ol class="small">
+<li>Verificar o registro, as evidências e os arquivos: <code>graph-viewer verify --online %s</code></li>
+<li>Recalcular o hash de cada arquivo da seção 5: <code>sha256sum ARQUIVO</code></li>
+<li>OpenTimestamps (cliente oficial): <code>ots verify -d %s %s/timestamps/%s.ots</code></li>
+<li>RFC 3161 (OpenSSL): <code>openssl ts -verify -in %s/timestamps/%s.tsr -digest %s -CAfile CADEIA_DA_ACT.pem</code></li>
+</ol>`, h(dir), h(r.Head), h(dir), h(r.Head), h(dir), h(r.Head), h(r.Head))
+
+	// Fundamentação
+	w(`<h2>10. Referências</h2><ul class="small">
+<li>Código de Processo Penal, arts. 158-A a 158-F (cadeia de custódia), incluídos pela Lei nº 13.964/2019.</li>
+<li>ABNT NBR ISO/IEC 27037:2013 — Diretrizes para identificação, coleta, aquisição e preservação de evidência digital.</li>
+<li>Medida Provisória nº 2.200-2/2001 (ICP-Brasil) e DOC-ICP-11/12 (carimbo do tempo).</li>
+<li>IETF RFC 3161 (Time-Stamp Protocol) e formato OpenTimestamps (opentimestamps.org).</li>
+</ul>`)
+
+	b.WriteString(methodology(f, version))
+
+	w(`<div class="sign"><div>Perito / responsável pela coleta</div><div>Recebido por (nome, data e hora)</div></div>
+<p class="small muted" style="margin-top:2em">Este relatório resume o registro de auditoria; em caso de divergência prevalece o registro, conferido pelo hash final acima.</p>
+</body></html>
+`)
+	return b.String()
+}
+
+// findings writes sections 5-B to 5-K: what the examiner concluded, traced,
+// attached and asked, from the case log.
+func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report, hopChecks map[string]string, direction string) {
 	// 5-B. The examiner's verdicts on findings, from the case log.
 	var verdicts []audit.Entry
 	for _, e := range es {
@@ -1048,76 +1105,6 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 			w(`<p class="small">E mais %d endereços alcançados por 2 ou mais vítimas.</p>`, n)
 		}
 	}
-
-	// 6. Carimbos de tempo
-	w(`<h2>6. Carimbos de tempo</h2>`)
-	if len(r.Timestamps) == 0 {
-		w(`<p>Nenhum carimbo de tempo foi obtido para este registro. O horário das entradas é o do relógio deste computador e, nas respostas, o informado por cada servidor.</p>`)
-	} else {
-		w(`<table><tr><th>Tipo</th><th>Entrada coberta</th><th>Situação</th><th>Data/hora</th><th>Arquivo</th></tr>`)
-		for _, t := range r.Timestamps {
-			kind := t.Kind
-			st := h(ptStatus(t))
-			if t.Problem != "" {
-				st = `<span class="bad">` + h(t.Problem) + `</span>`
-			}
-			extra := ""
-			if t.Authority != "" {
-				extra = `<br><span class="small">` + h(t.Authority) + `</span>`
-			}
-			for _, d := range t.Details {
-				if strings.Contains(d, "ICP-Brasil") {
-					extra += `<br><span class="small">` + h(ptICP(d)) + `</span>`
-				}
-			}
-			w(`<tr><td>%s</td><td>%d</td><td>%s%s</td><td>%s</td><td><code>%s</code></td></tr>`, h(kind), t.Seq, st, extra, h(orDash(t.Time)), h(t.File))
-		}
-		w(`</table><p class="small">O carimbo de tempo prova que o hash final (e, por ele, todo o registro) já existia no momento indicado. No Brasil, o carimbo emitido por Autoridade de Carimbo do Tempo (ACT) credenciada na ICP-Brasil (MP 2.200-2/2001) tem presunção de validade; o OpenTimestamps ancora o hash na blockchain do Bitcoin e pode ser conferido por qualquer pessoa, sem depender de terceiros.</p>`)
-	}
-
-	// 7. Registro de eventos
-	w(`<h2>7. Registro de eventos</h2><table><tr><th>#</th><th>Data/hora (UTC)</th><th>Evento</th><th>Detalhes</th><th>Hash da entrada</th></tr>`)
-	for _, e := range es {
-		w(`<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, e.Seq, h(fmtTime(e.Time)), h(ptKind(e.Kind)), h(summary(e)), h(e.Hash[:min(16, len(e.Hash))])+"…")
-	}
-	w(`</table>`)
-
-	// 8. Problemas e observações
-	if len(r.Problems)+len(r.Notes) > 0 {
-		w(`<h2>8. Problemas e observações da verificação</h2><ul>`)
-		for _, p := range r.Problems {
-			w(`<li class="bad">Entrada %d: %s</li>`, p.Line, h(p.What))
-		}
-		for _, n := range r.Notes {
-			w(`<li>%s</li>`, h(n))
-		}
-		w(`</ul>`)
-	}
-
-	// 9. Como conferir
-	dir := filepath.Dir(r.Path)
-	w(`<h2>9. Como conferir de forma independente</h2><ol class="small">
-<li>Verificar o registro, as evidências e os arquivos: <code>graph-viewer verify --online %s</code></li>
-<li>Recalcular o hash de cada arquivo da seção 5: <code>sha256sum ARQUIVO</code></li>
-<li>OpenTimestamps (cliente oficial): <code>ots verify -d %s %s/timestamps/%s.ots</code></li>
-<li>RFC 3161 (OpenSSL): <code>openssl ts -verify -in %s/timestamps/%s.tsr -digest %s -CAfile CADEIA_DA_ACT.pem</code></li>
-</ol>`, h(dir), h(r.Head), h(dir), h(r.Head), h(dir), h(r.Head), h(r.Head))
-
-	// Fundamentação
-	w(`<h2>10. Referências</h2><ul class="small">
-<li>Código de Processo Penal, arts. 158-A a 158-F (cadeia de custódia), incluídos pela Lei nº 13.964/2019.</li>
-<li>ABNT NBR ISO/IEC 27037:2013 — Diretrizes para identificação, coleta, aquisição e preservação de evidência digital.</li>
-<li>Medida Provisória nº 2.200-2/2001 (ICP-Brasil) e DOC-ICP-11/12 (carimbo do tempo).</li>
-<li>IETF RFC 3161 (Time-Stamp Protocol) e formato OpenTimestamps (opentimestamps.org).</li>
-</ul>`)
-
-	b.WriteString(methodology(f, version))
-
-	w(`<div class="sign"><div>Perito / responsável pela coleta</div><div>Recebido por (nome, data e hora)</div></div>
-<p class="small muted" style="margin-top:2em">Este relatório resume o registro de auditoria; em caso de divergência prevalece o registro, conferido pelo hash final acima.</p>
-</body></html>
-`)
-	return b.String()
 }
 
 func viewOnly(es []audit.Entry) string {

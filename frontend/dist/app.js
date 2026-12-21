@@ -1790,10 +1790,10 @@ $('q').addEventListener('keydown', (e) => {
 });
 
 // ---------- help ----------
-function openHelp() { if (!$('dHelp').open) $('dHelp').showModal(); try { localStorage.setItem('gv-help-seen', '1'); } catch {} }
+function openHelp() { if (!$('dHelp').open) $('dHelp').showModal(); store.set('help-seen', '1'); }
 $('helpBtn').onclick = openHelp;
 $('helpClose').onclick = (ev) => { ev.preventDefault(); $('dHelp').close(); };
-setTimeout(() => { let seen = '1'; try { seen = localStorage.getItem('gv-help-seen'); } catch {} if (!seen && !document.querySelector('dialog[open]')) openHelp(); }, 1200);
+setTimeout(() => { if (!store.get('help-seen') && !document.querySelector('dialog[open]')) openHelp(); }, 1200);
 
 // ---------- keyboard ----------
 addEventListener('keydown', (e) => {

@@ -148,7 +148,7 @@ func readReviews(ctx context.Context, dir, head string, online bool, problems *[
 				rv.Timestamp = pc.Kind + ": " + pc.Status
 			}
 		}
-		es, _ := readLog(filepath.Join(p, audit.FileName))
+		es, _ := audit.ReadEntries(filepath.Join(p, audit.FileName))
 		for _, en := range es {
 			switch en.Kind {
 			case "package checked":

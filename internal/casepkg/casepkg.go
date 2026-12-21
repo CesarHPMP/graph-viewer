@@ -6,9 +6,7 @@ package casepkg
 
 import (
 	"archive/zip"
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -386,38 +384,11 @@ func Open(ctx context.Context, path, into string, online bool) (Opened, error) {
 
 func packageFiles(logPath string) map[string]bool {
 	out := map[string]bool{}
-	f, err := os.Open(logPath)
-	if err != nil {
-		return out
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		var e audit.Entry
-		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Kind == "output" {
-			if p, _ := e.Data["path"].(string); p != "" {
-				out[p] = true
-			}
+	entries, _ := audit.ReadEntries(logPath)
+	for _, e := range entries {
+		if p, _ := e.Data["path"].(string); e.Kind == "output" && p != "" {
+			out[p] = true
 		}
 	}
 	return out
-}
-
-func readLog(path string) ([]audit.Entry, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var out []audit.Entry
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		var e audit.Entry
-		if json.Unmarshal(sc.Bytes(), &e) == nil {
-			out = append(out, e)
-		}
-	}
-	return out, sc.Err()
 }
