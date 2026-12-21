@@ -43,11 +43,14 @@ func thorchain(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 		} `json:"stages"`
 	}
 	in := strings.ToUpper(strings.TrimPrefix(strings.ToLower(tx), "0x"))
-	if code, err := get(ctx, hc, THORNodeAPI+"/thorchain/tx/status/"+url.PathEscape(in), &d); err != nil || code != 200 || d.Tx == nil {
-		if err != nil {
-			return nil, fmt.Errorf("thorchain: %v", err)
-		}
-		return nil, nil
+	code, err := get(ctx, hc, THORNodeAPI+"/thorchain/tx/status/"+url.PathEscape(in), &d)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("thorchain: %v", err)
+	case code != 200 && code != 404: // a failed lookup is not "no swap"
+		return nil, fmt.Errorf("thorchain: THORNode answered HTTP %d", code)
+	case d.Tx == nil:
+		return nil, nil // THORNode never saw this transaction
 	}
 	base := Hop{Bridge: "THORChain", SrcChain: thorChain(d.Tx.Chain), SrcTx: tx, From: d.Tx.From, Status: "pending",
 		Link: "https://thorchain.net/tx/" + in}

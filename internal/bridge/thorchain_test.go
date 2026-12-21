@@ -19,6 +19,8 @@ func TestTHORChain(t *testing.T) {
 			w.Write([]byte(tx + `,"out_txs":[{"id":"BACK","chain":"BTC","to_address":"bc1from","memo":"REFUND:` + in('B') + `"}]}`))
 		case in('C'): // observed, nothing paid yet
 			w.Write([]byte(tx + `,"planned_out_txs":[{"refund":false}]}`))
+		case in('E'):
+			w.WriteHeader(503)
 		default: // THORNode answers 200 with only stages for a hash it never saw
 			w.Write([]byte(`{"stages":{"inbound_observed":{"completed":false}}}`))
 		}
@@ -38,5 +40,8 @@ func TestTHORChain(t *testing.T) {
 	}
 	if d, err := thorchain(ctx, hc, in('D')); d != nil || err != nil {
 		t.Errorf("unknown: %+v %v", d, err)
+	}
+	if _, err := thorchain(ctx, hc, in('E')); err == nil {
+		t.Error("a THORNode failure read as no swap")
 	}
 }
