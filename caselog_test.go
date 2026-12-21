@@ -16,7 +16,7 @@ import (
 // One tab is one case: its steps go to its own log, which each session
 // continues as a new segment chained to the last.
 func TestCaseLogsPerCaseAndChained(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	tempHome(t)
 	a := &App{ctx: context.Background()}
 	defer a.closeCaseLogs() // Windows can't remove a folder with a file still open
 	a.LogStep("caseA", "add entity", map[string]any{"value": "only-in-A"})
@@ -90,4 +90,11 @@ func zipText(t *testing.T, path string) string {
 		r.Close()
 	}
 	return sb.String()
+}
+
+// tempHome points the home folder at a new temp dir on every OS: Windows reads USERPROFILE, not HOME.
+func tempHome(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("HOME", d)
+	t.Setenv("USERPROFILE", d)
 }

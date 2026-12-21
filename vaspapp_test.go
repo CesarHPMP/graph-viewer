@@ -10,7 +10,7 @@ import (
 )
 
 func TestBCBLists(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	tempHome(t)
 	body := `{"conteudo":[{"CNPJ":"39.695.312","Title":"Exch S.A.","Modalidade":"Corretora","Fase":"Em exame"}]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) }))
 	defer srv.Close()

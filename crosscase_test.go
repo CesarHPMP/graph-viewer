@@ -10,7 +10,7 @@ import (
 )
 
 func TestCrossCaseLookup(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	tempHome(t)
 	other := t.TempDir()
 	os.MkdirAll(filepath.Join(other, "run"), 0o755)
 	os.WriteFile(filepath.Join(other, "run", "n.csv"), []byte("address,role\n0xAbC,PATH\n0xhub,HUB_TERMINAL\n"), 0o644)

@@ -11,7 +11,7 @@ import (
 
 // A locked view-only session refuses every change in the backend too.
 func TestWriteTextFileStaysInRuns(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	tempHome(t)
 	a := &App{}
 	runs, _ := a.RunsDir()
 	if err := a.WriteTextFile(filepath.Join(runs, "eth-1", "labels.csv"), "x"); err != nil {
