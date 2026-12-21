@@ -19,6 +19,10 @@ func TestReuse(t *testing.T) {
 			w.WriteHeader(500)
 			return
 		}
+		if r.URL.Path == "/limited" { // Etherscan's rate limit comes with status 200
+			w.Write([]byte(`{"status":"0","message":"NOTOK","result":"Max rate limit reached"}`))
+			return
+		}
 		w.Write([]byte("answer " + r.URL.Query().Get("q")))
 	}))
 	defer srv.Close()
@@ -58,7 +62,9 @@ func TestReuse(t *testing.T) {
 	// Errors are never saved.
 	c.Get(srv.URL + "/bad")
 	c.Get(srv.URL + "/bad")
-	if calls != 4 {
+	c.Get(srv.URL + "/limited")
+	c.Get(srv.URL + "/limited")
+	if calls != 6 {
 		t.Fatalf("error answer reused, calls %d", calls)
 	}
 	if d, err := ParseAge("7d"); err != nil || d != 7*24*time.Hour {

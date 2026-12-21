@@ -90,9 +90,9 @@ func TestFreezeCheckRateLimit(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	old, wait := EtherscanAPI, RateLimitWait
-	EtherscanAPI, RateLimitWait = srv.URL, 0
-	defer func() { EtherscanAPI, RateLimitWait = old, wait }()
+	old, wait := EtherscanAPI, crawl.RetryScale
+	EtherscanAPI, crawl.RetryScale = srv.URL, 0
+	defer func() { EtherscanAPI, crawl.RetryScale = old, wait }()
 	run := func() *Finding {
 		r := &runner{log: crawl.Log{Out: io.Discard, Err: io.Discard}, black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{},
 			ctx: context.Background(), hc: srv.Client(), cfg: Config{EtherscanKey: "k"}}

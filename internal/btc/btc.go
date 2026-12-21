@@ -5,6 +5,7 @@
 package btc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -71,9 +72,8 @@ func apiBaseFor(v string) string {
 	return strings.TrimRight(strings.TrimSpace(v), "/")
 }
 
-// ErrFetchFailed means the server never gave a real answer (rate limiting or
-// network errors through every retry). It is never treated as "no data".
-var ErrFetchFailed = errors.New("fetch failed")
+// ErrFetchFailed means the server never gave a real answer (see crawl.Fetch).
+var ErrFetchFailed = crawl.ErrFetchFailed
 
 // errBadRequest is the server rejecting an address or transaction as invalid.
 // It counts as a failed fetch, so other addresses are marked FETCH_FAILED.
@@ -82,99 +82,37 @@ var errBadRequest = fmt.Errorf("%w: the Bitcoin API rejected the request", ErrFe
 // ---- API ------------------------------------------------------------------
 
 type client struct {
-	base  string
-	http  *http.Client
-	sleep float64
-	floor float64 // the --rate-sleep asked for; sleep returns to it
-	okRun int     // calls in a row without a 429
-	log   crawl.Log
-	ctx   context.Context
-	seen  map[string]Tx // every transaction fetched, for --analyze
+	base string
+	http *http.Client
+	pace crawl.Pace
+	log  crawl.Log
+	ctx  context.Context
+	seen map[string]Tx // every transaction fetched, for --analyze
 }
 
-// get fetches a URL with backoff on 429s; nil, nil means a confirmed 404.
+// get fetches a URL (see crawl.Fetch for retries); nil, nil means a confirmed 404.
 func (c *client) get(url string) (any, error) {
-	const retries, maxBackoff, sustained, cooldown = 8, 120.0, 3, 300.0
-	backoff, n429 := 10.0, 0
-	for attempt := 0; attempt < retries; attempt++ {
+	body, status, err := crawl.Fetch(c.ctx, c.http, func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(c.ctx, "GET", url, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("User-Agent", "btc-crawler/1.0")
-		resp, err := c.http.Do(req)
-		if err == nil && resp.StatusCode == 429 {
-			io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
-			n429++
-			c.okRun = 0
-			// Public Esplora servers throttle per client: wait longer between
-			// calls for the rest of the run, so later calls stop hitting the limit.
-			if c.sleep < 4 {
-				c.sleep = min(max(c.sleep*2, 1), 4)
-				c.log.Errorf("  [!] slowing down: now waiting %ss between calls", strconv.FormatFloat(c.sleep, 'f', -1, 64))
-			}
-			if n429 >= sustained {
-				c.log.Errorf("  [!] sustained rate-limiting detected (%d consecutive 429s). Pausing %ds to let the session recover ...", n429, int(cooldown))
-				if err := crawl.Sleep(c.ctx, cooldown); err != nil {
-					return nil, err
-				}
-				backoff, n429 = 10, 0
-			} else {
-				c.log.Errorf("  [!] rate limited, sleeping %ds (attempt %d/%d) ...", int(backoff), attempt+1, retries)
-				if err := crawl.Sleep(c.ctx, backoff); err != nil {
-					return nil, err
-				}
-				backoff = min(backoff*2, maxBackoff)
-			}
-			continue
-		}
 		if err == nil {
-			n429 = 0
-			// After a long stretch without 429s, speed back up step by step.
-			if c.okRun++; c.sleep > c.floor && c.okRun >= 25 {
-				c.sleep, c.okRun = max(c.floor, c.sleep/2), 0
-				c.log.Errorf("  [i] no rate limits lately: now waiting %ss between calls", strconv.FormatFloat(c.sleep, 'f', -1, 64))
-			}
-			var data any
-			func() {
-				defer resp.Body.Close()
-				if resp.StatusCode == 404 {
-					data, err = nil, nil
-					return
-				}
-				if resp.StatusCode == 400 { // a malformed address or txid: retrying can't help
-					b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-					err = fmt.Errorf("%w: %s", errBadRequest, strings.TrimSpace(string(b)))
-					return
-				}
-				if resp.StatusCode >= 400 {
-					err = fmt.Errorf("%d %s for url: %s", resp.StatusCode, http.StatusText(resp.StatusCode), url)
-					return
-				}
-				d := json.NewDecoder(resp.Body)
-				d.UseNumber()
-				err = d.Decode(&data)
-			}()
-			if errors.Is(err, errBadRequest) {
-				return nil, err
-			}
-			if err == nil {
-				if resp.StatusCode == 404 {
-					return nil, nil
-				}
-				return data, crawl.Sleep(c.ctx, c.sleep)
-			}
+			req.Header.Set("User-Agent", "btc-crawler/1.0")
 		}
-		if c.ctx.Err() != nil {
-			return nil, c.ctx.Err()
-		}
-		c.log.Errorf("  [!] request failed (%s): %v", url, err)
-		if err := crawl.Sleep(c.ctx, c.sleep*float64(attempt+1)); err != nil {
-			return nil, err
-		}
+		return req, err
+	}, nil, &c.pace, c.log)
+	switch {
+	case err != nil:
+		return nil, err
+	case status == 404:
+		return nil, nil
+	case status == 400: // a malformed address or txid: retrying can't help
+		return nil, fmt.Errorf("%w: %s", errBadRequest, strings.TrimSpace(string(body[:min(len(body), 300)])))
+	case status != 200:
+		return nil, fmt.Errorf("%w: HTTP %d for url: %s", crawl.ErrFetchFailed, status, url)
 	}
-	return nil, fmt.Errorf("%w: exhausted %d retries fetching %s -- server kept rate-limiting or erroring. Do NOT treat this as 'no data.'", ErrFetchFailed, retries, url)
+	var data any
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.UseNumber()
+	return data, d.Decode(&data)
 }
 
 func num(v any) int64 {
@@ -294,7 +232,7 @@ func (t Tx) outputs() []pair {
 // request, so it can be logged.
 func HopSeen(ctx context.Context, rt http.RoundTripper, base, txid, from, to string) (bool, error) {
 	quiet := crawl.Log{Out: io.Discard, Err: io.Discard}
-	c := &client{base: base, http: &http.Client{Timeout: 30 * time.Second, Transport: rt}, sleep: HopSleep, floor: HopSleep, log: quiet, ctx: ctx}
+	c := &client{base: base, http: &http.Client{Timeout: 30 * time.Second, Transport: rt}, pace: crawl.Pace{Sleep: HopSleep, Floor: HopSleep, Max: 4}, log: quiet, ctx: ctx}
 	d, err := c.get(base + "/tx/" + txid)
 	t, _ := d.(map[string]any)
 	if err == nil && t == nil {
@@ -930,8 +868,8 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		cfg: cfg, log: log,
 		c: &client{
 			seen: seenMap(cfg), base: apiBaseFor(cfg.APIBase),
-			http:  &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport},
-			sleep: cfg.RateSleep, floor: cfg.RateSleep, log: log, ctx: ctx,
+			http: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport},
+			pace: crawl.Pace{Sleep: cfg.RateSleep, Floor: cfg.RateSleep, Max: 4}, log: log, ctx: ctx,
 		},
 		visited: map[string]bool{}, hubCache: map[string]hubResult{}, nodes: map[string]*Node{}, exclude: map[string]bool{},
 	}

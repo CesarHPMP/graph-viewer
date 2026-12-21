@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -183,67 +182,42 @@ func decode(a string) []byte {
 type client struct {
 	http     *http.Client
 	key      string
-	sleep    float64 // current pause between calls
-	floor    float64 // the pause asked for; sleep returns to it
-	calm     int     // calls since the last rate limit
+	pace     crawl.Pace
 	maxPages int
 	log      crawl.Log
 	ctx      context.Context
-	lastErr  string
 }
 
+// get asks TronGrid, retrying rate limits and failures (see crawl.Fetch).
 func (c *client) get(path string, q url.Values) (map[string]any, error) {
 	u := APIBase + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
-	for attempt := 0; ; attempt++ {
+	body, status, err := crawl.Fetch(c.ctx, c.http, func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(c.ctx, "GET", u, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Accept", "application/json")
-		if c.key != "" {
-			req.Header.Set("TRON-PRO-API-KEY", c.key)
-		}
-		resp, err := c.http.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode == 429 && attempt < 6 {
-			// Slow down for good, not just this once: TronGrid's keyless
-			// limit is low, and hammering it only gets more refusals.
-			c.calm = 0
-			c.sleep = minF(maxF(c.sleep*2, 1), 8)
-			wait := float64(int(2) << attempt)
-			if attempt == 0 {
-				c.log.Errorf("  [!] TronGrid rate limit: waiting %.0fs, then one call every %.1fs (an API key raises the limit)", wait, c.sleep)
+		if err == nil {
+			req.Header.Set("Accept", "application/json")
+			if c.key != "" {
+				req.Header.Set("TRON-PRO-API-KEY", c.key)
 			}
-			if err := crawl.Sleep(c.ctx, wait); err != nil {
-				return nil, err
-			}
-			continue
 		}
-		if c.calm++; c.calm >= 25 && c.sleep > c.floor {
-			c.sleep, c.calm = maxF(c.floor, c.sleep/2), 0
-		}
-		if resp.StatusCode != 200 {
-			return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body[:min(len(body), 200)])))
-		}
-		var d map[string]any
-		if err := json.Unmarshal(body, &d); err != nil {
-			return nil, err
-		}
-		if ok, has := d["success"].(bool); has && !ok {
-			return nil, fmt.Errorf("TronGrid error: %v", d["error"])
-		}
-		return d, nil
+		return req, err
+	}, nil, &c.pace, c.log)
+	if err != nil {
+		return nil, err
 	}
+	if status != 200 {
+		return nil, fmt.Errorf("%w: TronGrid answered HTTP %d: %s", crawl.ErrFetchFailed, status, strings.TrimSpace(string(body[:min(len(body), 200)])))
+	}
+	var d map[string]any
+	if err := json.Unmarshal(body, &d); err != nil {
+		return nil, err
+	}
+	if ok, has := d["success"].(bool); has && !ok {
+		return nil, fmt.Errorf("%w: TronGrid error: %v", crawl.ErrFetchFailed, d["error"])
+	}
+	return d, nil
 }
 
 // Transfer is one movement of TRX or a token between two addresses.
@@ -254,7 +228,7 @@ type Transfer struct {
 	From, To string
 	Kind     string // "trx" or "token"
 	Asset    string
-	Amount   float64
+	Amount   string // exact decimal
 	Raw      string // integer amount as given
 	Contract string
 	Status   string
@@ -276,12 +250,7 @@ func (c *client) pages(path string, q url.Values, each func(map[string]any)) (ca
 	for p := 0; p < c.maxPages; p++ {
 		d, err := c.get(path, q)
 		if err != nil {
-			if c.ctx.Err() != nil {
-				return false, c.ctx.Err()
-			}
-			c.lastErr = err.Error()
-			c.log.Errorf("  [!] request failed (%s): %v", path, err)
-			return false, nil
+			return false, err // never read a failure as "no transfers"
 		}
 		items, _ := d["data"].([]any)
 		for _, x := range items {
@@ -291,9 +260,6 @@ func (c *client) pages(path string, q url.Values, each func(map[string]any)) (ca
 		}
 		meta, _ := d["meta"].(map[string]any)
 		fp, _ := meta["fingerprint"].(string)
-		if err := crawl.Sleep(c.ctx, c.sleep); err != nil {
-			return false, err
-		}
 		if fp == "" || len(items) == 0 {
 			return false, nil
 		}
@@ -314,15 +280,9 @@ func str(v any) string {
 	return fmt.Sprint(v)
 }
 
-func scale(raw string, dec int) float64 {
-	n, ok := new(big.Int).SetString(raw, 10)
-	if !ok {
-		return 0
-	}
-	f := new(big.Float).SetInt(n)
-	f.Quo(f, new(big.Float).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(dec)), nil)))
-	x, _ := f.Float64()
-	return x
+func scale(raw string, dec int) string {
+	s, _ := crawl.Scale(raw, dec)
+	return s
 }
 
 func window(q url.Values, lo, hi int64) url.Values {
@@ -471,7 +431,8 @@ func (k *crawler) history(addr string, lo, hi int64) ([]Transfer, bool, error) {
 	}
 	others, small := make([]string, len(uniq)), make([]bool, len(uniq))
 	for i, t := range uniq {
-		others[i], small[i] = t.From, t.Amount < 1 // 1 TRX or 1 USDT is dust
+		x, _ := strconv.ParseFloat(t.Amount, 64)
+		others[i], small[i] = t.From, x < 1 // 1 TRX or 1 USDT is dust
 		if t.From == addr {
 			others[i] = t.To
 		}
@@ -520,6 +481,14 @@ func (k *crawler) hub(addr string, lo, hi int64) (bool, string, pycsv.Value, pyc
 		return true, "high_fanout", ds, dr, nil
 	}
 	return false, "", ds, dr, nil
+}
+
+// fetchFailed records an address whose lookups failed through every retry:
+// FETCH_FAILED, so it is never read as having no transfers.
+func (k *crawler) fetchFailed(addr string, depth, recv int64, err error) {
+	k.log.Errorf("  [!] giving up on %s after repeated failures: %v", addr, err)
+	k.record(addr, "FETCH_FAILED", depth, recv, "", nil, nil)
+	k.nodes[addr].role = "FETCH_FAILED"
 }
 
 func (k *crawler) record(addr, role string, depth, recv int64, reason string, ds, dr pycsv.Value) {
@@ -589,9 +558,6 @@ func (k *crawler) seedReceivedAt(seed string) (int64, string, error) {
 	if len(any) > 0 {
 		return crawl.MedianInt(any), "seed had no incoming transfers -- used median of all its transfers instead", nil
 	}
-	if k.c.lastErr != "" {
-		return 0, "", fmt.Errorf("TronGrid refused the seed lookup: %s", k.c.lastErr)
-	}
 	return time.Now().Unix(), "seed had no transfers at all -- defaulted to now()", nil
 }
 
@@ -621,7 +587,10 @@ func (k *crawler) run() error {
 		lo, hi := k.window(q.recv)
 		k.log.Printf("[depth %d] %s  received_at=%s  window=[%s .. %s]  (%d/%d visited)", q.depth, q.addr, crawl.ISO(q.recv), crawl.ISO(lo), crawl.ISO(hi), len(k.visited), k.cfg.MaxAddresses)
 		list, capped, err := k.history(q.addr, lo, hi)
-		if err != nil {
+		if errors.Is(err, crawl.ErrFetchFailed) && q.depth > 0 {
+			k.fetchFailed(q.addr, q.depth, q.recv, err)
+			continue
+		} else if err != nil {
 			return err
 		}
 		if capped {
@@ -657,7 +626,10 @@ func (k *crawler) run() error {
 				}
 				nlo, nhi := k.window(t.TS)
 				isHub, reason, ds, dr, err := k.hub(a, nlo, nhi)
-				if err != nil {
+				if errors.Is(err, crawl.ErrFetchFailed) {
+					k.fetchFailed(a, q.depth+1, t.TS, err)
+					continue
+				} else if err != nil {
 					return err
 				}
 				if isHub {
@@ -683,7 +655,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		cfg.MaxPages = 1
 	}
 	k := &crawler{cfg: cfg, log: log, visited: map[string]bool{}, exclude: map[string]bool{}, nodes: map[string]*node{}, cache: map[string]fetched{},
-		c: &client{http: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, sleep: cfg.RateSleep, floor: cfg.RateSleep, maxPages: cfg.MaxPages, log: log, ctx: ctx}}
+		c: &client{http: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, pace: crawl.Pace{Sleep: cfg.RateSleep, Floor: cfg.RateSleep, Max: 8}, maxPages: cfg.MaxPages, log: log, ctx: ctx}}
 	for _, a := range cfg.Exclude {
 		k.exclude[strings.TrimSpace(a)] = true
 	}
@@ -826,20 +798,6 @@ func (k *crawler) write() error {
 	return nil
 }
 
-func minF(a, b float64) float64 {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func maxF(a, b float64) float64 {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 // identify asks TronGrid which addresses are contracts, and their names.
 func (k *crawler) identify(stopped bool) {
 	k.named, k.idDone = map[string][2]string{}, map[string]bool{}
@@ -854,7 +812,6 @@ func (k *crawler) identify(stopped bool) {
 			break
 		}
 		d, err := c.get("/wallet/getcontract", url.Values{"value": {a}, "visible": {"true"}})
-		crawl.Sleep(c.ctx, c.sleep)
 		if err != nil {
 			if c.ctx.Err() != nil {
 				break

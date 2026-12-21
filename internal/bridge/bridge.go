@@ -8,8 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"io"
-	"math/big"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -104,26 +104,23 @@ func sameTx(a, b string) bool {
 	return trim(a) == trim(b)
 }
 
+// get fetches u (see crawl.Fetch for retries) and decodes it into v. 404
+// and 400 mean a transfer this explorer doesn't know.
 func get(ctx context.Context, hc *http.Client, u string, v any) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
-	if err != nil {
+	b, status, err := crawl.Fetch(ctx, hc, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+		if err == nil {
+			req.Header.Set("Accept", "application/json")
+		}
+		return req, err
+	}, nil, nil, crawl.Log{Out: io.Discard, Err: io.Discard})
+	switch {
+	case err != nil:
 		return 0, err
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := hc.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	if err != nil {
-		return resp.StatusCode, err
-	}
-	if resp.StatusCode == 404 || resp.StatusCode == 400 {
-		return resp.StatusCode, nil // not a transfer this explorer knows
-	}
-	if resp.StatusCode != 200 {
-		return resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
+	case status == 404 || status == 400:
+		return status, nil
+	case status != 200:
+		return status, fmt.Errorf("HTTP %d", status)
 	}
 	return 200, json.Unmarshal(b, v)
 }
@@ -419,12 +416,10 @@ var knownTokens = map[string]token{
 }
 
 func scale(v string, dec int) string {
-	n, ok := new(big.Int).SetString(v, 10)
-	if !ok {
-		return v
+	if s, ok := crawl.Scale(v, dec); ok {
+		return strings.TrimSuffix(s, ".0")
 	}
-	f := new(big.Float).Quo(new(big.Float).SetInt(n), new(big.Float).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(dec)), nil)))
-	return strings.TrimRight(strings.TrimRight(f.Text('f', dec), "0"), ".")
+	return v
 }
 
 func chainName(m map[int]string, id int) string {

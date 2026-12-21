@@ -2,7 +2,6 @@ package eth
 
 import (
 	"fmt"
-	"math/big"
 	"net/url"
 	"sort"
 	"strconv"
@@ -133,10 +132,10 @@ func (k *crawler) extended() bool {
 }
 
 // list fetches every page of an account list action ("txlist",
-// "txlistinternal", "tokentx").
-func (c *client) list(action, address string, extra url.Values) ([]Tx, error) {
+// "txlistinternal", "tokentx"). Etherscan serves at most 10,000 rows this
+// way: truncated says the address has more.
+func (c *client) list(action, address string, extra url.Values) (all []Tx, truncated bool, err error) {
 	const pageSize, maxPages = 1000, 10
-	var all []Tx
 	for page := 1; page <= maxPages; page++ {
 		p := url.Values{
 			"module": {"account"}, "action": {action}, "address": {address},
@@ -148,23 +147,18 @@ func (c *client) list(action, address string, extra url.Values) ([]Tx, error) {
 		}
 		data, err := c.get(p)
 		if err != nil {
-			if c.ctx.Err() != nil {
-				return all, c.ctx.Err()
-			}
-			c.log.Errorf("  [!] request failed for %s (%s): %v", address, action, err)
-			break
+			return all, false, err
 		}
 		if data["status"] != "1" {
 			msg, _ := data["message"].(string)
-			if msg != "No transactions found" && !strings.HasPrefix(msg, "No token transfers") && !strings.HasPrefix(msg, "No internal transactions") {
-				c.lastAPIError = fmt.Sprint(data["result"])
-				c.log.Errorf("  [!] API message for %s (%s): %s -> %v", address, action, msg, data["result"])
+			if msg == "No transactions found" || strings.HasPrefix(msg, "No token transfers") || strings.HasPrefix(msg, "No internal transactions") {
+				return all, false, nil
 			}
-			break
+			return all, false, fmt.Errorf("%w: Etherscan refused %s for %s: %s (%v)", crawl.ErrFetchFailed, action, address, msg, data["result"])
 		}
 		items, ok := data["result"].([]any)
 		if !ok {
-			break
+			return all, false, fmt.Errorf("%w: unexpected Etherscan answer to %s for %s", crawl.ErrFetchFailed, action, address)
 		}
 		for _, x := range items {
 			if m, ok := x.(map[string]any); ok {
@@ -172,50 +166,46 @@ func (c *client) list(action, address string, extra url.Values) ([]Tx, error) {
 			}
 		}
 		if len(items) < pageSize {
-			break
-		}
-		if err := crawl.Sleep(c.ctx, c.sleep); err != nil {
-			return all, err
+			return all, false, nil
 		}
 	}
-	return all, nil
+	c.log.Errorf("  [!] %s has more than %d rows of %s: only the first %d were read", address, pageSize*maxPages, action, pageSize*maxPages)
+	return all, true, nil
 }
 
 // history is everything the crawl follows for an address: the normal
 // transactions (exactly what the Python crawler fetched) plus, when asked,
-// internal and token transfers, merged in time order.
-func (k *crawler) history(addr string) ([]Tx, error) {
-	txs, err := k.c.txlist(addr)
+// internal and token transfers, merged in time order. truncated says some
+// list was cut at Etherscan's 10,000-row limit.
+func (k *crawler) history(addr string) ([]Tx, bool, error) {
+	txs, truncated, err := k.c.list("txlist", addr, nil)
 	if err != nil || !k.extended() {
-		return txs, err
+		return txs, truncated, err
 	}
 	for _, t := range txs {
 		t["_type"] = "normal"
 	}
 	more := func(kind, action string, extra url.Values) error {
-		if err := crawl.Sleep(k.c.ctx, k.cfg.RateSleep); err != nil {
-			return err
-		}
-		got, err := k.c.list(action, addr, extra)
+		got, cut, err := k.c.list(action, addr, extra)
 		for _, t := range got {
 			t["_type"] = kind
 		}
-		txs = append(txs, got...)
+		txs, truncated = append(txs, got...), truncated || cut
 		return err
 	}
 	if k.cfg.Internal {
 		if err := more("internal", "txlistinternal", nil); err != nil {
-			return txs, err
+			return txs, truncated, err
 		}
 	}
 	if k.cfg.Tokens.All {
 		if err := more("token", "tokentx", nil); err != nil {
-			return txs, err
+			return txs, truncated, err
 		}
 	} else {
 		for _, c := range k.cfg.Tokens.Contracts {
 			if err := more("token", "tokentx", url.Values{"contractaddress": {c}}); err != nil {
-				return txs, err
+				return txs, truncated, err
 			}
 		}
 	}
@@ -228,7 +218,7 @@ func (k *crawler) history(addr string) ([]Tx, error) {
 		return order[txs[i].s("_type")] < order[txs[j].s("_type")]
 	})
 	markPoisoning(addr, txs)
-	return txs, nil
+	return txs, truncated, nil
 }
 
 // markPoisoning tags transfers that look like address poisoning.
@@ -243,7 +233,8 @@ func markPoisoning(addr string, txs []Tx) {
 		if t.s("_type") == "token" {
 			amount = tokenAmount(t.s("value"), t.s("tokenDecimal"))
 		}
-		x, ok := amount.(float64)
+		x, err := strconv.ParseFloat(fmt.Sprint(amount), 64)
+		ok := amount != nil && err == nil
 		small[i] = ok && x < 0.001 || ok && t.s("_type") == "token" && x < 1 // dust: a real payment of 0.5 ETH is common
 	}
 	for i, p := range crawl.Poisoned(others, small) {
@@ -296,6 +287,7 @@ func tokenAsset(symbol, contract string, net Network) string {
 	return s
 }
 
+// tokenAmount is the token amount as an exact decimal.
 func tokenAmount(value, decimals string) pycsv.Value {
 	v, ok := pyInt(value)
 	if !ok {
@@ -305,8 +297,6 @@ func tokenAmount(value, decimals string) pycsv.Value {
 	if err != nil || d < 0 || d > 77 {
 		d = 0
 	}
-	f := new(big.Float).SetInt(v)
-	f.Quo(f, new(big.Float).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(d)), nil)))
-	x, _ := f.Float64()
-	return x
+	s, _ := crawl.Scale(v.String(), d)
+	return s
 }

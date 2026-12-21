@@ -27,16 +27,7 @@ func (l Log) Printf(format string, a ...any) { fmt.Fprintf(l.Out, format+"\n", a
 func (l Log) Errorf(format string, a ...any) { fmt.Fprintf(l.Err, format+"\n", a...) }
 
 // Sleep waits, or returns the context's error as soon as the run is stopped.
-// SkipSleep, when set, says whether the next pause can be skipped (see
-// apicache: answers reused from disk need no rate-limit pause).
-var SkipSleep func() bool
-
 func Sleep(ctx context.Context, seconds float64) error {
-	if SkipSleep != nil && SkipSleep() {
-		// The last answer came from saved answers, not the server: no
-		// rate limit to respect.
-		return ctx.Err()
-	}
 	if seconds <= 0 {
 		return ctx.Err()
 	}
@@ -132,14 +123,7 @@ type BotFlag struct {
 
 func (f BotFlag) String() string {
 	return fmt.Sprintf("{'tx_count': %d, 'mean_interval_sec': %s, 'coefficient_of_variation': %s}",
-		f.TxCount, pyNum(f.MeanSec), pyNum(f.CV))
-}
-
-func pyNum(x float64) string {
-	if x == math.Trunc(x) && math.Abs(x) < 1e16 {
-		return pycsv.PyFloat(x)
-	}
-	return pycsv.PyFloat(x)
+		f.TxCount, pycsv.PyFloat(f.MeanSec), pycsv.PyFloat(f.CV))
 }
 
 func round(x float64, n int) float64 {

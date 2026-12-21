@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"gopkg.in/yaml.v3"
 )
 
@@ -403,24 +404,17 @@ type Manifest struct {
 func Update(ctx context.Context, dir string, rt http.RoundTripper, logf func(string, ...any)) (*Manifest, error) {
 	hc := &http.Client{Timeout: 120 * time.Second, Transport: rt}
 	get := func(url string) ([]byte, error) {
-		req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-		if err != nil {
-			return nil, err
+		b, status, err := crawl.Fetch(ctx, hc, func() (*http.Request, error) {
+			req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+			if err == nil {
+				req.Header.Set("User-Agent", "graph-viewer")
+			}
+			return req, err
+		}, nil, nil, crawl.Log{Out: io.Discard, Err: io.Discard})
+		if err == nil && status != 200 {
+			err = fmt.Errorf("%s: HTTP %d", url, status)
 		}
-		req.Header.Set("User-Agent", "graph-viewer")
-		resp, err := hc.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		b, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode != 200 {
-			return nil, fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
-		}
-		return b, nil
+		return b, err
 	}
 	var commit struct {
 		SHA string `json:"sha"`

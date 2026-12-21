@@ -113,3 +113,39 @@ func TestTokens(t *testing.T) {
 		t.Fatal("unknown network's USDT accepted by symbol")
 	}
 }
+
+// A rate limit that never lifts on A's lookups makes A FETCH_FAILED, not an
+// address with no transactions, and a failed contract check isn't a wallet.
+func TestFetchFailed(t *testing.T) {
+	const seed, a = "0x0000000000000000000000000000000000000001", "0x00000000000000000000000000000000000000aa"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("address") == a {
+			json.NewEncoder(w).Encode(map[string]any{"status": "0", "message": "NOTOK", "result": "Max rate limit reached"})
+			return
+		}
+		if q.Get("action") == "eth_getCode" {
+			json.NewEncoder(w).Encode(map[string]any{"result": "0x"})
+			return
+		}
+		tx := map[string]any{"hash": "0x01", "blockNumber": "1", "timeStamp": "1700000000", "from": seed, "to": a, "value": "1", "isError": "0"}
+		json.NewEncoder(w).Encode(map[string]any{"status": "1", "message": "OK", "result": []any{tx}})
+	}))
+	defer srv.Close()
+	oldBase, oldScale := APIBase, crawl.RetryScale
+	APIBase, crawl.RetryScale = srv.URL, 0
+	defer func() { APIBase, crawl.RetryScale = oldBase, oldScale }()
+	dir := t.TempDir()
+	pa, err := crawl.Parse("t", []string{"--api-key", "k", "--seed", seed, "--depth", "2", "--rate-sleep", "0", "--out", filepath.Join(dir, "e.csv"), "--nodes-out", filepath.Join(dir, "n.csv")}, Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if err := Run(context.Background(), ConfigFrom(pa), crawl.Log{Out: &out, Err: &errb}); err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := os.ReadFile(filepath.Join(dir, "n.csv"))
+	if !bytes.Contains(nodes, []byte(a+",FETCH_FAILED")) || !bytes.Contains(errb.Bytes(), []byte("could not be fetched")) {
+		t.Fatalf("nodes:\n%s\nlog:\n%s", nodes, errb.String())
+	}
+}

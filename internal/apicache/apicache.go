@@ -17,30 +17,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 )
 
-// hits counts reused answers whose rate-limit pause has not been skipped yet.
-var hits atomic.Int64
-
-func skip() bool {
-	for {
-		n := hits.Load()
-		if n <= 0 {
-			return false
-		}
-		if hits.CompareAndSwap(n, n-1) {
-			return true
-		}
-	}
-}
-
-// Header names put on a reused answer.
+// Header names put on a reused answer. The client sees HeaderFetched and
+// skips its rate-limit pause for that answer.
 const (
-	HeaderFetched = "X-Gv-Reused-Fetched-At"
+	HeaderFetched = crawl.ReusedHeader
 	HeaderKey     = "X-Gv-Reused-Key"
 )
 
@@ -100,7 +85,6 @@ func Wrap(next http.RoundTripper, dir string, maxAge time.Duration, secrets []st
 			s = append(s, x)
 		}
 	}
-	crawl.SkipSleep = skip
 	return &transport{next: next, dir: dir, maxAge: maxAge, secrets: s, now: time.Now}
 }
 
@@ -128,7 +112,6 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 			}
 			h.Set(HeaderFetched, e.Fetched.UTC().Format(time.RFC3339))
 			h.Set(HeaderKey, k)
-			hits.Add(1)
 			return &http.Response{Status: "200 OK", StatusCode: 200, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
 				Header: h, Body: io.NopCloser(bytes.NewReader(e.Body)), ContentLength: int64(len(e.Body)), Request: r}, nil
 		}
@@ -143,6 +126,9 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !cacheable(body) {
+		return resp, nil
+	}
 	e := entry{URL: u, Fetched: t.now().UTC(), Status: 200, Body: body, Header: map[string]string{}}
 	for _, h := range []string{"Date", "Content-Type"} {
 		if v := resp.Header.Get(h); v != "" {
@@ -156,4 +142,18 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 	}
 	return resp, nil
+}
+
+// cacheable is false for an API error sent with status 200, so it is never
+// replayed: Etherscan's status "0" (rate limits, bad keys; also "no
+// transactions", which only costs asking again) and TronGrid's success false.
+func cacheable(body []byte) bool {
+	var v struct {
+		Status  any   `json:"status"`
+		Success *bool `json:"success"`
+	}
+	if json.Unmarshal(body, &v) != nil { // not a JSON object: an Esplora list, say
+		return true
+	}
+	return fmt.Sprint(v.Status) != "0" && (v.Success == nil || *v.Success)
 }

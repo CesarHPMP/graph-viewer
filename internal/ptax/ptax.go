@@ -6,10 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
 	"time"
+
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 )
 
 // API is the BCB open-data PTAX service.
@@ -39,25 +42,22 @@ func Rates(ctx context.Context, rt http.RoundTripper, days []string) ([]Rate, er
 	}
 	q := url.Values{"@dataInicial": {first.AddDate(0, 0, -10).Format("'01-02-2006'")},
 		"@dataFinalCotacao": {last.Format("'01-02-2006'")}, "$format": {"json"}}
-	req, err := http.NewRequestWithContext(ctx, "GET", API+"/CotacaoDolarPeriodo(dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)?"+q.Encode(), nil)
+	body, status, err := crawl.Fetch(ctx, &http.Client{Transport: rt, Timeout: time.Minute}, func() (*http.Request, error) {
+		return http.NewRequestWithContext(ctx, "GET", API+"/CotacaoDolarPeriodo(dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)?"+q.Encode(), nil)
+	}, nil, nil, crawl.Log{Out: io.Discard, Err: io.Discard})
 	if err != nil {
 		return nil, err
 	}
-	resp, err := (&http.Client{Transport: rt, Timeout: time.Minute}).Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
 	var d struct {
 		Value []struct {
 			Sell float64 `json:"cotacaoVenda"`
 			When string  `json:"dataHoraCotacao"`
 		} `json:"value"`
 	}
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("PTAX: HTTP %d", resp.StatusCode)
+	if status != 200 {
+		return nil, fmt.Errorf("PTAX: HTTP %d", status)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&d); err != nil {
+	if err := json.Unmarshal(body, &d); err != nil {
 		return nil, fmt.Errorf("PTAX: %w", err)
 	}
 	var out []Rate

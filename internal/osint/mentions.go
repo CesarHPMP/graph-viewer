@@ -1,10 +1,9 @@
 package osint
 
 import (
-	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -203,26 +202,20 @@ func (r *runner) redditToken() (string, error) {
 	if r.redditTok != "" && time.Now().Before(r.redditExp) {
 		return r.redditTok, nil
 	}
-	req, err := http.NewRequestWithContext(r.ctx, "POST", RedditAuth, strings.NewReader("grant_type=client_credentials"))
+	auth := base64.StdEncoding.EncodeToString([]byte(r.cfg.RedditID + ":" + r.cfg.RedditSecret))
+	body, code, err := r.send("POST", RedditAuth, []byte("grant_type=client_credentials"), map[string]string{
+		"Authorization": "Basic " + auth, "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "graph-viewer/osint (github.com/CesarHPMP/graph-viewer)"})
 	if err != nil {
 		return "", err
 	}
-	req.SetBasicAuth(r.cfg.RedditID, r.cfg.RedditSecret)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("User-Agent", "graph-viewer/osint (github.com/CesarHPMP/graph-viewer)")
-	resp, err := r.hc.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
 	var t struct {
 		Token   string `json:"access_token"`
 		Expires int    `json:"expires_in"`
 	}
-	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("HTTP %d getting a Reddit token", resp.StatusCode)
+	if code != 200 {
+		return "", fmt.Errorf("HTTP %d getting a Reddit token", code)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&t); err != nil || t.Token == "" {
+	if err := json.Unmarshal(body, &t); err != nil || t.Token == "" {
 		return "", fmt.Errorf("HTTP 401: no Reddit token in the answer")
 	}
 	r.redditTok, r.redditExp = t.Token, time.Now().Add(time.Duration(t.Expires-60)*time.Second)
@@ -269,27 +262,20 @@ func (r *runner) reddit(v string) (int, []Mention, error) {
 func (r *runner) web(v string) (int, []Mention, error) {
 	var out []Mention
 	if r.cfg.WebProvider == "tavily" {
-		body, _ := json.Marshal(map[string]any{"query": `"` + v + `"`, "max_results": 10, "search_depth": "basic"})
-		req, err := http.NewRequestWithContext(r.ctx, "POST", TavilyAPI, bytes.NewReader(body))
+		q, _ := json.Marshal(map[string]any{"query": `"` + v + `"`, "max_results": 10, "search_depth": "basic"})
+		body, code, err := r.send("POST", TavilyAPI, q, map[string]string{"Authorization": "Bearer " + r.cfg.WebKey, "Content-Type": "application/json"})
+		if err == nil && code != 200 {
+			err = fmt.Errorf("HTTP %d", code)
+		}
 		if err != nil {
 			return 0, nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+r.cfg.WebKey)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := r.hc.Do(req)
-		if err != nil {
-			return 0, nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
-			return 0, nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 		}
 		var d struct {
 			Results []struct {
 				Title, URL, Content string
 			} `json:"results"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&d); err != nil {
+		if err := json.Unmarshal(body, &d); err != nil {
 			return 0, nil, err
 		}
 		for _, x := range d.Results {

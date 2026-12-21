@@ -368,42 +368,22 @@ func (r *runner) get(u string, hdr map[string]string) ([]byte, int, error) {
 	return r.send("GET", u, nil, hdr)
 }
 
-// send makes a request with retries on network errors, 429 and 5xx.
+// send makes a request, retrying failures (see crawl.Fetch).
 func (r *runner) send(method, u string, body []byte, hdr map[string]string) ([]byte, int, error) {
-	var lastErr error
-	for attempt := 0; attempt < 4; attempt++ {
+	return r.fetch(method, u, body, hdr, nil)
+}
+
+func (r *runner) fetch(method, u string, body []byte, hdr map[string]string, limited func([]byte) bool) ([]byte, int, error) {
+	return crawl.Fetch(r.ctx, r.hc, func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(r.ctx, method, u, bytes.NewReader(body))
-		if err != nil {
-			return nil, 0, err
-		}
-		req.Header.Set("User-Agent", "graph-viewer (github.com/CesarHPMP/graph-viewer)")
-		for k, v := range hdr {
-			req.Header.Set(k, v)
-		}
-		resp, err := r.hc.Do(req)
-		if err != nil {
-			if r.ctx.Err() != nil {
-				return nil, 0, r.ctx.Err()
+		if err == nil {
+			req.Header.Set("User-Agent", "graph-viewer (github.com/CesarHPMP/graph-viewer)")
+			for k, v := range hdr {
+				req.Header.Set(k, v)
 			}
-			lastErr = err
-			_ = crawl.Sleep(r.ctx, float64(int(2)<<attempt))
-			continue
 		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-		resp.Body.Close()
-		if err != nil {
-			return nil, resp.StatusCode, err
-		}
-		if resp.StatusCode == 429 || resp.StatusCode >= 500 {
-			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-			if err := crawl.Sleep(r.ctx, float64(int(3)<<attempt)); err != nil {
-				return nil, 0, err
-			}
-			continue
-		}
-		return body, resp.StatusCode, nil
-	}
-	return nil, 0, lastErr
+		return req, err
+	}, limited, nil, crawl.Log{Out: io.Discard, Err: io.Discard})
 }
 
 func (r *runner) getJSON(u string, hdr map[string]string, v any) error {
@@ -571,31 +551,18 @@ func (r *runner) btcBalance(f *Finding) error {
 	return nil
 }
 
-// RateLimitWait is the first wait, in seconds, after Etherscan's rate-limit
-// answer; each retry waits one step longer.
-var RateLimitWait = 1.0
-
 func (r *runner) etherscan(params url.Values, v any) error {
 	params.Set("chainid", "1")
 	params.Set("apikey", r.cfg.EtherscanKey)
-	for attempt := 0; ; attempt++ {
-		body, code, err := r.get(EtherscanAPI+"?"+params.Encode(), nil)
-		r.pause()
-		if err != nil {
-			return err
-		}
-		if code != 200 {
-			return fmt.Errorf("HTTP %d", code)
-		}
-		// Over the free plan's calls per second Etherscan still answers 200, with a message.
-		if attempt < 4 && bytes.Contains(body, []byte("rate limit reached")) {
-			if err := crawl.Sleep(r.ctx, RateLimitWait*float64(1+attempt)); err != nil {
-				return err
-			}
-			continue
-		}
-		return json.Unmarshal(body, v)
+	body, code, err := r.fetch("GET", EtherscanAPI+"?"+params.Encode(), nil, nil, crawl.EtherscanRateLimited)
+	r.pause()
+	if err != nil {
+		return err
 	}
+	if code != 200 {
+		return fmt.Errorf("HTTP %d", code)
+	}
+	return json.Unmarshal(body, v)
 }
 
 func (r *runner) ethBalance(f *Finding) error {

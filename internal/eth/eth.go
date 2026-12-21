@@ -93,18 +93,18 @@ func pyInt(s string) (*big.Int, bool) {
 	return n, ok
 }
 
-// weiToEth is int(value) / 1e18 (None when value is not an integer).
+// weiToEth is the value in ETH as an exact decimal (None when value is not
+// an integer).
 func weiToEth(t Tx) pycsv.Value {
 	v := "0"
 	if _, ok := t["value"]; ok {
 		v = t.s("value")
 	}
-	n, ok := pyInt(v)
-	if !ok {
-		return nil
+	if n, ok := pyInt(v); ok {
+		s, _ := crawl.Scale(n.String(), 18)
+		return s
 	}
-	f, _ := new(big.Float).SetInt(n).Float64()
-	return f / 1e18
+	return nil
 }
 
 // tsOf is int(tx.get("timeStamp", "0") or 0).
@@ -121,93 +121,37 @@ func tsOf(t Tx) int64 {
 }
 
 type client struct {
-	chainID      string
-	lastAPIError string // the last refusal from Etherscan, e.g. "Invalid API Key"
-	http         *http.Client
-	key          string
-	sleep        float64
-	log          crawl.Log
-	ctx          context.Context
+	chainID string
+	http    *http.Client
+	key     string
+	pace    crawl.Pace
+	log     crawl.Log
+	ctx     context.Context
 }
 
+// get asks Etherscan, retrying rate limits and failures (see crawl.Fetch).
 func (c *client) get(params url.Values) (map[string]any, error) {
 	params.Set("chainid", c.chainID)
 	params.Set("apikey", c.key)
-	req, err := http.NewRequestWithContext(c.ctx, "GET", APIBase+"?"+params.Encode(), nil)
+	body, status, err := crawl.Fetch(c.ctx, c.http, func() (*http.Request, error) {
+		return http.NewRequestWithContext(c.ctx, "GET", APIBase+"?"+params.Encode(), nil)
+	}, crawl.EtherscanRateLimited, &c.pace, c.log)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, scrub(err, c.key)
+	if status != 200 {
+		return nil, fmt.Errorf("%w: Etherscan answered HTTP %d", crawl.ErrFetchFailed, status)
 	}
-	defer resp.Body.Close()
 	var data map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return nil, err
-	}
-	return data, nil
+	return data, json.Unmarshal(body, &data)
 }
 
-// scrub keeps the API key out of logged error messages.
-func scrub(err error, key string) error {
-	if key == "" {
-		return err
-	}
-	return errors.New(strings.ReplaceAll(err.Error(), key, "***"))
-}
-
-func (c *client) txlist(address string) ([]Tx, error) {
-	const pageSize, maxPages = 1000, 10
-	var all []Tx
-	for page := 1; page <= maxPages; page++ {
-		data, err := c.get(url.Values{
-			"module": {"account"}, "action": {"txlist"}, "address": {address},
-			"startblock": {"0"}, "endblock": {"99999999"},
-			"page": {strconv.Itoa(page)}, "offset": {strconv.Itoa(pageSize)}, "sort": {"asc"},
-		})
-		if err != nil {
-			if c.ctx.Err() != nil {
-				return all, c.ctx.Err()
-			}
-			c.log.Errorf("  [!] request failed for %s: %v", address, err)
-			break
-		}
-		if data["status"] != "1" {
-			msg, _ := data["message"].(string)
-			if msg != "No transactions found" {
-				c.lastAPIError = fmt.Sprint(data["result"])
-				c.log.Errorf("  [!] API message for %s: %s -> %v", address, msg, data["result"])
-			}
-			break
-		}
-		list, ok := data["result"].([]any)
-		if !ok {
-			break
-		}
-		for _, x := range list {
-			if m, ok := x.(map[string]any); ok {
-				all = append(all, Tx(m))
-			}
-		}
-		if len(list) < pageSize {
-			break
-		}
-		if err := crawl.Sleep(c.ctx, c.sleep); err != nil {
-			return all, err
-		}
-	}
-	return all, nil
-}
-
+// code is the address's contract code, "0x" for a plain wallet. A failed
+// lookup is an error, never read as "a wallet".
 func (c *client) code(address string) (string, error) {
 	data, err := c.get(url.Values{"module": {"proxy"}, "action": {"eth_getCode"}, "address": {address}, "tag": {"latest"}})
 	if err != nil {
-		if c.ctx.Err() != nil {
-			return "0x", c.ctx.Err()
-		}
-		c.log.Errorf("  [!] eth_getCode failed for %s: %v", address, err)
-		return "0x", crawl.Sleep(c.ctx, c.sleep)
+		return "", err
 	}
 	code := "0x"
 	if r, ok := data["result"]; ok && r != nil {
@@ -219,7 +163,7 @@ func (c *client) code(address string) (string, error) {
 			code = s
 		}
 	}
-	return code, crawl.Sleep(c.ctx, c.sleep)
+	return code, nil
 }
 
 func determineSeedReceivedAt(seed string, txs []Tx, anchor, start string, log crawl.Log) (int64, string, error) {
@@ -382,6 +326,15 @@ func (k *crawler) recordNode(addr, role string, depth int64, receivedAt pycsv.Va
 	}
 }
 
+// fetchFailed records an address whose lookups failed through every retry:
+// FETCH_FAILED, so it is never read as having no transactions, and resuming
+// the crawl tries it again.
+func (k *crawler) fetchFailed(addr string, depth int64, receivedAt pycsv.Value, err error) {
+	k.log.Errorf("  [!] giving up on %s after repeated failures: %v", addr, err)
+	k.recordNode(addr, "FETCH_FAILED", depth, receivedAt, nil, "", nil, nil)
+	k.nodes[addr].Role = "FETCH_FAILED"
+}
+
 func (k *crawler) classifyHub(addr string) (hubResult, error) {
 	if k.cfg.NoHubDetection {
 		return hubResult{}, nil
@@ -403,11 +356,8 @@ func (k *crawler) classifyHub(addr string) (hubResult, error) {
 		k.hubCache[addr] = r
 		return r, nil
 	}
-	txs, err := k.history(addr)
+	txs, truncated, err := k.history(addr)
 	if err != nil {
-		return hubResult{}, err
-	}
-	if err := crawl.Sleep(k.c.ctx, k.cfg.RateSleep); err != nil {
 		return hubResult{}, err
 	}
 	senders, recipients := map[string]bool{}, map[string]bool{}
@@ -426,6 +376,8 @@ func (k *crawler) classifyHub(addr string) (hubResult, error) {
 	r := hubResult{isContract: false, dSend: int64(len(senders)), dRecv: int64(len(recipients)), fanoutTxs: txs, fetched: true}
 	if len(senders) > th || len(recipients) > th {
 		r.isHub, r.reason = true, "high_fanout_eoa"
+	} else if truncated { // more than Etherscan lists: too busy to expand, as in the BTC crawler
+		r.isHub, r.reason = true, "history_truncated"
 	}
 	k.hubCache[addr] = r
 	return r, nil
@@ -439,10 +391,7 @@ func (k *crawler) logHubInbound(addr, reason string, h hubResult, discoveringHas
 	txs := h.fanoutTxs
 	if !h.fetched {
 		var err error
-		if txs, err = k.history(addr); err != nil {
-			return err
-		}
-		if err := crawl.Sleep(k.c.ctx, k.cfg.RateSleep); err != nil {
+		if txs, _, err = k.history(addr); err != nil {
 			return err
 		}
 	}
@@ -503,22 +452,16 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 	forced := map[string]bool{}
 	if frontier == nil {
 		k.log.Printf("[seed] fetching transactions for %s ...", seed)
-		txs, err := k.history(seed)
+		txs, truncated, err := k.history(seed)
 		if err != nil {
-			return err
-		}
-		if err := crawl.Sleep(k.c.ctx, k.cfg.RateSleep); err != nil {
-			return err
-		}
-		if len(txs) == 0 && k.c.lastAPIError != "" {
-			return fmt.Errorf("Etherscan refused the seed lookup: %s", k.c.lastAPIError)
+			return fmt.Errorf("the seed's transactions could not be fetched: %w", err)
 		}
 		recv, source, err := determineSeedReceivedAt(seed, txs, k.cfg.AnchorDate, k.cfg.StartDate, k.log)
 		if err != nil {
 			return err
 		}
 		k.log.Printf("[anchor] seed received_at = %s  (%s)\n", crawl.ISO(recv), source)
-		k.recordNode(seed, "SEED", 0, recv, nil, "", nil, nil)
+		k.recordNode(seed, "SEED", 0, recv, nil, map[bool]string{true: "history_truncated"}[truncated], nil, nil)
 		queue = append(queue, queued{seed, 0, recv, txs, true, 0})
 	} else {
 		k.log.Printf("[resume] re-queuing %d frontier address(es) as new depth 0 (depth_offset=%d)\n", len(frontier), k.depthOffset)
@@ -551,7 +494,10 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 		if forced[addr] {
 			delete(k.hubCache, addr)
 			h, err := k.classifyHub(addr)
-			if err != nil {
+			if errors.Is(err, crawl.ErrFetchFailed) {
+				k.fetchFailed(addr, depth, q.receivedAt, err)
+				continue
+			} else if err != nil {
 				return err
 			}
 			if h.isHub {
@@ -573,11 +519,15 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 		txs := q.txs
 		if !q.hasTxs {
 			var err error
-			if txs, err = k.history(addr); err != nil {
+			var truncated bool
+			if txs, truncated, err = k.history(addr); errors.Is(err, crawl.ErrFetchFailed) {
+				k.fetchFailed(addr, depth, q.receivedAt, err)
+				continue
+			} else if err != nil {
 				return err
 			}
-			if err := crawl.Sleep(k.c.ctx, k.cfg.RateSleep); err != nil {
-				return err
+			if truncated {
+				k.nodes[addr].HubReason = "history_truncated"
 			}
 		}
 
@@ -605,11 +555,14 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				} else {
 					continue
 				}
-				if newAddr == "" || k.visited[newAddr] || k.exclude[newAddr] {
+				if newAddr == "" || k.visited[newAddr] || k.exclude[newAddr] || k.nodes[newAddr] != nil && k.nodes[newAddr].Role == "FETCH_FAILED" {
 					continue
 				}
 				h, err := k.classifyHub(newAddr)
-				if err != nil {
+				if errors.Is(err, crawl.ErrFetchFailed) {
+					k.fetchFailed(newAddr, depth+1, ts, err)
+					continue
+				} else if err != nil {
 					return err
 				}
 				if h.isHub {
@@ -691,9 +644,9 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 			r.Set("in_window", nil)
 		}
 		r.Set("target_is_hub", r.String("target_is_hub") == "True")
-		if s := r.String("value_eth"); s != "" && s != "None" {
-			if f, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
-				r.Set("value_eth", f)
+		if s := strings.TrimSpace(r.String("value_eth")); s != "" && s != "None" {
+			if _, err := strconv.ParseFloat(s, 64); err == nil {
+				r.Set("value_eth", s) // kept as written: exact
 			} else {
 				r.Set("value_eth", nil)
 			}
@@ -762,7 +715,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	}
 	k := &crawler{
 		cfg: cfg, log: log,
-		c:       &client{chainID: cfg.Net.ID, http: &http.Client{Timeout: 15 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, sleep: cfg.RateSleep, log: log, ctx: ctx},
+		c:       &client{chainID: cfg.Net.ID, http: &http.Client{Timeout: 15 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, pace: crawl.Pace{Sleep: cfg.RateSleep, Floor: cfg.RateSleep, Max: 4}, log: log, ctx: ctx},
 		visited: map[string]bool{}, codeCache: map[string]string{}, hubCache: map[string]hubResult{},
 		inboundDone: map[string]bool{}, nodes: map[string]*Node{}, exclude: map[string]bool{},
 	}
@@ -829,7 +782,6 @@ func (k *crawler) identify(stopped bool) {
 	}
 	name := func(addr string) (string, string) {
 		data, err := c.get(url.Values{"module": {"contract"}, "action": {"getsourcecode"}, "address": {addr}})
-		crawl.Sleep(c.ctx, c.sleep)
 		if err != nil || data["status"] != "1" {
 			return "", ""
 		}
@@ -909,7 +861,7 @@ func (k *crawler) write() error {
 		nodeFields = append(nodeFields, "contract_name", "contract_kind")
 	}
 	nrows := make([]*pycsv.Row, 0, len(k.nodeOrder))
-	inWin, hubs, paths, seeds := 0, 0, 0, 0
+	inWin, hubs, paths, seeds, failed := 0, 0, 0, 0, 0
 	for _, a := range k.nodeOrder {
 		n := k.nodes[a]
 		r := pycsv.NewRow()
@@ -939,6 +891,8 @@ func (k *crawler) write() error {
 			paths++
 		case "SEED":
 			seeds++
+		case "FETCH_FAILED":
+			failed++
 		}
 	}
 	if err := pycsv.WriteFile(cfg.NodesOut, nodeFields, nrows); err != nil {
@@ -955,6 +909,9 @@ func (k *crawler) write() error {
 	log.Printf("\nWrote %d edge rows (%d in-window) across %d discovered addresses -> %s", len(k.rows), inWin, len(k.nodes), cfg.Out)
 	log.Printf("  expanded (PATH/SEED): %d   hub/terminal (not expanded): %d", paths+seeds, hubs)
 	log.Printf("Node summary -> %s", cfg.NodesOut)
+	if failed > 0 {
+		log.Errorf("  [!] %d address(es) could not be fetched after retries -- see role=FETCH_FAILED in %s. These were NOT treated as having zero transactions; resume the crawl (--resume-from-nodes/--resume-from-edges) to retry them.", failed, cfg.NodesOut)
+	}
 	flags := crawl.FlagBotLike(k.rows, "timestamp")
 	if len(flags) > 0 {
 		log.Printf("\n--- Addresses with unusually regular send timing, in-window only (manual review suggested) ---")
