@@ -81,8 +81,8 @@ account, nothing uploaded anywhere.
   hold none of a given victim's funds.
 - **Minimal layout**: the header keeps search, Export and Import; crawls,
   OSINT, tags, watch and victims converge sit under *Investigate*, and view
-  only, offline, theme and help under *⋯* (which shows "View only" while it
-  is on). Side-panel sections fold, and *+* on the canvas adds entities,
+  only, offline, theme and help under *⋯* (which shows "View only" or
+  "Offline" while either is on; Esc closes a menu). Side-panel sections fold, and *+* on the canvas adds entities,
   links and new graphs.
 - **Tabs**: every graph you open (or *New graph*, or a finished crawl) gets
   its own tab, and *Add* merges into the open one. Tabs are kept between

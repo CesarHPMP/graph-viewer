@@ -54,7 +54,8 @@ aside details:first-child summary h2{margin-top:0}
 .menu{position:relative}.menu>summary{list-style:none;cursor:pointer}.menu>summary::-webkit-details-marker{display:none}
 .menu .pop{position:absolute;right:0;top:calc(100% + 6px);display:flex;flex-direction:column;gap:4px;padding:6px;min-width:170px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgb(0 0 0/.18);z-index:20}
 .menu .pop.left{left:0;right:auto}
-body.viewonly #moreBtn{background:var(--acc);color:var(--acc-ink)}body.viewonly #moreBtn::after{content:'View only'}.menu .pop .btn{justify-content:flex-start}
+body:is(.viewonly,.offline) #moreBtn{background:var(--acc);color:var(--acc-ink)}
+body.viewonly #moreBtn::after{content:'View only'}body.offline #moreBtn::after{content:'Offline'}body.viewonly.offline #moreBtn::after{content:'View only · Offline'}.menu .pop .btn{justify-content:flex-start}
 .types label{display:flex;align-items:center;gap:9px;padding:5px 6px;border-radius:6px;cursor:pointer;font-size:14px}
 .types label:hover{background:var(--hover)}
 .types input{accent-color:var(--ink);width:16px;height:16px;margin:0}

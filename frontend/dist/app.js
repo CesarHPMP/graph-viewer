@@ -2245,6 +2245,7 @@ async function restore() {
 document.addEventListener('click', (ev) => {
   document.querySelectorAll('details.menu[open]').forEach((m) => { if (!m.contains(ev.target) || ev.target.closest('.pop button')) m.open = false; });
 });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') document.querySelectorAll('details.menu[open]').forEach((m) => { m.open = false; }); });
 
 // ---------- tabs: one graph each ----------
 // The open tab's graph is the live one; the others wait as saved snapshots.
@@ -2298,7 +2299,7 @@ const store = { get: (k, d) => { try { return localStorage.getItem('gv.' + k) ??
 function setTheme(t) {
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   store.set('theme', t);
-  $('themeBtn').textContent = { dark: 'Dark', light: 'Light' }[t] || 'Auto';
+  $('themeBtn').textContent = 'Theme: ' + ({ dark: 'Dark', light: 'Light' }[t] || 'Auto');
   $('themeBtn').title = `Theme: ${t || 'follows the system'}. Click to switch.`;
 }
 setTheme(store.get('theme', ''));
