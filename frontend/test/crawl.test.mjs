@@ -30,3 +30,9 @@ test('Blockscout chosen but a network it does not serve: Etherscan, with its key
   assert.ok(!args.includes('--source') && args.includes('--api-key'));
   assert.equal(p.crawlKey(), 'etherscan-key');
 });
+
+test('btc with remembered Etherscan key sends no --api-key', () => {
+  const p = panel({ cChain: { value: 'btc' }, cKey: { value: 'etherscan-key' }, cSrc: { value: 'blockstream' }, cDir: { value: 'forward' } });
+  assert.ok(!p.crawlArgs(null).includes('--api-key'));
+  assert.equal(p.crawlKey(), '');
+});

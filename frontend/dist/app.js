@@ -2449,7 +2449,10 @@ setTheme(store.get('theme', ''));
 $('themeBtn').onclick = () => setTheme({ '': 'dark', dark: 'light' }[store.get('theme', '')] || '');
 // Optimism and Celo can also be read from Blockscout, with no Etherscan key.
 const blockscoutOn = () => $('cChain').value === 'eth' && ['optimism', 'celo'].includes($('cNet').value) && $('cEvmSrc').value === 'blockscout';
-const crawlKey = () => ($('cChain').value === 'tron' ? $('cTronKey') : blockscoutOn() ? $('cBsKey') : $('cKey')).value.trim();
+const crawlKey = () => {
+  const chain = $('cChain').value; // Bitcoin takes no key
+  return chain === 'btc' ? '' : (chain === 'tron' ? $('cTronKey') : blockscoutOn() ? $('cBsKey') : $('cKey')).value.trim();
+};
 function crawlArgs(dir) {
   const chain = $('cChain').value, A = [];
   const v = (id) => $(id).value.trim();
