@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
+	"github.com/CesarHPMP/graph-viewer/internal/bridge"
 	"github.com/CesarHPMP/graph-viewer/internal/btc"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/osint"
@@ -60,7 +61,7 @@ func Build(ctx context.Context, dir string, c Case, online bool, version string)
 	if online {
 		hops = checkHops(ctx, filepath.Dir(r.Path), entries)
 	}
-	return render(r, entries, c, version, time.Now().UTC(), hops, loadOSINT(dir)), r, nil
+	return render(r, entries, c, version, time.Now().UTC(), hops, loadOSINT(dir), loadBridge(dir)), r, nil
 }
 
 // checkHops asks a second Bitcoin server whether each saved-trace hop's
@@ -153,6 +154,20 @@ type osintRow struct {
 	Address, Chain, Flags string
 	Facts, Leads          []string
 	AsOf                  string
+}
+
+// loadBridge reads a bridge run's links (bridge.json next to the log), if
+// this folder is one.
+func loadBridge(dir string) []bridge.Hop {
+	var d struct{ Results []bridge.Result }
+	if b, err := os.ReadFile(filepath.Join(dir, "bridge.json")); err != nil || json.Unmarshal(b, &d) != nil {
+		return nil
+	}
+	var out []bridge.Hop
+	for _, r := range d.Results {
+		out = append(out, r.Hops...)
+	}
+	return out
 }
 
 // loadOSINT reads an OSINT run's findings (osint.json next to the log), if
@@ -583,7 +598,7 @@ func str(v any) string {
 
 var h = html.EscapeString
 
-func render(r audit.Report, es []audit.Entry, c Case, version string, now time.Time, hopChecks map[string]string, osintRows ...[]osintRow) string {
+func render(r audit.Report, es []audit.Entry, c Case, version string, now time.Time, hopChecks map[string]string, osintRows []osintRow, crossChain []bridge.Hop) string {
 	f := gather(es)
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
@@ -728,18 +743,28 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		w(`</table>`)
 	}
 
-	if len(osintRows) > 0 && len(osintRows[0]) > 0 {
-		asOf := fmtTime(osintRows[0][0].AsOf)
+	if len(osintRows) > 0 {
+		asOf := fmtTime(osintRows[0].AsOf)
 		w(`<h2>5-A. Achados de fontes abertas (OSINT)</h2>
 <p class="small">Consulta feita em %s (UTC). As respostas brutas de cada fonte estão preservadas como evidência e registradas acima. <b>Fatos</b> são dados que qualquer pessoa pode conferir na fonte indicada, valendo para o momento da consulta (saldos mudam; a lista da OFAC é atualizada). <b>Indícios</b> são atribuições de terceiros (etiquetas, rótulos de titularidade, denúncias, menções) e devem ser confirmados por outros meios antes de servirem de conclusão.</p>
 <table><tr><th>Endereço ou transação</th><th>Rede</th><th>Fatos (na data da consulta)</th><th>Indícios a confirmar</th></tr>`, h(asOf))
-		for _, o := range osintRows[0] {
+		for _, o := range osintRows {
 			w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(o.Address), h(o.Chain), list(o.Facts), list(o.Leads))
 		}
 		w(`</table>`)
 	}
 
 	findings(w, es, f, r, hopChecks, direction)
+	if len(crossChain) > 0 {
+		w(`<h2>5-L. Transferências entre redes</h2>
+<p class="small"><b>Confirmada</b>: um identificador comum liga a transação de origem à de destino (o campo está indicado). <b>Indício</b>: a origem só declara o destino, sem transação de saída. <b>Não resolvida</b>: nenhum identificador liga os dois lados. Valor e horário não bastam para confirmar.</p>
+<table><tr><th>Ponte</th><th>Origem</th><th>Destino</th><th>Prova</th><th>Identificador</th></tr>`)
+		for _, b := range crossChain {
+			w(`<tr><td>%s</td><td>%s<br><span class="hash">%s</span></td><td>%s<br><span class="hash">%s</span></td><td>%s</td><td>%s</td></tr>`,
+				h(b.Bridge), h(b.SrcChain), h(b.SrcTx), h(b.DstChain), h(orDash(b.DstTx)), h(b.Evidence), h(orDash(b.MatchedBy)))
+		}
+		w(`</table>`)
+	}
 
 	// 6. Carimbos de tempo
 	w(`<h2>6. Carimbos de tempo</h2>`)

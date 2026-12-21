@@ -844,6 +844,7 @@ async function followBridge(k) {
       ['Bridge', h.bridge + (h.app ? ' · ' + h.app : '')], ['From chain', h.src_chain], ['To chain', h.dst_chain],
       ['Source transaction', h.src_tx], ['Destination transaction', h.dst_tx || 'not given'], ['Status', h.status || ''],
       ['Time', h.time || ''], ['Explorer', h.link || ''], ['Evidence', r.run_dir + '/audit.jsonl'],
+      ['Evidence grade', h.evidence || ''], ['Matched by', h.matched_by || 'no shared identifier'],
     ];
     if (h.amount) props.push(['Amount', (h.amount + ' ' + (h.token || '')).trim()]);
     if (known) props.push(['Amount from', 'the source transaction already in this graph; the bridge explorer gave none']);

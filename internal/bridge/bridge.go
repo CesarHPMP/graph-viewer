@@ -41,6 +41,10 @@ type Hop struct {
 	Status   string `json:"status,omitempty"`
 	Time     string `json:"time,omitempty"`
 	Link     string `json:"link,omitempty"` // explorer page
+	// MatchedBy is the identifier the explorer used to tie the two sides
+	// together; Evidence grades the link from it (see grade).
+	MatchedBy string `json:"matched_by,omitempty"`
+	Evidence  string `json:"evidence"`
 	// Direction is "out" when the looked-up transaction sent the funds,
 	// "in" when it received them from another chain.
 	Direction string `json:"direction"`
@@ -83,6 +87,7 @@ func Lookup(ctx context.Context, rt http.RoundTripper, qs []Query, pause func())
 				r.Errors = append(r.Errors, err.Error())
 			}
 			for _, h := range hs {
+				h.Evidence = grade(h)
 				h.Direction = "out"
 				if !sameTx(h.SrcTx, tx) && sameTx(h.DstTx, tx) {
 					h.Direction = "in"
@@ -96,6 +101,20 @@ func Lookup(ctx context.Context, rt http.RoundTripper, qs []Query, pause func())
 		out = append(out, r)
 	}
 	return out
+}
+
+// grade: confirmada when a shared identifier ties the source to a
+// destination transaction, indício when the source only states where the
+// money should go (a THORChain memo with no outbound yet), else não resolvida.
+// Amounts and times alone never confirm a link.
+func grade(h Hop) string {
+	switch {
+	case h.MatchedBy != "" && h.DstTx != "":
+		return "confirmada"
+	case strings.HasPrefix(h.MatchedBy, "THORChain memo"):
+		return "indício"
+	}
+	return "não resolvida"
 }
 
 // sameTx compares hashes ignoring case and a 0x prefix (Tron hashes come both ways).
@@ -170,6 +189,9 @@ func layerZero(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 		h := Hop{Bridge: "LayerZero", App: firstOf(p.Sender.Name, p.Receiver.Name), SrcTx: m.Source.Tx.TxHash, From: m.Source.Tx.From,
 			SrcChain: firstOf(p.Sender.Chain, lzChains[p.SrcEid], strconv.Itoa(p.SrcEid)), DstChain: firstOf(p.Receiver.Chain, lzChains[p.DstEid], strconv.Itoa(p.DstEid)),
 			DstTx: m.Destination.Tx.TxHash, Status: firstOf(m.Status.Name, m.Destination.Status), Link: "https://layerzeroscan.com/tx/" + m.Source.Tx.TxHash}
+		if m.GUID != "" {
+			h.MatchedBy = "LayerZero GUID " + m.GUID
+		}
 		if m.Source.Tx.BlockTimestamp > 0 {
 			h.Time = time.Unix(m.Source.Tx.BlockTimestamp, 0).UTC().Format(time.RFC3339)
 		}
@@ -228,6 +250,9 @@ func wormhole(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 		h := Hop{Bridge: "Wormhole", App: strings.Join(sp.AppIDs, ", "), SrcTx: o.Source.Tx.TxHash, From: firstOf(sp.FromAddress, o.Source.From),
 			SrcChain: chainName(whChains, firstInt(o.Source.ChainID, sp.FromChain)), To: sp.ToAddress, Token: sp.TokenAddr, Time: o.Source.Timestamp,
 			Link: "https://wormholescan.io/#/tx/" + o.Source.Tx.TxHash, Status: "pending"}
+		if o.ID != "" {
+			h.MatchedBy = "Wormhole VAA (emitter chain/emitter/sequence) " + o.ID
+		}
 		if sp.Amount != "" && sp.Decimals > 0 {
 			h.Amount = scale(sp.Amount, sp.Decimals)
 		}
@@ -272,6 +297,7 @@ func across(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 			DepositTime        string      `json:"depositBlockTimestamp"`
 			Status             string      `json:"status"`
 			FillTx             string      `json:"fillTx"`
+			DepositID          json.Number `json:"depositId"`
 		} `json:"deposit"`
 	}
 	if code, err := get(ctx, hc, AcrossAPI+"/deposit?depositTxnRef="+url.QueryEscape(tx), &d); err != nil || code != 200 {
@@ -289,6 +315,9 @@ func across(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 	h := Hop{Bridge: "Across", SrcChain: chainName(evmChains, int(oc)), SrcTx: dp.DepositTxHash, From: dp.Depositor,
 		DstChain: chainName(evmChains, int(dc)), DstTx: dp.FillTx, To: dp.Recipient, Token: dp.OutputToken, Status: dp.Status, Time: dp.DepositTime,
 		Link: "https://app.across.to/transactions"}
+	if dp.DepositID != "" {
+		h.MatchedBy = fmt.Sprintf("Across depositId %s (origin chain %d)", dp.DepositID, oc)
+	}
 	if tok, ok := knownTokens[strings.ToLower(dp.InputToken)]; ok {
 		h.Amount, h.Token = scale(dp.OutputAmount, tok.dec), tok.sym
 	} else {
@@ -322,6 +351,7 @@ func cctp(ctx context.Context, hc *http.Client, tx, network string, pause func()
 		var d struct {
 			Messages []struct {
 				Status string `json:"status"`
+				Nonce  string `json:"eventNonce"`
 				DstTx  string `json:"destinationMintTxHash"`
 				Msg    struct {
 					Dst  json.Number `json:"destinationDomain"`
@@ -339,8 +369,12 @@ func cctp(ctx context.Context, hc *http.Client, tx, network string, pause func()
 		var out []Hop
 		for _, m := range d.Messages {
 			dst, _ := m.Msg.Dst.Int64()
-			out = append(out, Hop{Bridge: "Circle CCTP", SrcChain: chain, SrcTx: tx, From: m.Msg.Body.Sender, DstChain: chainName(cctpDomains, int(dst)), DstTx: m.DstTx,
-				To: m.Msg.Body.MintRecipient, Amount: scale(m.Msg.Body.Amount, 6), Token: "USDC", Status: m.Status})
+			h := Hop{Bridge: "Circle CCTP", SrcChain: chain, SrcTx: tx, From: m.Msg.Body.Sender, DstChain: chainName(cctpDomains, int(dst)), DstTx: m.DstTx,
+				To: m.Msg.Body.MintRecipient, Amount: scale(m.Msg.Body.Amount, 6), Token: "USDC", Status: m.Status}
+			if m.Nonce != "" {
+				h.MatchedBy = fmt.Sprintf("CCTP nonce %s, source domain %d", m.Nonce, dom)
+			}
+			out = append(out, h)
 		}
 		if len(out) > 0 {
 			return out, nil
@@ -389,7 +423,8 @@ func deBridge(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 		src, _ := strconv.Atoi(o.Give.Chain.S)
 		dst, _ := strconv.Atoi(o.Take.Chain.S)
 		h := Hop{Bridge: "deBridge", SrcChain: chainName(evmChains, src), SrcTx: firstOf(o.Created.Tx.S, tx), From: o.Maker.S, DstChain: chainName(evmChains, dst),
-			To: o.Receiver.S, Amount: scale(o.Take.Amount.S, o.Take.Dec), Token: o.Take.Symbol, Status: o.State, Link: "https://app.debridge.finance/order?orderId=" + id.S}
+			To: o.Receiver.S, Amount: scale(o.Take.Amount.S, o.Take.Dec), Token: o.Take.Symbol, Status: o.State, Link: "https://app.debridge.finance/order?orderId=" + id.S,
+			MatchedBy: "deBridge orderId " + id.S}
 		if o.Filled != nil {
 			h.DstTx = o.Filled.Tx.S
 		}

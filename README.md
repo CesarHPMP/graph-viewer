@@ -584,6 +584,14 @@ graph-viewer bridge --audit FOLDER 0xTXHASH...
 No key is needed. Circle's explorer gives the recipient but not the
 destination transaction. The chains' own canonical bridges are not covered yet.
 
+Each link carries an evidence grade and the field that decided it:
+**confirmada** when a shared identifier ties the source to a destination
+transaction (LayerZero GUID, Wormhole emitter chain/emitter/sequence, Across
+depositId, CCTP nonce and source domain, deBridge orderId), **indício** when
+the source only states where the money should go, and **não resolvida**
+otherwise. Amount and time are never used to match the two sides. A report
+made from a bridge run folder lists them in section 5-L.
+
 ## Offline mode
 
 The **Online / Offline** button in the top bar (or `--offline` on any command,

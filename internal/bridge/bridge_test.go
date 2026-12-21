@@ -23,15 +23,15 @@ func TestLookup(t *testing.T) {
 		q := r.URL.Query()
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/lz/messages/tx/") && strings.HasSuffix(r.URL.Path, txL):
-			w.Write([]byte(`{"data":[{"pathway":{"srcEid":30102,"dstEid":30110,"sender":{"name":"Stargate","chain":"bsc"},"receiver":{"chain":"arbitrum"}},"source":{"tx":{"txHash":"` + txL + `","from":"0xaaa","blockTimestamp":1797577375}},"destination":{"status":"SUCCEEDED","tx":{"txHash":"0xdst"}},"status":{"name":"DELIVERED"}}]}`))
+			w.Write([]byte(`{"data":[{"pathway":{"srcEid":30102,"dstEid":30110,"sender":{"name":"Stargate","chain":"bsc"},"receiver":{"chain":"arbitrum"}},"source":{"tx":{"txHash":"` + txL + `","from":"0xaaa","blockTimestamp":1797577375}},"destination":{"status":"SUCCEEDED","tx":{"txHash":"0xdst"}},"status":{"name":"DELIVERED"},"guid":"0xg1"}]}`))
 		case r.URL.Path == "/wh/operations" && q.Get("txHash") == txW:
-			w.Write([]byte(`{"operations":[{"content":{"standarizedProperties":{"appIds":["PORTAL_TOKEN_BRIDGE"],"fromChain":2,"fromAddress":"0xbbb","toChain":1,"toAddress":"SoLRecipient","tokenAddress":"0xtok","amount":"150000000","normalizedDecimals":8}},"sourceChain":{"chainId":2,"timestamp":"2026-12-18T06:43:11Z","transaction":{"txHash":"` + txW + `"}},"targetChain":{"chainId":1,"status":"completed","transaction":{"txHash":"SolTx"}}}]}`))
+			w.Write([]byte(`{"operations":[{"id":"2/000abc/42","content":{"standarizedProperties":{"appIds":["PORTAL_TOKEN_BRIDGE"],"fromChain":2,"fromAddress":"0xbbb","toChain":1,"toAddress":"SoLRecipient","tokenAddress":"0xtok","amount":"150000000","normalizedDecimals":8}},"sourceChain":{"chainId":2,"timestamp":"2026-12-18T06:43:11Z","transaction":{"txHash":"` + txW + `"}},"targetChain":{"chainId":1,"status":"completed","transaction":{"txHash":"SolTx"}}}]}`))
 		case r.URL.Path == "/wh/operations":
 			w.Write([]byte(`{"operations":[]}`))
 		case r.URL.Path == "/across/deposit" && q.Get("depositTxnRef") == txA:
-			w.Write([]byte(`{"deposit":{"originChainId":"1","destinationChainId":"42161","depositor":"0xccc","recipient":"0xddd","inputToken":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","outputAmount":"523053883","depositTxHash":"` + txA + `","status":"filled","fillTx":"0xfill"}}`))
+			w.Write([]byte(`{"deposit":{"originChainId":"1","destinationChainId":"42161","depositor":"0xccc","recipient":"0xddd","inputToken":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","outputAmount":"523053883","depositTxHash":"` + txA + `","status":"filled","fillTx":"0xfill","depositId":"77"}}`))
 		case r.URL.Path == "/circle/messages/0" && q.Get("transactionHash") == txA:
-			w.Write([]byte(`{"messages":[{"status":"complete","destinationMintTxHash":"SolMintTx","decodedMessage":{"destinationDomain":"5","decodedMessageBody":{"mintRecipient":"SolMint","amount":"2500000","messageSender":"0xeee"}}}]}`))
+			w.Write([]byte(`{"messages":[{"status":"complete","eventNonce":"9","destinationMintTxHash":"SolMintTx","decodedMessage":{"destinationDomain":"5","decodedMessageBody":{"mintRecipient":"SolMint","amount":"2500000","messageSender":"0xeee"}}}]}`))
 		case r.URL.Path == "/deb/Transaction/"+txW+"/orderIds":
 			w.Write([]byte(`{"orderIds":[{"stringValue":"0xord"}]}`))
 		case r.URL.Path == "/deb/Orders/0xord":
@@ -66,6 +66,17 @@ func TestLookup(t *testing.T) {
 	}
 	if len(l) != 1 || l[0].App != "Stargate" || l[0].DstChain != "arbitrum" || l[0].DstTx != "0xdst" {
 		t.Errorf("layerzero %+v", l)
+	}
+	for _, h := range []Hop{a[0], a[1], w[0], w[1], l[0]} {
+		if h.Evidence != "confirmada" || h.MatchedBy == "" {
+			t.Errorf("%s: %q by %q", h.Bridge, h.Evidence, h.MatchedBy)
+		}
+	}
+	if a[1].MatchedBy != "CCTP nonce 9, source domain 0" || w[0].MatchedBy != "Wormhole VAA (emitter chain/emitter/sequence) 2/000abc/42" {
+		t.Errorf("matched by: %q, %q", a[1].MatchedBy, w[0].MatchedBy)
+	}
+	if g := grade(Hop{MatchedBy: "deBridge orderId 1"}); g != "não resolvida" {
+		t.Errorf("an unfilled order graded %q", g)
 	}
 	if rep, _ := audit.Verify(dir); !rep.OK() || rep.Responses != 32 {
 		t.Errorf("audit %+v", rep)
