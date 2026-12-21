@@ -31,7 +31,7 @@ func (a *App) WatchAdd(addr, note string) (*watch.Store, error) {
 	if err := s.Save(); err != nil {
 		return nil, err
 	}
-	a.LogStep("watch added", map[string]any{"address": e.Address, "chain": e.Chain, "note": e.Note})
+	a.step("watch added", map[string]any{"address": e.Address, "chain": e.Chain, "note": e.Note})
 	return s, nil
 }
 
@@ -48,7 +48,7 @@ func (a *App) WatchRemove(addr string) (*watch.Store, error) {
 		if err := s.Save(); err != nil {
 			return nil, err
 		}
-		a.LogStep("watch removed", map[string]any{"address": addr})
+		a.step("watch removed", map[string]any{"address": addr})
 	}
 	return s, nil
 }
@@ -111,6 +111,6 @@ func (a *App) WatchCheck(ethKey, tronKey, apiBase string) (WatchChecked, error) 
 		title, body := watch.Message(res.Changes)
 		out.Alerts = watch.Send(ctx, s.Notify, title, body, nil)
 	}
-	a.LogStep("watch checked", map[string]any{"run_folder": res.RunDir, "audit_final_hash": res.AuditHash, "checked": res.Checked, "moved": res.Changes, "alerts": out.Alerts})
+	a.step("watch checked", map[string]any{"run_folder": res.RunDir, "audit_final_hash": res.AuditHash, "checked": res.Checked, "moved": res.Changes, "alerts": out.Alerts})
 	return out, nil
 }

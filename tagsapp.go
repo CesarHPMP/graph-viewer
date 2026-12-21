@@ -143,7 +143,7 @@ func (a *App) TagsUpdate() (TagsInfo, error) {
 		return TagsInfo{}, err
 	}
 	libraryChanged()
-	a.LogStep("tag library updated", map[string]any{"source": "https://github.com/" + m.Repo, "commit": m.Commit, "files": len(m.Files), "tags": m.TotalTags, "file_sha256": m.Files})
+	a.step("tag library updated", map[string]any{"source": "https://github.com/" + m.Repo, "commit": m.Commit, "files": len(m.Files), "tags": m.TotalTags, "file_sha256": m.Files})
 	return a.TagsStatus()
 }
 
@@ -158,7 +158,7 @@ func (a *App) TagsOpenSanctions() (TagsInfo, error) {
 	ps, err := tags.UpdateOpenSanctions(ctx, tags.DefaultDir(), nil, time.Now().UTC())
 	libraryChanged()
 	for _, p := range ps {
-		a.LogStep("tag library updated", map[string]any{"source": "OpenSanctions", "title": p.Title, "file": p.File, "sha256": p.SHA256, "tags": p.Tags, "licence": tags.OpenSanctionsLicence})
+		a.step("tag library updated", map[string]any{"source": "OpenSanctions", "title": p.Title, "file": p.File, "sha256": p.SHA256, "tags": p.Tags, "licence": tags.OpenSanctionsLicence})
 	}
 	if err != nil {
 		return TagsInfo{}, err
@@ -176,7 +176,7 @@ func (a *App) TagsImport(name, content string) (tags.Pack, error) {
 		return tags.Pack{}, err
 	}
 	libraryChanged()
-	a.LogStep("tag file imported", map[string]any{"file": name, "saved_as": path, "sha256": p.SHA256, "title": p.Title, "creator": p.Creator, "tags": p.Tags})
+	a.step("tag file imported", map[string]any{"file": name, "saved_as": path, "sha256": p.SHA256, "title": p.Title, "creator": p.Creator, "tags": p.Tags})
 	p.File = path
 	return p, nil
 }
@@ -201,6 +201,6 @@ func (a *App) TagsWrite(h tags.Header, ts []tags.NewTag) (TagsWritten, error) {
 	libraryChanged()
 	b, _ := os.ReadFile(path)
 	_, parsed, _ := tags.ParsePack(b, path)
-	a.LogStep("tag file written", map[string]any{"path": path, "sha256": sum, "title": h.Title, "creator": h.Creator, "source": h.Source, "confidence": h.Confidence, "tags": len(parsed)})
+	a.step("tag file written", map[string]any{"path": path, "sha256": sum, "title": h.Title, "creator": h.Creator, "source": h.Source, "confidence": h.Confidence, "tags": len(parsed)})
 	return TagsWritten{Path: path, SHA256: sum, Content: string(b), Tags: len(parsed)}, nil
 }

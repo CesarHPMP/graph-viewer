@@ -15,7 +15,7 @@ func TestCrossCaseLookup(t *testing.T) {
 	os.MkdirAll(filepath.Join(other, "run"), 0o755)
 	os.WriteFile(filepath.Join(other, "run", "n.csv"), []byte("address,role\n0xAbC,PATH\n0xhub,HUB_TERMINAL\n"), 0o644)
 	os.WriteFile(filepath.Join(other, "e.csv"), []byte("from,to\n0xabc,0xdef\n"), 0o644)
-	a := &App{}
+	a := &App{active: "c1"}
 	if got := a.CrossCaseLookup([]string{"0xabc"}, nil, nil); len(got) != 0 {
 		t.Fatalf("off by default, got %v", got)
 	}
@@ -32,7 +32,7 @@ func TestCrossCaseLookup(t *testing.T) {
 	if got := a.CrossCaseLookup([]string{"0xabc"}, nil, []string{sum}); len(got) != 0 {
 		t.Errorf("a file opened in this graph counted: %v", got)
 	}
-	b, _ := os.ReadFile(filepath.Join(a.clog.Dir(), "audit.jsonl"))
+	b, _ := os.ReadFile(filepath.Join(audit.Segments(caseDir("c1"))[0], "audit.jsonl"))
 	if strings.Contains(string(b), other) {
 		t.Error("the case log names another case's folder")
 	}

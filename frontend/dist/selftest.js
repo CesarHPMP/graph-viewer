@@ -91,6 +91,24 @@
     check('shape labels clear of the lines', !hit, hit && hit.textContent);
     clearPath();
 
+    // One tab is one case: its saved traces come from its own log, none from
+    // another tab's; two with one name both stay; Continue is per case.
+    const home = tabIdx;
+    tracePath(key(A('1')), key(A('4'))); await wait(300);
+    const same = 'same ' + Date.now();
+    for (const i of [1, 2]) { $('pName').value = same; $('pSaveF').requestSubmit(); await wait(300); }
+    const mine = await savedTraces();
+    check('same-name traces both kept', mine.filter((t) => t.name === same).length === 2, mine.length);
+    runs[caseId()] = { chain: 'eth', nodes: 'n', edges: 'e', dir: '/x' };
+    clearPath();
+    csv(`from,to\n${A('5')},${A('6')}\n`, 'other-case.csv'); await wait(300);
+    check('another tab has none of its traces', home !== tabIdx && (await savedTraces()).length === 0);
+    check('Continue is per case', !lastRun());
+    switchTab(home); await wait(300);
+    await GV.app.LogStep(caseId(), 'trace withdrawn', { trace: mine[0].hash });
+    check('a withdrawn trace is no longer offered', (await savedTraces()).length === mine.length - 1);
+    delete runs[caseId()];
+
     // Export lists every format with its description: it needs the wide dialog.
     $('exportBtn').click(); await wait(200);
     check('export dialog wide', rect($('dExport')).width >= 700, rect($('dExport')).width);

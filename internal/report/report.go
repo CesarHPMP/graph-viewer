@@ -46,20 +46,17 @@ type Case struct {
 	Notes    string // observações
 }
 
-// Build checks the log (online when asked, which also completes pending
-// OpenTimestamps proofs) and returns the report as HTML.
+// Build checks the log, or every segment of a case's log (online when
+// asked, which also completes pending OpenTimestamps proofs) and returns the
+// report as HTML.
 func Build(ctx context.Context, dir string, c Case, online bool, version string) (string, audit.Report, error) {
-	r, err := audit.Check(ctx, dir, online)
-	if err != nil {
-		return "", r, err
-	}
-	entries, err := audit.ReadEntries(r.Path)
+	r, entries, err := audit.CheckCase(ctx, dir, online)
 	if err != nil {
 		return "", r, err
 	}
 	var hops map[string]string
 	if online {
-		hops = checkHops(ctx, filepath.Dir(r.Path), entries)
+		hops = checkHops(ctx, r.Dir(), entries)
 	}
 	return render(r, entries, c, version, time.Now().UTC(), hops, loadOSINT(dir), loadBridge(dir)), r, nil
 }
@@ -691,7 +688,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		stage("VI – Transporte", `<span class="fill">&nbsp;</span>`)
 		stage("VII – Recebimento", `<span class="fill">&nbsp;</span>`)
 		stage("VIII – Processamento", fmt.Sprintf("Ações de análise registradas: %s.", h(stepList(f.steps))))
-		stage("IX – Armazenamento", "Registro em <code>"+h(filepath.Dir(r.Path))+"</code>; carimbos de tempo na seção 6.")
+		stage("IX – Armazenamento", "Registro em <code>"+h(r.Dir())+"</code>; carimbos de tempo na seção 6.")
 		stage("X – Descarte", `<span class="fill">&nbsp;</span>`)
 	} else {
 		stage := func(n, text string) { w(`<tr><td>%s</td><td>%s</td></tr>`, n, text) }
@@ -703,7 +700,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		stage("VI – Transporte", `<span class="fill">&nbsp;</span> <span class="small muted">(cópias conferem-se pelo hash final)</span>`)
 		stage("VII – Recebimento", `<span class="fill">&nbsp;</span>`)
 		stage("VIII – Processamento", fmt.Sprintf("Arquivos gerados: %d, com SHA-256 registrado ao fim da coleta (seção 5).", len(f.outputs)))
-		stage("IX – Armazenamento", "Registro e evidências em <code>"+h(filepath.Dir(r.Path))+"</code>; carimbos de tempo na seção 6.")
+		stage("IX – Armazenamento", "Registro e evidências em <code>"+h(r.Dir())+"</code>; carimbos de tempo na seção 6.")
 		stage("X – Descarte", `<span class="fill">&nbsp;</span>`)
 	}
 	w(`</table>`)
@@ -816,7 +813,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	}
 
 	// 9. Como conferir
-	dir := filepath.Dir(r.Path)
+	dir := r.Dir()
 	w(`<h2>9. Como conferir de forma independente</h2><ol class="small">
 <li>Verificar o registro, as evidências e os arquivos: <code>graph-viewer verify --online %s</code></li>
 <li>Recalcular o hash de cada arquivo da seção 5: <code>sha256sum ARQUIVO</code></li>
@@ -865,7 +862,13 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 		w(`</table>`)
 	}
 
-	// 5-C. Saved traces, from the case log.
+	// 5-C. Saved traces, from the case log. A withdrawn trace stays, struck.
+	withdrawn := map[string]audit.Entry{} // saved trace's hash -> the step that withdrew it
+	for _, e := range es {
+		if e.Kind == "trace withdrawn" {
+			withdrawn[str(e.Data["trace"])] = e
+		}
+	}
 	first := true
 	for _, e := range es {
 		if e.Kind != "trace saved" {
@@ -877,8 +880,13 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 			first = false
 		}
 		dir := map[string]string{"forward": "no sentido do fluxo de fundos", "backward": "no sentido inverso (do segundo endereço ao primeiro)", "mixed": "com ligações percorridas nos dois sentidos"}[str(e.Data["direction"])]
+		name := h(str(e.Data["name"]))
+		if x, ok := withdrawn[e.Hash]; ok {
+			name = "<s>" + name + "</s>"
+			dir += fmt.Sprintf("; <b>retirada pelo examinador em %s</b> (entrada %d, hash <code>%s</code>), mantida aqui porque o registro não apaga o que foi gravado", h(fmtTime(x.Time)), x.Seq, h(x.Hash))
+		}
 		w(`<h3>%s</h3><p class="small">Salva em %s (entrada %d do registro, hash <code>%s</code>); caminho %s.</p>
-`, h(str(e.Data["name"])), h(fmtTime(str(e.Data["saved_at"]))), e.Seq, h(e.Hash), h(dir))
+`, name, h(fmtTime(str(e.Data["saved_at"]))), e.Seq, h(e.Hash), dir)
 		if b, ok := e.Data["bottleneck"].(map[string]any); ok {
 			w(`<p class="small"><b>No máximo %s %s</b> percorreram o caminho inteiro: a ligação #%d não leva mais. É um limite superior, não o valor movimentado.</p>`,
 				strings.Replace(strconv.FormatFloat(num(b["amount"]), 'f', -1, 64), ".", ",", 1), h(str(b["unit"])), int(num(b["hop"])))
@@ -930,7 +938,7 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 	}
 
 	// 5-D. Hubs nobody has named: a service is likely, its owner unknown.
-	tables, skipped := crawlTables(filepath.Dir(r.Path), f.outputs)
+	tables, skipped := crawlTables(r.Dir(), f.outputs)
 	if len(skipped) > 0 {
 		w(`<p class="small"><b>Arquivos da coleta não usados nas seções 5-D, 5-E e 5-G:</b> %s</p>`, h(strings.Join(skipped, "; ")))
 	}
@@ -1058,27 +1066,27 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 	}
 
 	// 5-J. The court's questions, answered in the examiner's own words.
-	quesitos := map[int]audit.Entry{}      // the last entry for each number
+	quesitos := map[int]int{}              // the index of the last entry for each number
 	listed := func(v any, s string) bool { // whether a logged list of strings has s
 		l, _ := v.([]any)
 		return slices.ContainsFunc(l, func(x any) bool { return str(x) == s })
 	}
-	for _, e := range es {
+	for i, e := range es {
 		if e.Kind == "quesito" {
-			quesitos[int(num(e.Data["number"]))] = e
+			quesitos[int(num(e.Data["number"]))] = i
 		}
 	}
 	if len(quesitos) > 0 {
 		w(`<h2>5-J. Quesitos</h2>
 <p class="small">Perguntas do juízo ou da autoridade requisitante, com a resposta escrita pelo examinador e os registros em que ela se apoia, identificados pela entrada e pelo hash no registro de auditoria. A ferramenta não redige conclusões.</p>`)
 		for _, n := range slices.Sorted(maps.Keys(quesitos)) {
-			e := quesitos[n]
+			e := es[quesitos[n]]
 			w(`<h3>Quesito %d</h3><p><b>%s</b></p><p>Resposta do examinador: %s</p>`, n, h(str(e.Data["question"])), h(str(e.Data["answer"])))
 			var basis []string
-			for _, x := range es {
+			for _, x := range es[:quesitos[n]] { // only records made before the answer
 				switch {
-				case x.Seq >= e.Seq: // only records made before the answer
-				case x.Kind == "trace saved" && listed(e.Data["traces"], str(x.Data["name"])):
+				// by hash; logs before 0.44 cite traces by name
+				case x.Kind == "trace saved" && (listed(e.Data["traces"], x.Hash) || listed(e.Data["traces"], str(x.Data["name"]))):
 					basis = append(basis, h(fmt.Sprintf("trilha “%s” (entrada %d, hash %s)", str(x.Data["name"]), x.Seq, x.Hash)))
 				case (x.Kind == "attachment" || strings.HasPrefix(x.Kind, "finding ")) && listed(e.Data["entities"], str(x.Data["entity"])):
 					what := "conclusão: " + str(x.Data["finding"])

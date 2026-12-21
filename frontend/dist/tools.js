@@ -557,17 +557,43 @@ function traceRecord(name, nodes, edges, how) {
     }),
   };
 }
-function savedTraces() { try { return JSON.parse(store.get('traces', '[]')); } catch { return []; } }
+// Saved traces are the case log's own "trace saved" entries, less the
+// withdrawn ones: nothing to keep in step, no cap, and none from other cases.
+async function savedTraces() {
+  const es = (await GV.app.CaseSteps(caseId(), ['trace saved', 'trace withdrawn'])) || [];
+  const gone = new Set(es.map((e) => e.kind === 'trace withdrawn' && e.data.trace));
+  return es.filter((e) => e.kind === 'trace saved' && !gone.has(e.hash)).map((e) => ({ ...e.data, hash: e.hash }));
+}
 async function saveTrace(name, nodes, edges, how) {
   if (!name) { toast('Give the trace a name'); $('pName').focus(); return; }
+  if (!GV.native) { toast('Saving a trace needs the desktop app: it goes into the case log'); return; }
   const t = traceRecord(name, nodes, edges, how);
-  const all = savedTraces().filter((x) => x.name !== name);
-  all.push(t); store.set('traces', JSON.stringify(all.slice(-50)));
-  let hash = '';
-  if (GV.native) { try { hash = await GV.app.LogStep('trace saved', t); } catch (e) {} }
-  $('pSaved').textContent = `Saved "${name}" (${t.hops.length - 1} hops)`
-    + (hash ? ` in the case log, entry ${hash.slice(0, 16)}…` : '')
-    + '. Find it again under Saved traces in the Export dialog.';
+  let hash;
+  try { hash = await GV.app.LogStep(caseId(), 'trace saved', t); } catch (e) { $('pSaved').textContent = 'Not saved: ' + (e.message || e); return; }
+  $('pSaved').textContent = `Saved "${name}" (${t.hops.length - 1} hops) in the case log, entry ${hash.slice(0, 16)}…`
+    + ' Find it again under Saved traces in the Export dialog.';
+}
+// Saved traces in the Export dialog. Withdrawing one is a logged step: the
+// report keeps the trace, struck, as the log does.
+async function showSavedTraces() {
+  let traces;
+  try { traces = await savedTraces(); } catch (e) { toast('Saved traces unavailable: ' + (e.message || e)); return; }
+  if (!traces.length) return;
+  const box = document.createElement('div'); box.className = 'exp';
+  box.innerHTML = '<div style="flex:1"><b>Saved traces</b><p class="small">Each is in the case log, so the report lists its hops, amounts, dates and transaction hashes.</p>'
+    + traces.map((t, i) => '<div class="row nw" style="justify-content:space-between;margin-top:4px">'
+      + `<span>${esc(t.name)} <span class="small">· ${t.hops.length - 1} hops · ${esc(t.saved_at.slice(0, 16).replace('T', ' '))}</span></span>`
+      + `<span class="row nw"><button class="btn sm" data-tr="${i}">Show</button>`
+      + `<button class="btn sm" data-trx="${i}" title="Withdraw: logged, and the report shows it struck">×</button></span></div>`).reverse().join('') + '</div>';
+  $('expList').append(box);
+  box.querySelectorAll('[data-tr]').forEach((b) => { b.onclick = () => showTrace(traces[+b.dataset.tr]); });
+  box.querySelectorAll('[data-trx]').forEach((b) => {
+    b.onclick = async () => {
+      const t = traces[+b.dataset.trx];
+      try { await GV.app.LogStep(caseId(), 'trace withdrawn', { trace: t.hash, name: t.name }); } catch (e) { toast('Not withdrawn: ' + (e.message || e)); return; }
+      b.closest('.row').parentElement.remove();
+    };
+  });
 }
 function showTrace(t) {
   const byValue = new Map(); graph.forEachNode((k, a) => byValue.set(a.d.label, k));
@@ -691,10 +717,12 @@ async function recordSeizure(k, s) {
 // answer and the saved traces and entities (their findings and attachments)
 // it rests on. Logged, so the report can list them with those entries'
 // hashes. Writing the same number again replaces that quesito.
-function quesitoForm() {
+async function quesitoForm() {
   const ents = [];
   graph.forEachNode((k, a) => { if (a.d.props.some((p) => p[0] === 'attachment' || p[0] === 'Examiner finding')) ents.push(a.d.label); });
-  const opts = [...savedTraces().map((t) => ['trace', t.name]), ...ents.map((v) => ['entity', v])];
+  const traces = await savedTraces().catch(() => []);
+  // A trace is cited by its log entry's hash: two traces can share a name.
+  const opts = [...traces.map((t) => ['trace', `${t.name} (${t.saved_at.slice(0, 16).replace('T', ' ')})`, t.hash]), ...ents.map((v) => ['entity', v])];
   const box = document.createElement('div'); box.className = 'exp';
   box.innerHTML = `<div style="flex:1"><b>Quesitos</b><p class="small">The court's questions with your own answers, for the report. Link the saved traces and entities (with their findings and attachments) each answer rests on.</p>
     <form id="qF" class="grid2"><label>Number <input name="number" type="number" min="1" value="1"></label><label>Question <input name="question"></label>
@@ -707,7 +735,7 @@ function quesitoForm() {
     const f = Object.fromEntries(new FormData(ev.target)), picked = [...box.querySelectorAll('[data-q]:checked')].map((c) => opts[+c.dataset.q]);
     if (!(+f.number >= 1) || !f.question.trim() || !f.answer.trim()) { toast('Give the number, the question and your answer'); return; }
     step('quesito', { number: +f.number, question: f.question.trim(), answer: f.answer.trim(),
-      traces: picked.filter((p) => p[0] === 'trace').map((p) => p[1]), entities: picked.filter((p) => p[0] === 'entity').map((p) => p[1]) });
+      traces: picked.filter((p) => p[0] === 'trace').map((p) => p[2]), entities: picked.filter((p) => p[0] === 'entity').map((p) => p[1]) });
     toast(`Quesito ${f.number} logged for the report`);
     ev.target.number.value = +f.number + 1; ev.target.question.value = ''; ev.target.answer.value = '';
   };

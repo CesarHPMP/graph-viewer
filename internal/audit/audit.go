@@ -107,6 +107,13 @@ func (l *Log) redact(s string) string {
 	return s
 }
 
+// Entries is the number of entries written.
+func (l *Log) Entries() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.seq
+}
+
 // Add appends one entry and returns its hash.
 func (l *Log) Add(kind string, data map[string]any) (string, error) {
 	l.mu.Lock()

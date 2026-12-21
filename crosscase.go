@@ -42,7 +42,7 @@ func loadCrossCase() crossCase {
 // other cases exist.
 func (a *App) saveCrossCase(s crossCase, step string) ([]string, error) {
 	b, _ := json.MarshalIndent(s, "", "  ")
-	a.LogStep(step, map[string]any{"folders": len(s.Folders)})
+	a.step(step, map[string]any{"folders": len(s.Folders)})
 	return s.Folders, os.WriteFile(crossCasePath(), b, 0o600)
 }
 
@@ -84,9 +84,7 @@ type CrossCaseHit struct {
 // this graph came from (under skipDirs, the case log's folder, or with a
 // SHA-256 in skipHashes) are this case, not another, so they are skipped.
 func (a *App) CrossCaseLookup(addrs, skipDirs, skipHashes []string) map[string][]CrossCaseHit {
-	if l, err := a.caseLog(); err == nil {
-		skipDirs = append(skipDirs, l.Dir())
-	}
+	skipDirs = append(skipDirs, caseDir(""))
 	under := func(p string) bool {
 		for _, d := range skipDirs {
 			rel, err := filepath.Rel(d, p)
@@ -124,7 +122,7 @@ func (a *App) CrossCaseLookup(addrs, skipDirs, skipHashes []string) map[string][
 		})
 	}
 	found := slices.Sorted(maps.Keys(out))
-	a.LogStep("cross-case lookup", map[string]any{"addresses": len(addrs), "folders": len(folders), "found": found})
+	a.step("cross-case lookup", map[string]any{"addresses": len(addrs), "folders": len(folders), "found": found})
 	return out
 }
 

@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
+	"slices"
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/audit"
@@ -18,64 +21,107 @@ import (
 // (with their SHA-256), crawls loaded (with their audit log's final hash),
 // entities and links added, edited or deleted, paths traced and files
 // exported (with the SHA-256 of what was written). It is an audit log like a
-// crawl's, one per app session, in ~/.graph-viewer/case-logs/<start time>/.
+// crawl's, kept per case (one tab is one case): each app session that works
+// on a case adds a segment, ~/.graph-viewer/case-logs/<case>/<session start>/,
+// chained to the one before it (see audit.Segments).
 
-// CaseLogInfo describes the session's case log.
+// CaseLogInfo describes a case's log: the open segment and the case folder.
 type CaseLogInfo struct {
 	Path    string `json:"path"`
+	Case    string `json:"case"`
 	Head    string `json:"head"`
 	Entries int    `json:"entries"`
 }
 
-func (a *App) caseLog() (*audit.Log, error) {
+var caseIDs = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+func caseDir(id string) string {
+	h, _ := os.UserHomeDir()
+	return filepath.Join(h, ".graph-viewer", "case-logs", id)
+}
+
+// caseLog returns the open segment of a case's log, starting it if needed.
+func (a *App) caseLog(id string) (*audit.Log, error) {
+	if !caseIDs.MatchString(id) {
+		return nil, errors.New("no case is open")
+	}
 	a.cmu.Lock()
 	defer a.cmu.Unlock()
-	if a.clog != nil {
-		return a.clog, nil
+	if l := a.clogs[id]; l != nil {
+		return l, nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
+	if a.session == "" {
+		a.session = time.Now().UTC().Format("2006-01-02T15-04-05.000000000Z")
 	}
-	dir := filepath.Join(home, ".graph-viewer", "case-logs", time.Now().UTC().Format("2006-01-02T15-04-05Z"))
-	l, err := audit.Create(dir, nil, false)
+	link := audit.Link(caseDir(id)) // before this segment exists
+	l, err := audit.Create(filepath.Join(caseDir(id), a.session), nil, false)
 	if err != nil {
 		return nil, err
 	}
 	host, _ := os.Hostname()
-	if _, err := l.Add("start", map[string]any{
-		"tool": "graph-viewer", "version": Version, "session": "viewer", "os": goruntime.GOOS + "/" + goruntime.GOARCH, "host": host,
+	start := map[string]any{
+		"tool": "graph-viewer", "version": Version, "session": "viewer", "case": id, "os": goruntime.GOOS + "/" + goruntime.GOARCH, "host": host,
 		"clock_note": "times are this computer's clock in UTC",
-	}); err != nil {
+	}
+	maps.Copy(start, link)
+	if _, err := l.Add("start", start); err != nil {
 		return nil, err
 	}
-	a.clog = l
+	if a.clogs == nil {
+		a.clogs = map[string]*audit.Log{}
+	}
+	a.clogs[id] = l
 	return l, nil
 }
 
-// LogStep records one analyst step in the case log and returns its hash.
-func (a *App) LogStep(kind string, data map[string]any) (string, error) {
+// LogStep records one analyst step in a case's log and returns its hash.
+// Steps the app records itself go to the case of the page's latest step.
+func (a *App) LogStep(caseID, kind string, data map[string]any) (string, error) {
 	if kind == "" || kind == "start" || kind == "end" {
 		return "", errors.New("not a step name")
 	}
-	l, err := a.caseLog()
+	l, err := a.caseLog(caseID)
 	if err != nil {
 		return "", err
 	}
-	h, err := l.Add(kind, data)
-	if err == nil {
-		a.cmu.Lock()
-		a.csteps++
-		a.cmu.Unlock()
+	a.cmu.Lock()
+	a.active = caseID
+	a.cmu.Unlock()
+	return l.Add(kind, data)
+}
+
+func (a *App) step(kind string, data map[string]any) {
+	a.cmu.Lock()
+	id := a.active
+	a.cmu.Unlock()
+	a.LogStep(id, kind, data)
+}
+
+// CaseSteps returns a case's entries of the given kinds, from every segment.
+func (a *App) CaseSteps(caseID string, kinds []string) ([]audit.Entry, error) {
+	if !caseIDs.MatchString(caseID) {
+		return nil, errors.New("no case is open")
 	}
-	return h, err
+	var out []audit.Entry
+	for _, s := range audit.Segments(caseDir(caseID)) {
+		es, err := audit.ReadEntries(filepath.Join(s, audit.FileName))
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range es {
+			if slices.Contains(kinds, e.Kind) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out, nil
 }
 
 // AttachEvidence asks for a file, such as an exchange's reply, and keeps it in
 // the case log as evidence attached to entity. It returns the attachment
 // entry's data, or nil if no file was picked.
 // Files over 500 MB are refused: they are read whole into memory.
-func (a *App) AttachEvidence(entity string) (map[string]any, error) {
+func (a *App) AttachEvidence(caseID, entity string) (map[string]any, error) {
 	if err := a.writable(); err != nil {
 		return nil, err
 	}
@@ -90,7 +136,7 @@ func (a *App) AttachEvidence(entity string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := a.caseLog()
+	l, err := a.caseLog(caseID)
 	if err != nil {
 		return nil, err
 	}
@@ -98,31 +144,26 @@ func (a *App) AttachEvidence(entity string) (map[string]any, error) {
 	if _, err := l.Attach(filepath.Base(path), body, d); err != nil {
 		return nil, err
 	}
-	a.cmu.Lock()
-	a.csteps++
-	a.cmu.Unlock()
 	return d, nil
 }
 
-// CaseLog describes the session's case log, starting it if needed.
-func (a *App) CaseLog() (CaseLogInfo, error) {
-	l, err := a.caseLog()
+// CaseLog describes a case's log, starting this session's segment if needed.
+func (a *App) CaseLog(caseID string) (CaseLogInfo, error) {
+	l, err := a.caseLog(caseID)
 	if err != nil {
 		return CaseLogInfo{}, err
 	}
-	a.cmu.Lock()
-	n := a.csteps + 1
-	a.cmu.Unlock()
-	return CaseLogInfo{Path: l.Path(), Head: l.Head(), Entries: n}, nil
+	return CaseLogInfo{Path: l.Path(), Case: caseDir(caseID), Head: l.Head(), Entries: l.Entries()}, nil
 }
 
-// VerifyLog re-checks an audit log (a crawl's run folder or a case log) and
-// its timestamp proofs. Online, pending OpenTimestamps proofs are completed
+// VerifyLog re-checks an audit log (a crawl's run folder, or a case folder
+// with all its segments) and its timestamp proofs. Online, pending OpenTimestamps proofs are completed
 // and Bitcoin anchors are checked.
 func (a *App) VerifyLog(path string, online bool) (audit.Report, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	return audit.Check(ctx, path, online)
+	r, _, err := audit.CheckCase(ctx, path, online)
+	return r, err
 }
 
 // StampLog timestamps a log's latest entry with OpenTimestamps and/or an
@@ -153,7 +194,7 @@ func (a *App) MakeReport(path string, c report.Case, online bool) (ReportInfo, e
 	if err != nil {
 		return ReportInfo{}, err
 	}
-	out := filepath.Join(filepath.Dir(r.Path), "relatorio-cadeia-de-custodia.html")
+	out := filepath.Join(r.Dir(), "relatorio-cadeia-de-custodia.html")
 	if err := os.WriteFile(out, []byte(page), 0o644); err != nil {
 		return ReportInfo{}, err
 	}
@@ -165,12 +206,12 @@ func (a *App) MakeReport(path string, c report.Case, online bool) (ReportInfo, e
 	return ReportInfo{Path: out, SHA256: sum, OK: r.OK(), Problems: len(r.Problems)}, nil
 }
 
-func (a *App) closeCaseLog() {
+func (a *App) closeCaseLogs() {
 	a.cmu.Lock()
-	l := a.clog
-	a.clog = nil
+	ls := a.clogs
+	a.clogs = nil
 	a.cmu.Unlock()
-	if l != nil {
+	for _, l := range ls {
 		l.Close(map[string]any{"status": "app closed"})
 	}
 }

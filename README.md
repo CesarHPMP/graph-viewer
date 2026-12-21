@@ -152,7 +152,8 @@ In the app, click **Run a crawler**, pick the chain, paste a seed address (or a
 Bitcoin transaction hash) and press **Run crawler**. Results load straight
 into the graph and are saved in `~/.graph-viewer/runs/`. **Stop** keeps what
 was found so far, and **Continue the last crawl** picks up every address it
-found but didn't get to, including the one it was in the middle of. Stopping
+found but didn't get to, including the one it was in the middle of. Each tab
+remembers its own last crawl, so Continue never resumes another case's. Stopping
 and continuing gives the same graph as one uninterrupted crawl.
 
 The same crawlers also run in a terminal, through either the app binary or
@@ -501,8 +502,14 @@ folder (in the terminal, add `--audit FOLDER`). It records:
 - every line the crawler printed;
 - the SHA-256 of each output CSV, and how the run ended.
 
-**The viewer.** Each app session writes a case log to
-`~/.graph-viewer/case-logs/<start time>/audit.jsonl`: files opened (with
+**The viewer.** One tab is one case, and each case has its own log, in
+`~/.graph-viewer/case-logs/<case>/`. Each app session that works on the case
+adds a segment, `<session start>/audit.jsonl`, whose first entry names the
+segment before it and that segment's final hash (and says when the app closed
+without its closing entry). **Verify**, **Report** and the case package cover
+every segment and check the links, so a case worked over several days stays one
+chain. Logs from before 0.44 are not linked; add one to a package by hand. The
+log holds files opened (with
 their SHA-256), crawls started and loaded (with their audit log's final
 hash), entities and links added, edited or deleted (before and after),
 labels applied, paths traced, files exported (with the SHA-256 of what was
@@ -595,7 +602,10 @@ After **Trace to…** finds a money trail, name it and press **Save trace**. The
 trace (every hop with its label, amount, date and transaction hashes) is written
 to the case log at that moment, so the chain-of-custody report lists it in a
 section of its own, *Trilhas de fundos salvas pelo examinador*. Saved traces
-are listed in the Export dialog, where **Show** highlights one again.
+are listed in the Export dialog (only the tab's own, read back from its case
+log), where **Show** highlights one again and **×** withdraws it: that is a
+logged step too, and the report keeps the trace, struck. Quesitos cite a trace
+by its log entry's hash, so two traces with one name stay apart.
 With `report --online`, and with **Report** in the app when online, every Bitcoin
 hop is checked against a second server: mempool.space, or Blockstream if the
 crawl used mempool.space. Both run the same Esplora software, so this catches
@@ -706,8 +716,8 @@ The package is one `.zip` to hand to a colleague or attach to the case, in
 `~/.graph-viewer/case-packages/`:
 
 - `case/graph.json` (the graph) and `case/view.png` (the view at that moment);
-- this session's case log, and every crawl, OSINT and watch run it refers to
-  (plus the last crawl), each with its audit log, kept API responses and
+- the tab's case log with every session's segment, and every crawl, OSINT and
+  watch run it refers to, each with its audit log, kept API responses and
   timestamps;
 - a package `audit.jsonl` listing the SHA-256 of every file, timestamped with
   the settings in the Export dialog.

@@ -145,3 +145,29 @@ func TestConfirmHop(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// A case's log in two segments: the report reads both, prints a withdrawn
+// trace struck, and a quesito cites the trace it names by hash, not name.
+func TestReportCaseChain(t *testing.T) {
+	dir := t.TempDir()
+	l1, _ := audit.Create(filepath.Join(dir, "s1"), nil, false)
+	l1.Add("start", map[string]any{"session": "viewer"})
+	t1, _ := l1.Add("trace saved", map[string]any{"name": "Dup", "saved_at": "2026-12-20T10:00:00Z"})
+	t2, _ := l1.Add("trace saved", map[string]any{"name": "Dup", "saved_at": "2026-12-20T11:00:00Z"})
+	h1, _ := l1.Close(map[string]any{"status": "app closed"})
+	l2, _ := audit.Create(filepath.Join(dir, "s2"), nil, false)
+	l2.Add("start", map[string]any{"session": "viewer", "previous_segment": "s1", "previous_final_hash": h1, "previous_closed": true})
+	l2.Add("trace withdrawn", map[string]any{"trace": t1, "name": "Dup"})
+	l2.Add("quesito", map[string]any{"number": 1, "question": "Q", "answer": "A", "traces": []string{t2}})
+	l2.Close(nil)
+	page, r, err := Build(context.Background(), dir, Case{}, false, "test")
+	if err != nil || !r.OK() || r.Entries != 8 {
+		t.Fatalf("chain: %v %+v, %d entries", err, r.Problems, r.Entries)
+	}
+	if strings.Count(page, "<s>Dup</s>") != 1 || !strings.Contains(page, "retirada pelo examinador") {
+		t.Error("the withdrawn trace must print once, struck")
+	}
+	if !strings.Contains(page, "hash "+t2+")") || strings.Contains(page, "hash "+t1+")") {
+		t.Error("the quesito must cite the trace it names by hash, and only that one")
+	}
+}

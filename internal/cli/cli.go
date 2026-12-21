@@ -147,7 +147,7 @@ func Verify(prog string, args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		r, err := audit.Check(ctx, dir, online)
+		r, _, err := audit.CheckCase(ctx, dir, online)
 		cancel()
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", dir, err)

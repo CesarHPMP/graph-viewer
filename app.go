@@ -35,9 +35,10 @@ type App struct {
 	startFile string          // file given on the command line
 	opened    *casepkg.Opened // case package given on the command line, once unpacked
 
-	cmu    sync.Mutex
-	clog   *audit.Log // this session's case log, started on first use
-	csteps int
+	cmu     sync.Mutex
+	clogs   map[string]*audit.Log // each case's segment for this session, started on first use
+	active  string                // the case of the page's latest step
+	session string                // this session's start, naming its segments
 }
 
 func NewApp() *App { return &App{} }
@@ -46,7 +47,7 @@ func (a *App) startup(ctx context.Context) { a.ctx = ctx }
 
 func (a *App) shutdown(context.Context) {
 	a.StopCrawl()
-	a.closeCaseLog()
+	a.closeCaseLogs()
 }
 
 // RunsDir is where crawl results are saved (~/.graph-viewer/runs).
@@ -128,7 +129,7 @@ func (a *App) SaveFile(filename, dataBase64 string) (string, error) {
 	}
 	// Record what was written, read back from disk.
 	if sum, n, err := audit.HashFile(path); err == nil {
-		a.LogStep("export", map[string]any{"path": path, "sha256": sum, "bytes": n})
+		a.step("export", map[string]any{"path": path, "sha256": sum, "bytes": n})
 	}
 	return path, nil
 }

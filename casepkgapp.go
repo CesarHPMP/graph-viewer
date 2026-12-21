@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bufio"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -22,9 +20,7 @@ type PackageRequest struct {
 	Examiner string `json:"examiner"`
 	OTS      bool   `json:"ots"`
 	TSA      string `json:"tsa"`
-	// Runs are more run folders to include, such as the last crawl's
-	// from an earlier session.
-	Runs []string `json:"runs"`
+	Case     string `json:"case"` // the case (tab) whose log goes in
 }
 
 func packagesDir() string {
@@ -32,15 +28,10 @@ func packagesDir() string {
 	return filepath.Join(h, ".graph-viewer", "case-packages")
 }
 
-// runFolders lists the run folders a case log refers to (crawls, OSINT runs,
-// watch checks): any string in an entry that names a folder with its own
-// audit log.
-func runFolders(logPath string) []string {
-	f, err := os.Open(logPath)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
+// runFolders lists the run folders a case's log refers to (crawls, OSINT
+// runs, watch checks): any string in an entry that names a folder, outside
+// the case's own, with its own audit log.
+func runFolders(caseDir string) []string {
 	seen := map[string]bool{}
 	var out []string
 	var walk func(v any)
@@ -54,7 +45,7 @@ func runFolders(logPath string) []string {
 			if strings.HasSuffix(d, audit.FileName) || filepath.Ext(d) != "" {
 				d = filepath.Dir(d)
 			}
-			if seen[d] || d == filepath.Dir(logPath) {
+			if seen[d] || strings.HasPrefix(d, caseDir) {
 				return
 			}
 			seen[d] = true
@@ -71,29 +62,27 @@ func runFolders(logPath string) []string {
 			}
 		}
 	}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		var e audit.Entry
-		if json.Unmarshal(sc.Bytes(), &e) == nil {
+	for _, s := range audit.Segments(caseDir) {
+		es, _ := audit.ReadEntries(filepath.Join(s, audit.FileName))
+		for _, e := range es {
 			walk(map[string]any(e.Data))
 		}
 	}
 	return out
 }
 
-// MakePackage writes a case package: the graph, this session's case log,
-// every run folder it refers to, and a timestamped package log.
+// MakePackage writes a case package: the graph, the case's log with all its
+// segments, every run folder it refers to, and a timestamped package log.
 func (a *App) MakePackage(req PackageRequest) (casepkg.Result, error) {
 	if err := a.writable(); err != nil {
 		return casepkg.Result{}, err
 	}
-	l, err := a.caseLog()
-	if err != nil {
+	if _, err := a.caseLog(req.Case); err != nil {
 		return casepkg.Result{}, err
 	}
+	dir := caseDir(req.Case)
 	in := casepkg.Input{Name: req.Name, Graph: []byte(req.Graph), Examiner: req.Examiner, Version: Version,
-		Logs:  append(append([]string{l.Dir()}, runFolders(l.Path())...), req.Runs...),
+		Logs:  append([]string{dir}, runFolders(dir)...),
 		Stamp: audit.StampOptions{OTS: req.OTS, TSA: job.TSAConfig(req.TSA)}}
 	if req.Image != "" {
 		in.Image, _ = base64.StdEncoding.DecodeString(req.Image)
@@ -102,7 +91,7 @@ func (a *App) MakePackage(req PackageRequest) (casepkg.Result, error) {
 	if err != nil {
 		return res, err
 	}
-	a.LogStep("case package", map[string]any{"path": res.Path, "sha256": res.SHA256, "files": res.Files, "package_log": res.LogHash, "folders": res.Folders})
+	a.LogStep(req.Case, "case package", map[string]any{"path": res.Path, "sha256": res.SHA256, "files": res.Files, "package_log": res.LogHash, "folders": res.Folders})
 	return res, nil
 }
 
@@ -118,7 +107,7 @@ func (a *App) SignOffPackage(s casepkg.SignOff, ots bool, tsaURL string) (casepk
 	if err != nil {
 		return r, err
 	}
-	a.LogStep("case package reviewed", map[string]any{
+	a.step("case package reviewed", map[string]any{
 		"package": a.opened.Path, "package_sha256": a.opened.SHA256,
 		"reviewer": s.Reviewer, "role": s.Role, "verdict": s.Verdict, "remarks": s.Remarks,
 		"reviewed_package": r.Path, "reviewed_sha256": r.SHA256, "review_log": r.LogHash,

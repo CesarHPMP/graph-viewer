@@ -10,7 +10,7 @@ func (a *App) Offline() bool { return offline.On() }
 func (a *App) SetOffline(on bool) bool {
 	if offline.On() != on {
 		offline.Set(on)
-		a.LogStep("offline mode", map[string]any{"on": on})
+		a.step("offline mode", map[string]any{"on": on})
 	}
 	return offline.On()
 }

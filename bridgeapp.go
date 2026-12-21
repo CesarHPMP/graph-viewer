@@ -38,7 +38,7 @@ func (a *App) BridgeLookup(qs []bridge.Query, ots bool, tsaURL string) (BridgeFo
 	for _, r := range rs {
 		n += len(r.Hops)
 	}
-	a.LogStep("bridge lookup", map[string]any{"run_folder": dir, "transactions": len(qs), "transfers": n, "audit_final_hash": h})
+	a.step("bridge lookup", map[string]any{"run_folder": dir, "transactions": len(qs), "transfers": n, "audit_final_hash": h})
 	out := make([]gradedResult, len(rs))
 	for i, r := range rs {
 		out[i] = gradedResult{r, make([]gradedHop, len(r.Hops))}

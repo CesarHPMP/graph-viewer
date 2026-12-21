@@ -39,6 +39,6 @@ func (a *App) PTAX(days []string) (PTAXFound, error) {
 	if err = errors.Join(err, cerr); err != nil {
 		return PTAXFound{}, err // the failed run's log stays, as a record of the attempt
 	}
-	a.LogStep("ptax lookup", map[string]any{"run_folder": dir, "days": len(days), "rates": len(rs), "audit_final_hash": h})
+	a.step("ptax lookup", map[string]any{"run_folder": dir, "days": len(days), "rates": len(rs), "audit_final_hash": h})
 	return PTAXFound{Rates: rs, RunDir: dir, LogHash: h}, nil
 }

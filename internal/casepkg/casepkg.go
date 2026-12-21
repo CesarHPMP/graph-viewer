@@ -97,7 +97,7 @@ func Build(ctx context.Context, outDir string, in Input) (Result, error) {
 			continue
 		}
 		seen[d] = true
-		if _, err := os.Stat(filepath.Join(d, audit.FileName)); err != nil {
+		if _, err := os.Stat(filepath.Join(d, audit.FileName)); err != nil && len(audit.Segments(d)) == 0 {
 			res.Skipped = append(res.Skipped, d)
 			continue
 		}
@@ -352,7 +352,7 @@ func Open(ctx context.Context, path, into string, online bool) (Opened, error) {
 		if !e.IsDir() {
 			continue
 		}
-		r, err := audit.Check(ctx, filepath.Join(dir, "logs", e.Name()), online)
+		r, _, err := audit.CheckCase(ctx, filepath.Join(dir, "logs", e.Name()), online)
 		if err != nil {
 			o.Problems = append(o.Problems, e.Name()+": "+err.Error())
 			continue
