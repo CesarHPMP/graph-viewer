@@ -316,6 +316,7 @@ $('tFile').onchange = async () => {
   try { tagStatus(await GV.app.TagsStatus()); } catch (e) {}
   localChecks();
 };
+const sdnOld = () => (Date.now() - Date.parse(sanctions.asOf) > 30 * 864e5 ? ' (lista com mais de 30 dias: rode o OSINT para atualizar)' : '');
 function applyChecks() {
   const before = [];
   let n = 0;
@@ -345,7 +346,7 @@ function applyChecks() {
     d.props = d.props.filter((p) => !['osint_flags', 'ofac_entity', 'ofac_programs', 'sanctions_list'].includes(p[2] || p[0]));
     d.props.push(['osint_flags', ['SANCTIONED', ...flags].join(' '), 'osint_flags'], ['ofac_entity', ss.map((s) => s.name).join('; '), 'ofac_entity'],
       ['ofac_programs', [...new Set(ss.flatMap((s) => s.programs || []))].join(' '), 'ofac_programs'],
-      ['sanctions_list', `Listed on OFAC's SDN list as saved ${sanctions.asOf.slice(0, 10)} (SHA-256 ${sanctions.sha256})`, 'sanctions_list']);
+      ['sanctions_list', `Listed on OFAC's SDN list as saved ${sanctions.asOf.slice(0, 10)} (SHA-256 ${sanctions.sha256})` + sdnOld(), 'sanctions_list']);
     n++;
   }
   for (const [k, exn] of depositGuesses) {
@@ -371,18 +372,22 @@ function applyChecks() {
     if (funded.get(m.funder) > 1) d.props.push(['common_first_funder', m.funder + ' (earliest funder in this graph, shared with other deposit payers: a lead)', 'common_first_funder']);
     n++;
   }
+  // Count only entities the checks changed, so a re-import logs nothing new.
+  const sig = (d) => JSON.stringify([d.notes, d.props.map(String).sort()]);
+  const first = new Map(before.slice().reverse());
+  n = [...first].filter(([k, d]) => graph.hasNode(k) && sig(d) !== sig(graph.getNodeAttribute(k, 'd'))).length;
+  if (!n) return;
   searchIndex = null;
   pushUndo('Tags from the library', () => { for (const [k, d] of before.reverse()) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
   applyFilters(); refresh(); scheduleSave();
   const deposits = [...depositGuesses].map(([k, e]) => [graph.hasNode(k) ? graph.getNodeAttribute(k, 'd').label : k, e]);
   const exchanges = [];
   graph.forEachNode((k, a) => { const e = exchangeOf(k); if (e) exchanges.push([a.d.label, e]); });
-  if (!n) return;
   step('tags applied', { automatic: true, entities: n, values: [...tagMatches.keys()].slice(0, 500), more_values: Math.max(0, tagMatches.size - 500),
     sanctioned: [...sanctions.found].slice(0, 500).map(([v, ss]) => [v, ss.map((s) => s.name)]), sanctions_list_saved: sanctions.asOf || '', sanctions_list_sha256: sanctions.sha256 || '',
     likely_deposits: deposits, exchanges: exchanges.slice(0, 500) });
   if (depositClusters.size) step('deposit clusters', { members: [...depositClusters].slice(0, 500).map(([k, m]) => [graph.getNodeAttribute(k, 'd').label, m.deposits, m.funder]) });
-  toast(`Local checks: ${fmt(n)} entities tagged` + (sanctions.found.size ? ` · ${fmt(sanctions.found.size)} SANCTIONED` : ''));
+  toast(`Local checks: ${fmt(n)} entities tagged` + (sanctions.found.size ? ` · ${fmt(sanctions.found.size)} SANCTIONED` + sdnOld() : ''));
   if (selected) renderDetails(selected);
 }
 $('tSave').onclick = async (ev) => {
