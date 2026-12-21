@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -198,8 +199,9 @@ func TestBlockscoutKey(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.Path+" "+r.URL.Query().Get("apikey"))
 		res := []any{}
-		if r.URL.Query().Get("action") == "txlist" && r.URL.Query().Get("address") == seed {
-			res = append(res, map[string]any{"hash": "0xb10c5c0e7", "blockNumber": "1", "timeStamp": "1700000000", "from": seed, "to": a, "value": "1000000000000000000", "isError": "0"})
+		end, _ := strconv.ParseInt(r.URL.Query().Get("endblock"), 10, 64) // explorers honour it: OP is past block 100M
+		if r.URL.Query().Get("action") == "txlist" && r.URL.Query().Get("address") == seed && end >= 161133395 {
+			res = append(res, map[string]any{"hash": "0xb10c5c0e7", "blockNumber": "161133395", "timeStamp": "1700000000", "from": seed, "to": a, "value": "1000000000000000000", "isError": "0", "methodId": "a9059cbb"})
 		}
 		json.NewEncoder(w).Encode(map[string]any{"status": "1", "message": "OK", "result": res})
 	}))
@@ -220,7 +222,7 @@ func TestBlockscoutKey(t *testing.T) {
 			t.Fatalf("call without the Pro API or the key: %q (all: %v)", p, paths)
 		}
 	}
-	if edges, _ := os.ReadFile(filepath.Join(dir, "e.csv")); !strings.Contains(string(edges), "0xb10c5c0e7") {
+	if edges, _ := os.ReadFile(filepath.Join(dir, "e.csv")); !strings.Contains(string(edges), "0xb10c5c0e7") || !strings.Contains(string(edges), ",0xa9059cbb,") { // the same method id as Etherscan writes
 		t.Fatalf("edge missing:\n%s", edges)
 	}
 }

@@ -483,7 +483,11 @@ func edgeRow(t Tx, ts int64, dt, from, to, node string, recv, lo, hi pycsv.Value
 	if fn == nil {
 		fn = ""
 	}
-	vals := []pycsv.Value{t.val("hash"), t.val("blockNumber"), ts, dt, from, to, weiToEth(t), t.val("gasUsed"), t.val("isError"), t.val("methodId"), fn, node, recv, lo, hi, depth, inWindow, relation, isHub, hubReason}
+	method := t.val("methodId")
+	if m, ok := method.(string); ok && m != "" && !strings.HasPrefix(m, "0x") {
+		method = "0x" + m // Blockscout leaves the prefix out on token transfers
+	}
+	vals := []pycsv.Value{t.val("hash"), t.val("blockNumber"), ts, dt, from, to, weiToEth(t), t.val("gasUsed"), t.val("isError"), method, fn, node, recv, lo, hi, depth, inWindow, relation, isHub, hubReason}
 	for i, f := range edgeFields {
 		r.Set(f, vals[i])
 	}
