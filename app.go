@@ -82,10 +82,18 @@ func (a *App) ReadTextFile(path string) (string, error) {
 	return string(b), err
 }
 
-// WriteTextFile writes a file, creating its folder (labels.csv for a crawl).
+// WriteTextFile writes a file inside the runs folder, creating its folder
+// (labels.csv for a crawl). The page can't write anywhere else.
 func (a *App) WriteTextFile(path, content string) error {
 	if err := a.writable(); err != nil {
 		return err
+	}
+	runs, err := a.RunsDir()
+	if err != nil {
+		return err
+	}
+	if rel, err := filepath.Rel(runs, filepath.Clean(path)); err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("%s is outside the runs folder", path)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err

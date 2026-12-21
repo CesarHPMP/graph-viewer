@@ -10,6 +10,20 @@ import (
 )
 
 // A locked view-only session refuses every change in the backend too.
+func TestWriteTextFileStaysInRuns(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a := &App{}
+	runs, _ := a.RunsDir()
+	if err := a.WriteTextFile(filepath.Join(runs, "eth-1", "labels.csv"), "x"); err != nil {
+		t.Errorf("inside the runs folder: %v", err)
+	}
+	for _, p := range []string{filepath.Join(runs, "..", "evil.csv"), "/tmp/evil.csv", "relative.csv"} {
+		if a.WriteTextFile(p, "x") == nil {
+			t.Errorf("%s was written", p)
+		}
+	}
+}
+
 func TestViewOnlyBackend(t *testing.T) {
 	a := &App{viewOnly: true}
 	p := filepath.Join(t.TempDir(), "x.txt")
