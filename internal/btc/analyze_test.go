@@ -1,6 +1,7 @@
 package btc
 
 import (
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
@@ -120,5 +121,18 @@ func TestAnalyze(t *testing.T) {
 	a.annotate([]*pycsv.Row{r})
 	if r.Get("likely_change") != true || r.String("from_cluster") != "A" {
 		t.Fatalf("annotate: %v", r.Vals)
+	}
+}
+
+func TestOpReturn(t *testing.T) {
+	memo := "=:ETH.ETH:0xab:0"
+	out := func(asm string) any { return map[string]any{"scriptpubkey_type": "op_return", "scriptpubkey_asm": asm} }
+	tx := Tx{"vout": []any{map[string]any{"scriptpubkey_address": "bc1x", "value": 5.0},
+		out("OP_RETURN OP_PUSHBYTES_16 " + hex.EncodeToString([]byte(memo))), out("OP_RETURN OP_PUSHBYTES_2 00ff")}}
+	if got := tx.OpReturn(); got != memo+" | 0x00ff" {
+		t.Errorf("got %q", got)
+	}
+	if (Tx{}).OpReturn() != "" {
+		t.Error("a transaction without OP_RETURN gave data")
 	}
 }

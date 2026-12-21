@@ -42,9 +42,8 @@ type Hop struct {
 	Time     string `json:"time,omitempty"`
 	Link     string `json:"link,omitempty"` // explorer page
 	// MatchedBy is the identifier the explorer used to tie the two sides
-	// together; Evidence grades the link from it (see grade).
+	// together; Grade derives the link's evidence grade from it.
 	MatchedBy string `json:"matched_by,omitempty"`
-	Evidence  string `json:"evidence"`
 	// Direction is "out" when the looked-up transaction sent the funds,
 	// "in" when it received them from another chain.
 	Direction string `json:"direction"`
@@ -87,7 +86,6 @@ func Lookup(ctx context.Context, rt http.RoundTripper, qs []Query, pause func())
 				r.Errors = append(r.Errors, err.Error())
 			}
 			for _, h := range hs {
-				h.Evidence = grade(h)
 				h.Direction = "out"
 				if !sameTx(h.SrcTx, tx) && sameTx(h.DstTx, tx) {
 					h.Direction = "in"
@@ -103,11 +101,11 @@ func Lookup(ctx context.Context, rt http.RoundTripper, qs []Query, pause func())
 	return out
 }
 
-// grade: confirmada when a shared identifier ties the source to a
+// Grade: confirmada when a shared identifier ties the source to a
 // destination transaction, indício when the source only states where the
 // money should go (a THORChain memo with no outbound yet), else não resolvida.
 // Amounts and times alone never confirm a link.
-func grade(h Hop) string {
+func Grade(h Hop) string {
 	switch {
 	case h.MatchedBy != "" && h.DstTx != "":
 		return "confirmada"

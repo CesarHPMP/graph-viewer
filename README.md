@@ -220,6 +220,15 @@ The nodes file gets `contract_name` and `contract_kind`, and the viewer shows
 the kind in the entity's label. The kind comes from the contract's own name,
 so it is a strong hint, not proof.
 
+### Bitcoin OP_RETURN memos
+
+When a crawled transaction carries data in an OP_RETURN output, the edges CSV
+gets an `op_return` column (text when printable, else `0x` hex) and the link
+panel shows it. THORChain memos are named by their prefix: `=:`, `SWAP:` and
+`s:` (swap), `OUT:` (outbound) and `REFUND:`. Crawls with no OP_RETURN keep
+the usual columns. Not every THORChain deposit has one: some use other ways
+to pass the memo.
+
 ### Bitcoin analysis: CoinJoins, clusters, likely change
 
 `--analyze` adds what commercial tracing tools are built on, using only the
@@ -592,8 +601,10 @@ Each link carries an evidence grade and the field that decided it:
 transaction (LayerZero GUID, Wormhole emitter chain/emitter/sequence, Across
 depositId, CCTP nonce and source domain, deBridge orderId), **indício** when
 the source only states where the money should go, and **não resolvida**
-otherwise. Amount and time are never used to match the two sides. A report
-made from a bridge run folder lists them in section 5-L.
+otherwise. Amount and time are never used to match the two sides. The grade
+is worked out from that field each time, so older lookups get one too. The
+links appear in the report of the bridge's own run folder (section 5-L),
+not in the case report.
 
 ## Offline mode
 

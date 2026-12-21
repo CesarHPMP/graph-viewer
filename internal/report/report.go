@@ -759,11 +759,15 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		w(`<h2>5-L. Transferências entre redes</h2>
 <p class="small"><b>Confirmada</b>: um identificador comum liga a transação de origem à de destino (o campo está indicado). <b>Indício</b>: a origem só declara o destino, sem transação de saída. <b>Não resolvida</b>: nenhum identificador liga os dois lados. Valor e horário não bastam para confirmar.</p>
 <table><tr><th>Ponte</th><th>Origem</th><th>Destino</th><th>Prova</th><th>Identificador</th></tr>`)
-		for _, b := range crossChain {
+		const shown = 100
+		for _, b := range crossChain[:min(len(crossChain), shown)] {
 			w(`<tr><td>%s</td><td>%s<br><span class="hash">%s</span></td><td>%s<br><span class="hash">%s</span></td><td>%s</td><td>%s</td></tr>`,
-				h(b.Bridge), h(b.SrcChain), h(b.SrcTx), h(b.DstChain), h(orDash(b.DstTx)), h(b.Evidence), h(orDash(b.MatchedBy)))
+				h(b.Bridge), h(b.SrcChain), h(b.SrcTx), h(b.DstChain), h(orDash(b.DstTx)), h(bridge.Grade(b)), h(orDash(b.MatchedBy)))
 		}
 		w(`</table>`)
+		if len(crossChain) > shown {
+			w(`<p class="small">E mais %d em bridge.json.</p>`, len(crossChain)-shown)
+		}
 	}
 
 	// 6. Carimbos de tempo

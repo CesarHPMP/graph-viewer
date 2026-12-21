@@ -41,6 +41,7 @@ func TestLookup(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	Pause = 0
 	LayerZeroAPI, WormholeAPI, AcrossAPI, CircleAPI, DeBridgeAPI = srv.URL+"/lz", srv.URL+"/wh", srv.URL+"/across", srv.URL+"/circle", srv.URL+"/deb"
 	dir := filepath.Join(t.TempDir(), "run")
 	var log strings.Builder
@@ -68,14 +69,14 @@ func TestLookup(t *testing.T) {
 		t.Errorf("layerzero %+v", l)
 	}
 	for _, h := range []Hop{a[0], a[1], w[0], w[1], l[0]} {
-		if h.Evidence != "confirmada" || h.MatchedBy == "" {
-			t.Errorf("%s: %q by %q", h.Bridge, h.Evidence, h.MatchedBy)
+		if Grade(h) != "confirmada" || h.MatchedBy == "" {
+			t.Errorf("%s: %q by %q", h.Bridge, Grade(h), h.MatchedBy)
 		}
 	}
 	if a[1].MatchedBy != "CCTP nonce 9, source domain 0" || w[0].MatchedBy != "Wormhole VAA (emitter chain/emitter/sequence) 2/000abc/42" {
 		t.Errorf("matched by: %q, %q", a[1].MatchedBy, w[0].MatchedBy)
 	}
-	if g := grade(Hop{MatchedBy: "deBridge orderId 1"}); g != "não resolvida" {
+	if g := Grade(Hop{MatchedBy: "deBridge orderId 1"}); g != "não resolvida" {
 		t.Errorf("an unfilled order graded %q", g)
 	}
 	if rep, _ := audit.Verify(dir); !rep.OK() || rep.Responses != 32 {

@@ -509,7 +509,7 @@
       const unit = vcol === undefined ? '' : /btc/.test(H[vcol]) ? ' BTC' : /eth/.test(H[vcol]) ? ' ETH' : '';
       const fl = H.indexOf('from_label'), tl = H.indexOf('to_label'), fc = H.indexOf('from_cluster'), tc = H.indexOf('to_cluster');
       const acol = m.asset >= 0 ? m.asset : -1, idcol = H.indexOf('transfer_id'), ncol = H.indexOf('network');
-      const pmcol = H.indexOf('postmix_merge'), pocol = H.indexOf('poisoning'), cjcol = H.indexOf('coinjoin'), chcol = H.indexOf('likely_change'), chwhy = H.indexOf('likely_change_reason');
+      const opcol = H.indexOf('op_return'), pmcol = H.indexOf('postmix_merge'), pocol = H.indexOf('poisoning'), cjcol = H.indexOf('coinjoin'), chcol = H.indexOf('likely_change'), chwhy = H.indexOf('likely_change_reason');
       for (let r = 1; r < rows.length; r++) {
         const row = rows[r], s = (row[m.from] || '').trim(), t = (row[m.to] || '').trim();
         if (!s || !t) continue;
@@ -531,6 +531,7 @@
         addTx(e, hcol !== undefined ? row[hcol] : '', [1, v, d, cj]);
         e.unit = asset ? ' ' + asset : unit; e.hasV = vcol !== undefined;
         if (chcol >= 0 && /^true$/i.test(row[chcol] || '')) e.change = row[chwhy] || 'yes';
+        if (opcol >= 0 && row[opcol]) (e.memos = e.memos || new Set()).add(row[opcol]);
         if (pmcol >= 0 && /^true$/i.test(row[pmcol] || '')) e.postmix = true;
         if (pocol >= 0 && /^true$/i.test(row[pocol] || '')) e.poisoned = (e.poisoned || 0) + 1;
       }
@@ -574,6 +575,12 @@
     if (d && (!e.last || d > e.last)) e.last = d;
   }
 
+  // THORChain memo kinds, by prefix: =: SWAP: s: (swap), OUT:, REFUND:.
+  function thorMemo(m) {
+    const k = /^(=|swap|s|out|refund):/i.exec(m);
+    return k && ({ '=': 'swap', swap: 'swap', s: 'swap', out: 'outbound', refund: 'refund' })[k[1].toLowerCase()];
+  }
+
   // A link as the graph stores it. tx keeps each transaction, so a later
   // crawl of the same pair can leave out the ones already in the graph.
   function linkOut(e) {
@@ -586,6 +593,7 @@
     if (e.coinjoin) props.push(['CoinJoin', `${e.coinjoin} of these look like CoinJoin mixing: the sender can't be tied to a specific output`, 'coinjoin']);
     if (e.postmix) props.push(['Post-mix merge', 'Spends two or more CoinJoin outputs together: a lead that the mixed coins came back to one wallet, not proof', 'postmix']);
     if (e.poisoned) props.push(['Possible address poisoning', `${e.poisoned} of these are zero or dust transfers with a look-alike of another counterparty (a heuristic)`, 'poisoning']);
+    if (e.memos) props.push(['OP_RETURN', [...e.memos].map((m) => (thorMemo(m) ? `${m} (THORChain ${thorMemo(m)} memo)` : m)).join('\n'), 'op_return']);
     if (e.change) props.push(['Likely change', `Probably change back to the sender (${String(e.change).replace(/_/g, ' ').replace('+', ' and ')})`, 'change']);
     if (hashes.length) props.push(['Transaction hashes', hashes.slice(0, 25).join('\n') + (hashes.length > 25 ? `\n… ${hashes.length - 25} more` : ''), 'hashes']);
     const lbl = e.hasV ? fmtNum(e.v) + e.unit : e.n > 1 ? e.n + ' tx' : '';

@@ -13,10 +13,10 @@ import (
 
 // BridgeFound is what a bridge lookup returns to the page.
 type BridgeFound struct {
-	Results  []bridge.Result `json:"results"`
-	RunDir   string          `json:"run_dir"`
-	LogHash  string          `json:"log_hash"`
-	Messages string          `json:"messages"`
+	Results  []gradedResult `json:"results"`
+	RunDir   string         `json:"run_dir"`
+	LogHash  string         `json:"log_hash"`
+	Messages string         `json:"messages"`
 }
 
 // BridgeLookup asks the bridge explorers about each transaction (with its
@@ -39,5 +39,24 @@ func (a *App) BridgeLookup(qs []bridge.Query, ots bool, tsaURL string) (BridgeFo
 		n += len(r.Hops)
 	}
 	a.LogStep("bridge lookup", map[string]any{"run_folder": dir, "transactions": len(qs), "transfers": n, "audit_final_hash": h})
-	return BridgeFound{Results: rs, RunDir: dir, LogHash: h, Messages: msg.String()}, nil
+	out := make([]gradedResult, len(rs))
+	for i, r := range rs {
+		out[i] = gradedResult{r, make([]gradedHop, len(r.Hops))}
+		for j, hop := range r.Hops {
+			out[i].Hops[j] = gradedHop{hop, bridge.Grade(hop)}
+		}
+	}
+	return BridgeFound{Results: out, RunDir: dir, LogHash: h, Messages: msg.String()}, nil
+}
+
+// A result as the page shows it: each link with its evidence grade, derived
+// here rather than stored, so it follows the rule in bridge.Grade.
+type gradedResult struct {
+	bridge.Result
+	Hops []gradedHop `json:"hops"`
+}
+
+type gradedHop struct {
+	bridge.Hop
+	Evidence string `json:"evidence"`
 }

@@ -7,6 +7,7 @@ package btc
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -225,6 +226,48 @@ func (t Tx) outputs() []pair {
 	return out
 }
 
+// addOpReturns adds an op_return column to the edges, only when some
+// transaction carries one (so crawls without any stay as the Python
+// crawler writes them).
+func (k *crawler) addOpReturns() {
+	if len(k.memos) == 0 {
+		return
+	}
+	for _, r := range k.rows {
+		r.Set("op_return", k.memos[r.String("tx_hash")])
+	}
+}
+
+// OpReturn is the data a transaction carries in OP_RETURN outputs (protocol
+// memos such as THORChain's), as text when printable, else as hex; several
+// outputs are joined with " | ".
+func (t Tx) OpReturn() string {
+	var out []string
+	vout, _ := t["vout"].([]any)
+	for _, v := range vout {
+		m, _ := v.(map[string]any)
+		if m["scriptpubkey_type"] != "op_return" {
+			continue
+		}
+		asm, _ := m["scriptpubkey_asm"].(string)
+		var data []byte
+		for _, f := range strings.Fields(asm) {
+			if b, err := hex.DecodeString(f); err == nil && !strings.HasPrefix(f, "OP_") {
+				data = append(data, b...)
+			}
+		}
+		if len(data) == 0 {
+			continue
+		}
+		s := string(data)
+		if strings.IndexFunc(s, func(r rune) bool { return r < 0x20 || r > 0x7e }) >= 0 {
+			s = "0x" + hex.EncodeToString(data)
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, " | ")
+}
+
 // HopSeen asks the Esplora server at base whether transaction txid spends
 // from one address and pays the other, so a saved trace can be checked
 // against a second source, pausing HopSleep seconds after each answer. A
@@ -358,6 +401,7 @@ type crawler struct {
 	visitedN    int
 	hubCache    map[string]hubResult
 	rows        []*pycsv.Row
+	memos       map[string]string // txid -> OP_RETURN data
 	nodes       map[string]*Node
 	nodeOrder   []string
 	depthOffset int64
@@ -644,6 +688,9 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 			}
 			inWin := lo <= ts && ts <= hi
 			txid := t.txid()
+			if s := t.OpReturn(); s != "" {
+				k.memos[txid] = s
+			}
 			dt := crawl.UTC(ts)
 			ins, outs := t.inputs(), t.outputs()
 			inSet, outSet := set(ins), set(outs)
@@ -871,7 +918,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 			http: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport},
 			pace: crawl.Pace{Sleep: cfg.RateSleep, Floor: cfg.RateSleep, Max: 4}, log: log, ctx: ctx,
 		},
-		visited: map[string]bool{}, hubCache: map[string]hubResult{}, nodes: map[string]*Node{}, exclude: map[string]bool{},
+		visited: map[string]bool{}, hubCache: map[string]hubResult{}, nodes: map[string]*Node{}, exclude: map[string]bool{}, memos: map[string]string{},
 	}
 	for _, a := range cfg.Exclude {
 		k.exclude[a] = true // BTC addresses are case-sensitive
@@ -963,6 +1010,7 @@ func (k *crawler) write(interrupted bool) error {
 		}
 		log.Printf("[labels] loaded %d label(s) (%d match discovered nodes)", len(labels), matched)
 	}
+	k.addOpReturns()
 	fields := append([]string(nil), k.rows[0].Keys...)
 	rows := k.rows
 	if len(labels) > 0 {
