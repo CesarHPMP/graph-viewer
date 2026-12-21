@@ -53,8 +53,8 @@ function theme() {
   const t = document.documentElement.dataset.theme;
   const dark = t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
   return dark
-    ? { dark, label: '#e9ecef', edge: '#8c9baa70', edgeHi: '#ffd84ae6', dim: '#2a313a', acc: '#ffd84a', edgeSel: '#ffd84a' }
-    : { dark, label: '#101418', edge: '#5a697890', edgeHi: '#c48a00f2', dim: '#e3e6ea', acc: '#e0a100', edgeSel: '#c48a00' };
+    ? { dark, label: '#e9ecef', edge: '#8c9baa70', faint: '#23272b20', edgeHi: '#ffd84ae6', dim: '#2a313a', acc: '#ffd84a', edgeSel: '#ffd84a' }
+    : { dark, label: '#101418', edge: '#5a697890', faint: '#0b0d0f20', edgeHi: '#c48a00f2', dim: '#e3e6ea', acc: '#e0a100', edgeSel: '#c48a00' };
 }
 let T = theme();
 const onTheme = () => { T = theme(); if (renderer) { renderer.setSetting('labelColor', { color: T.label }); renderer.setSetting('edgeLabelColor', { color: T.label }); refresh(); } };
@@ -155,12 +155,18 @@ function ensureGraph() {
   new ResizeObserver(() => { if (renderer) { renderer.resize(); renderer.refresh(); } }).observe($('sigma'));
 }
 
+// Big graphs: faint links, so overlaps shade by density rather than fill the
+// stage (sigma blends premultiplied colours: a faint one needs dark channels), and no neighbourhood highlight on hover (each one redraws everything).
+let big = false;
 function tuneRenderer() {
-  const big = graph.order > 15000 || graph.size > 30000;
+  big = graph.order > 15000 || graph.size > 30000;
   renderer.setSetting('defaultEdgeType', big ? 'line' : 'arrow');
   renderer.setSetting('labelDensity', big ? 0.35 : 0.8);
   renderer.setSetting('labelRenderedSizeThreshold', big ? 7 : graph.order < 400 ? 0 : 5);
   renderer.setSetting('hideEdgesOnMove', big);
+  // Zooming into a dense graph spreads entities apart instead of growing them
+  // and their links into one smear.
+  renderer.setSetting('zoomToSizeRatioFunction', big ? (r) => Math.max(1, Math.sqrt(r)) : Math.sqrt);
   renderer.setSetting('enableEdgeEvents', graph.size < 20000);
 }
 
@@ -672,7 +678,7 @@ function edgeReducer(k, a) {
     return { ...a, color: T.dim, label: '' };
   }
   if (!view.edges) return { ...a, hidden: true };
-  return { ...a, color: cc || (a.note ? T.edgeHi : T.edge), size: a.note ? 2 : a.size, label: mode === 'always' || (a.note && mode !== 'off') ? lab : '' };
+  return { ...a, color: cc || (a.note ? T.edgeHi : big ? T.faint : T.edge), size: a.note ? 2 : a.size, label: mode === 'always' || (a.note && mode !== 'off') ? lab : '' };
 }
 
 function setFocus() {
@@ -748,8 +754,8 @@ function relabelSoon() {
 
 function bindRenderer() {
   renderer.on('afterRender', relabelSoon);
-  renderer.on('enterNode', ({ node }) => { if (dragging) return; hovered = node; $('sigma').style.cursor = 'pointer'; setFocus(); });
-  renderer.on('leaveNode', () => { if (dragging) return; hovered = null; $('sigma').style.cursor = ''; setFocus(); });
+  renderer.on('enterNode', ({ node }) => { if (dragging) return; $('sigma').style.cursor = 'pointer'; if (!big) { hovered = node; setFocus(); } });
+  renderer.on('leaveNode', () => { if (dragging) return; $('sigma').style.cursor = ''; if (!big) { hovered = null; setFocus(); } });
   renderer.on('enterEdge', () => { $('sigma').style.cursor = 'pointer'; });
   renderer.on('leaveEdge', () => { $('sigma').style.cursor = ''; });
   renderer.on('clickNode', ({ node }) => {
@@ -920,10 +926,28 @@ function startForce(ms) {
   stopForce();
   if (!graph || graph.order < 2) return;
   const L = graphologyLibrary;
-  const settings = L.layoutForceAtlas2.inferSettings(graph);
-  settings.barnesHutOptimize = graph.order > 1500;
-  settings.slowDown = graph.order > 20000 ? 4 : 2;
-  fa2 = new L.FA2Layout(graph, { settings });
+  // Lay out only what is drawn: thousands of hidden bundled leaves would push
+  // the rest into an even disc of long, overlapping links. A hidden leaf keeps
+  // its offset from its hub, so the bundle opens around it.
+  const sub = L.operators.subgraph(graph, (k) => !hiddenNodes.has(k));
+  const off = new Map();
+  for (const [h, list] of leavesOf) for (const k of list) {
+    const a = graph.getNodeAttributes(k), b = graph.getNodeAttributes(h);
+    if (!sub.hasNode(k) && sub.hasNode(h)) off.set(k, [h, a.x - b.x, a.y - b.y]);
+  }
+  // On a big graph, copy positions out a few times a second: redrawing it on
+  // every iteration would hold the layout back and freeze the window.
+  let copying = 0;
+  const copyOut = () => { copying = 0; graph.updateEachNodeAttributes((k, a) => {
+    const o = off.get(k), p = o ? sub.getNodeAttributes(o[0]) : sub.hasNode(k) && sub.getNodeAttributes(k);
+    if (p) { a.x = p.x + (o ? o[1] : 0); a.y = p.y + (o ? o[2] : 0); }
+    return a;
+  }, { attributes: ['x', 'y'] }); };
+  sub.on('eachNodeAttributesUpdated', () => { copying = copying || setTimeout(copyOut, big ? 250 : 16); });
+  const settings = L.layoutForceAtlas2.inferSettings(sub);
+  settings.barnesHutOptimize = sub.order > 1500;
+  settings.slowDown = sub.order > 20000 ? 4 : 2;
+  fa2 = new L.FA2Layout(sub, { settings });
   fa2.start();
   setLayoutButton('force');
   document.querySelector('#layouts [data-l=force]').textContent = 'Stop';
