@@ -489,7 +489,7 @@ Etherscan key. The list is %[2]s (--file to use another).
 			return usage()
 		}
 		for _, a := range rest[1:] {
-			e, err := st.Add(a, opt["--note"])
+			e, err := st.Add(a, opt["--note"], "")
 			if err != nil {
 				fmt.Fprintln(stderr, err)
 				return 1
@@ -502,7 +502,7 @@ Etherscan key. The list is %[2]s (--file to use another).
 			return usage()
 		}
 		for _, a := range rest[1:] {
-			if !st.Remove(a) {
+			if !st.Remove(a, "") {
 				fmt.Fprintf(stderr, "%s was not watched\n", a)
 			}
 		}

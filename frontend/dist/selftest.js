@@ -38,6 +38,11 @@
     select(key(A('2')));
     const val = document.querySelector('#details .val');
     check('address on one line, not cut', getComputedStyle(val).whiteSpace === 'nowrap' && val.scrollWidth <= val.clientWidth && val.title === A('2'), `${val.scrollWidth} > ${val.clientWidth}`);
+    // Watching is per case: another tab's watched address isn't this tab's.
+    const keepWatch = watchAll;
+    watchAll = [{ address: 'Xa', case: caseId() }, { address: 'Yb', case: 'other' }, { address: 'Zc' }];
+    check('watch is per case', isWatched('xa') && !isWatched('Yb') && isWatched('Zc'));
+    watchAll = keepWatch;
     // BCB lists is offered only for an entity with a CNPJ.
     const props3 = graph.getNodeAttribute(key(A('3')), 'd').props;
     props3.push(['CNPJ', '12.345.678/0001-90']); select(key(A('3')));

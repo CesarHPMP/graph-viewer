@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
@@ -15,8 +17,8 @@ import (
 // WatchList returns the watched addresses and alert settings.
 func (a *App) WatchList() (*watch.Store, error) { return watch.Load(watch.DefaultPath()) }
 
-// WatchAdd starts watching an address.
-func (a *App) WatchAdd(addr, note string) (*watch.Store, error) {
+// WatchAdd starts a case watching an address.
+func (a *App) WatchAdd(caseID, addr, note string) (*watch.Store, error) {
 	if err := a.writable(); err != nil {
 		return nil, err
 	}
@@ -24,19 +26,19 @@ func (a *App) WatchAdd(addr, note string) (*watch.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	e, err := s.Add(addr, note)
+	e, err := s.Add(addr, note, caseID)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.Save(); err != nil {
 		return nil, err
 	}
-	a.step("watch added", map[string]any{"address": e.Address, "chain": e.Chain, "note": e.Note})
+	a.LogStep(caseID, "watch added", map[string]any{"address": e.Address, "chain": e.Chain, "note": e.Note})
 	return s, nil
 }
 
-// WatchRemove stops watching an address.
-func (a *App) WatchRemove(addr string) (*watch.Store, error) {
+// WatchRemove stops a case watching an address.
+func (a *App) WatchRemove(caseID, addr string) (*watch.Store, error) {
 	if err := a.writable(); err != nil {
 		return nil, err
 	}
@@ -44,11 +46,11 @@ func (a *App) WatchRemove(addr string) (*watch.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.Remove(addr) {
+	if s.Remove(addr, caseID) {
 		if err := s.Save(); err != nil {
 			return nil, err
 		}
-		a.step("watch removed", map[string]any{"address": addr})
+		a.LogStep(caseID, "watch removed", map[string]any{"address": addr})
 	}
 	return s, nil
 }
@@ -102,15 +104,35 @@ func (a *App) WatchCheck(ethKey, tronKey, apiBase string) (WatchChecked, error) 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	opts := watch.Options{RunsDir: filepath.Join(home, ".graph-viewer", "runs"), EtherscanKey: ethKey, TronGridKey: tronKey, APIBase: apiBase}
-	res, err := watch.Check(ctx, s, opts, crawl.Log{Out: io.Discard, Err: io.Discard})
-	if err != nil {
-		return WatchChecked{}, err
+	// One run per case, logged to that case only, so a case's package never
+	// holds another case's addresses. Entries from before 0.47 have no case
+	// and their run is logged nowhere.
+	var cases, dirs []string
+	for _, e := range s.Entries {
+		if !slices.Contains(cases, e.Case) {
+			cases = append(cases, e.Case)
+		}
 	}
-	out := WatchChecked{Result: res}
-	if len(res.Changes) > 0 {
-		title, body := watch.Message(res.Changes)
-		out.Alerts = watch.Send(ctx, s.Notify, title, body, nil)
+	var out WatchChecked
+	for _, c := range cases {
+		opts.Only = func(e watch.Entry) bool { return e.Case == c }
+		res, err := watch.Check(ctx, s, opts, crawl.Log{Out: io.Discard, Err: io.Discard})
+		if err != nil {
+			return out, err
+		}
+		dirs = append(dirs, res.RunDir)
+		out.Checked, out.Baselines = out.Checked+res.Checked, out.Baselines+res.Baselines
+		out.Changes, out.Errors = append(out.Changes, res.Changes...), append(out.Errors, res.Errors...)
+		var alerts []string
+		if len(res.Changes) > 0 {
+			title, body := watch.Message(res.Changes)
+			alerts = watch.Send(ctx, s.Notify, title, body, nil)
+			out.Alerts = append(out.Alerts, alerts...)
+		}
+		if l, err := a.caseLog(c); err == nil {
+			l.Add("watch checked", map[string]any{"run_folder": res.RunDir, "audit_final_hash": res.AuditHash, "checked": res.Checked, "moved": res.Changes, "alerts": alerts})
+		}
 	}
-	a.step("watch checked", map[string]any{"run_folder": res.RunDir, "audit_final_hash": res.AuditHash, "checked": res.Checked, "moved": res.Changes, "alerts": out.Alerts})
+	out.RunDir = strings.Join(dirs, ", ")
 	return out, nil
 }

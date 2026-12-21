@@ -427,13 +427,14 @@ $('tSave').onclick = async (ev) => {
   } catch (e) { $('tSaved').textContent = 'Not saved: ' + (e.message || e); }
 };
 // ---------- watched addresses ----------
-let watched = new Map(), watchTimer = null;
-function watchLoaded(s) { watched = new Map((s.entries || []).map((e) => [e.address.toLowerCase(), e])); }
+let watchAll = [], watchTimer = null;
+function watchLoaded(s) { watchAll = s.entries || []; }
 if (GV.native) GV.app.WatchList().then(watchLoaded).catch(() => {});
-const isWatched = (v) => watched.has(String(v).toLowerCase());
+const watchMine = () => watchAll.filter((e) => !e.case || e.case === caseId()); // this tab's case, and entries from before cases
+const isWatched = (v) => watchMine().some((e) => e.address.toLowerCase() === String(v).toLowerCase());
 function wLog(t) { const l = $('wLog'); l.style.display = ''; l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
 function watchRows() {
-  const es = [...watched.values()];
+  const es = watchMine();
   $('wList').innerHTML = es.length ? es.map((e) => {
     const l = e.last;
     let st = 'not checked yet';
@@ -448,7 +449,7 @@ function watchRows() {
   $('wList').querySelectorAll('[data-unw]').forEach((b) => {
     b.onclick = async (ev) => {
       ev.preventDefault();
-      watchLoaded(await GV.app.WatchRemove(b.dataset.unw));
+      watchLoaded(await GV.app.WatchRemove(caseId(), b.dataset.unw));
       watchRows();
       if (selected) renderDetails(selected);
     };
@@ -466,7 +467,7 @@ async function openWatch() {
   $('dWatch').showModal();
 }
 async function watchCheck(auto) {
-  if (!watched.size) { if (!auto) toast('No addresses are watched'); return; }
+  if (!watchAll.length) { if (!auto) toast('No addresses are watched'); return; }
   if (offline) { if (!auto) toast('Offline: go online to check watched addresses'); return; }
   if (!auto) { $('wCheck').disabled = true; $('wCheck').textContent = 'Checking…'; }
   try {
@@ -501,7 +502,7 @@ $('wTest').onclick = async (ev) => {
 async function toggleWatch(k) {
   const d = graph.getNodeAttribute(k, 'd');
   try {
-    watchLoaded(isWatched(d.label) ? await GV.app.WatchRemove(d.label) : await GV.app.WatchAdd(d.label, d.notes || ''));
+    watchLoaded(isWatched(d.label) ? await GV.app.WatchRemove(caseId(), d.label) : await GV.app.WatchAdd(caseId(), d.label, d.notes || ''));
     toast(isWatched(d.label) ? 'Watching ' + d.label + '. Open Watch to set alerts.' : 'Stopped watching');
   } catch (e) { toast(String(e.message || e)); }
   renderDetails(k);
@@ -705,7 +706,7 @@ async function recordSeizure(k, s) {
     } catch (e) { toast('PTAX lookup failed; recorded without the BRL value'); }
   }
   let watchNote = '';
-  if (!isWatched(d.label)) { try { watchLoaded(await GV.app.WatchAdd(d.label, d.notes || 'apreensão')); } catch (e) { watchNote = `, but it can't be watched: ${e.message || e}`; } }
+  if (!isWatched(d.label)) { try { watchLoaded(await GV.app.WatchAdd(caseId(), d.label, d.notes || 'apreensão')); } catch (e) { watchNote = `, but it can't be watched: ${e.message || e}`; } }
   step('asset seized', { ...rec, watched: isWatched(d.label) });
   const nd = JSON.parse(JSON.stringify(d));
   nd.props.push(['Seizure', `${rec.amount} ${rec.asset} on ${rec.date}${rec.brl ? ' (' + rec.brl + ')' : ''}, depositary ${rec.depositary || 'not given'}`]);

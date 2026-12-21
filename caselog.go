@@ -90,11 +90,12 @@ func (a *App) LogStep(caseID, kind string, data map[string]any) (string, error) 
 	return l.Add(kind, data)
 }
 
-func (a *App) step(kind string, data map[string]any) {
+func (a *App) step(kind string, data map[string]any) { a.LogStep(a.activeCase(), kind, data) }
+
+func (a *App) activeCase() string {
 	a.cmu.Lock()
-	id := a.active
-	a.cmu.Unlock()
-	a.LogStep(id, kind, data)
+	defer a.cmu.Unlock()
+	return a.active
 }
 
 // CaseSteps returns a case's entries of the given kinds, from every segment.

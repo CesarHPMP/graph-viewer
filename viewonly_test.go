@@ -28,7 +28,7 @@ func TestWriteTextFileStaysInRuns(t *testing.T) {
 func TestViewOnlyBackend(t *testing.T) {
 	a := &App{viewOnly: true}
 	p := filepath.Join(t.TempDir(), "x.txt")
-	_, e1 := a.WatchAdd("0xabc", "")
+	_, e1 := a.WatchAdd("c1", "0xabc", "")
 	_, e2 := a.CrossCaseRemove("x")
 	_, e3 := a.TagsImport("x", "")
 	_, e4 := a.MakePackage(PackageRequest{})

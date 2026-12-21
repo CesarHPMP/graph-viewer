@@ -458,6 +458,12 @@ graph-viewer watch check --every 15m   # keep running; Ctrl+C to stop
 - **Evidence:** each check is an audited balance lookup in
   `~/.graph-viewer/runs/watch-*`, with the raw API answers, so a movement can be
   shown later. The first check of an address only records its state.
+- **One case at a time:** each case (tab) watches its own addresses. The app
+  checks each case's addresses in a run of their own and logs it, with the
+  alerts sent, to that case only, so a case package never holds another case's
+  addresses. An address two cases watch is checked once for each. Addresses
+  watched before 0.47, or from the command line, belong to no case: they show
+  in every tab and are checked and alerted, but logged to no case.
 - **What counts as a movement:** a change in balance, USDT balance (Tron),
   USDT or USDC balance (Ethereum, one call each) or number of transactions
   (Bitcoin; sent transactions on Ethereum). Ethereum needs an Etherscan key

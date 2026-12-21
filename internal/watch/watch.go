@@ -47,6 +47,7 @@ type Entry struct {
 	Note    string `json:"note,omitempty"`
 	Added   string `json:"added"`
 	Last    *State `json:"last,omitempty"`
+	Case    string `json:"case,omitempty"` // the case (tab) that watches it; checks log to that case only
 }
 
 // Notify says where alerts go. Empty fields are off.
@@ -112,30 +113,40 @@ func (s *Store) Save() error {
 
 var addrRe = regexp.MustCompile(`^(0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33}|(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,62})$`)
 
-// Add watches an address; adding one twice only updates the note.
-func (s *Store) Add(addr, note string) (Entry, error) {
+// is says whether e is addr as watched by caseID. An entry from before cases
+// belongs to any case, and caseID "" (the command line) matches every case.
+func (e Entry) is(addr, caseID string) bool {
+	return strings.EqualFold(e.Address, strings.TrimSpace(addr)) && (caseID == "" || e.Case == "" || e.Case == caseID)
+}
+
+// Add watches an address for a case ("" for none); each case has its own
+// entry and state. Adding one twice only updates the note.
+func (s *Store) Add(addr, note, caseID string) (Entry, error) {
 	addr = strings.TrimSpace(addr)
 	if !addrRe.MatchString(addr) {
 		return Entry{}, fmt.Errorf("%q is not a Bitcoin, Ethereum or Tron address", addr)
 	}
 	chain := osint.ChainOf(addr)
 	for i, e := range s.Entries {
-		if strings.EqualFold(e.Address, addr) {
+		if e.is(addr, caseID) {
 			if note != "" {
 				s.Entries[i].Note = note
+			}
+			if s.Entries[i].Case == "" {
+				s.Entries[i].Case = caseID
 			}
 			return s.Entries[i], nil
 		}
 	}
-	e := Entry{Address: addr, Chain: chain, Note: strings.TrimSpace(note), Added: time.Now().UTC().Format(time.RFC3339)}
+	e := Entry{Address: addr, Chain: chain, Note: strings.TrimSpace(note), Added: time.Now().UTC().Format(time.RFC3339), Case: caseID}
 	s.Entries = append(s.Entries, e)
 	return e, nil
 }
 
-// Remove stops watching an address and reports whether it was watched.
-func (s *Store) Remove(addr string) bool {
+// Remove stops a case watching an address and reports whether it was watched.
+func (s *Store) Remove(addr, caseID string) bool {
 	for i, e := range s.Entries {
-		if strings.EqualFold(e.Address, strings.TrimSpace(addr)) {
+		if e.is(addr, caseID) {
 			s.Entries = append(s.Entries[:i], s.Entries[i+1:]...)
 			return true
 		}
@@ -161,7 +172,11 @@ type Options struct {
 	APIBase      string // Bitcoin source: blockstream, mempool or an Esplora URL
 	Prog         string
 	Transport    http.RoundTripper // for alerts, in tests
+	Only         func(Entry) bool  // checks only these entries; nil checks every one
 }
+
+// Pace, if set, is the seconds between balance calls (tests set "0").
+var Pace string
 
 // Result of one check.
 type Result struct {
@@ -177,7 +192,13 @@ type Result struct {
 // and saves the new state.
 func Check(ctx context.Context, s *Store, o Options, log crawl.Log) (Result, error) {
 	var res Result
-	if len(s.Entries) == 0 {
+	var picked []int
+	for i, e := range s.Entries {
+		if o.Only == nil || o.Only(e) {
+			picked = append(picked, i)
+		}
+	}
+	if len(picked) == 0 {
 		return res, errors.New("no addresses are watched")
 	}
 	if o.Prog == "" {
@@ -196,20 +217,23 @@ func Check(ctx context.Context, s *Store, o Options, log crawl.Log) (Result, err
 	res.RunDir = dir
 	var b strings.Builder
 	b.WriteString("address,role\n")
-	for _, e := range s.Entries {
-		b.WriteString(e.Address + ",WATCHED\n")
+	for _, i := range picked {
+		b.WriteString(s.Entries[i].Address + ",WATCHED\n")
 	}
 	nodes := filepath.Join(dir, "addresses.csv")
 	if err := os.WriteFile(nodes, []byte(b.String()), 0o644); err != nil {
 		return res, err
 	}
-	args := []string{"--nodes", nodes, "--out", filepath.Join(dir, "osint.csv"), "--limit", fmt.Sprint(len(s.Entries)),
+	args := []string{"--nodes", nodes, "--out", filepath.Join(dir, "osint.csv"), "--limit", fmt.Sprint(len(picked)),
 		"--skip", "library", "ofac", "tags", "cryptolabel", "mentions", "github", "chainabuse", "--audit", dir}
 	if o.EtherscanKey != "" {
 		args = append(args, "--etherscan-key", o.EtherscanKey)
 	}
 	if o.TronGridKey != "" {
 		args = append(args, "--trongrid-key", o.TronGridKey)
+	}
+	if Pace != "" {
+		args = append(args, "--rate-sleep", Pace)
 	}
 	if o.APIBase != "" && o.APIBase != "blockstream" {
 		args = append(args, "--api-base", o.APIBase)
@@ -237,7 +261,8 @@ func Check(ctx context.Context, s *Store, o Options, log crawl.Log) (Result, err
 	for _, f := range out.Results {
 		by[strings.ToLower(f.Address)] = f
 	}
-	for i, e := range s.Entries {
+	for _, i := range picked {
+		e := s.Entries[i]
 		f, ok := by[strings.ToLower(e.Address)]
 		if !ok {
 			continue

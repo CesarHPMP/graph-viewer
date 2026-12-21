@@ -18,11 +18,11 @@ func TestStoreAndDiff(t *testing.T) {
 	if !s.Notify.Desktop {
 		t.Fatal("desktop alerts should start on")
 	}
-	if _, err := s.Add("not-an-address", ""); err == nil {
+	if _, err := s.Add("not-an-address", "", ""); err == nil {
 		t.Fatal("accepted a bad address")
 	}
-	s.Add("0x28c6c06298d514db089934071355e5743bf21d60", "a")
-	s.Add("0x28C6C06298D514DB089934071355E5743BF21D60", "b")
+	s.Add("0x28c6c06298d514db089934071355e5743bf21d60", "a", "")
+	s.Add("0x28C6C06298D514DB089934071355E5743BF21D60", "b", "")
 	if len(s.Entries) != 1 || s.Entries[0].Note != "b" || s.Entries[0].Chain != "eth" {
 		t.Fatalf("%+v", s.Entries)
 	}
@@ -30,7 +30,7 @@ func TestStoreAndDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	s2, _ := Load(p)
-	if len(s2.Entries) != 1 || !s2.Remove("0x28c6c06298d514db089934071355e5743bf21d60") || len(s2.Entries) != 0 {
+	if len(s2.Entries) != 1 || !s2.Remove("0x28c6c06298d514db089934071355e5743bf21d60", "") || len(s2.Entries) != 0 {
 		t.Fatal("reload/remove")
 	}
 	if d := diff(State{Amount: 1, TxCount: 3, Unit: "BTC"}, State{Amount: 1, TxCount: 3, Unit: "BTC"}); d != "" {
