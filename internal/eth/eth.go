@@ -31,6 +31,11 @@ var APIBase = "https://api.etherscan.io/v2/api"
 // and Celo, which both serve free (to cross-check the two). It differs in
 // two ways, both handled in client: no chainid or apikey parameters, and
 // contract code comes from its JSON-RPC endpoint (it has no proxy module).
+// BlockscoutPro serves every Blockscout network to a free key from
+// dev.blockscout.com (5 calls a second); the public explorers below allow
+// about 10 calls per 12 minutes without one.
+var BlockscoutPro = "https://api.blockscout.com/"
+
 var Blockscout = map[string]string{"10": "https://explorer.optimism.io/api", "42220": "https://celo.blockscout.com/api"}
 
 // Config holds the command-line options.
@@ -144,6 +149,8 @@ func (c *client) get(params url.Values) (map[string]any, error) {
 	if base == "" {
 		base = APIBase
 		params.Set("chainid", c.chainID)
+	}
+	if c.key != "" {
 		params.Set("apikey", c.key)
 	}
 	return c.fetch("GET", base+"?"+params.Encode(), "")
@@ -159,6 +166,9 @@ func (c *client) fetch(method, u, body string) (map[string]any, error) {
 	}, crawl.EtherscanRateLimited, &c.pace, c.log)
 	if err != nil {
 		return nil, err
+	}
+	if status == 401 { // Blockscout's answer to a bad key: no retry can fix it
+		return nil, errors.New("blockscout refused the API key")
 	}
 	if status != 200 {
 		return nil, fmt.Errorf("%w: the explorer answered HTTP %d", crawl.ErrFetchFailed, status)
@@ -195,7 +205,11 @@ func (c *client) code(address string) (string, error) {
 	var data map[string]any
 	var err error
 	if c.blockscout != "" {
-		data, err = c.fetch("POST", c.blockscout+"/eth-rpc", `{"jsonrpc":"2.0","method":"eth_getCode","params":["`+address+`","latest"],"id":1}`)
+		rpc := c.blockscout + "/eth-rpc"
+		if c.key != "" { // the Pro API's JSON-RPC endpoint
+			rpc = strings.TrimSuffix(c.blockscout, "api") + "json-rpc?apikey=" + url.QueryEscape(c.key)
+		}
+		data, err = c.fetch("POST", rpc, `{"jsonrpc":"2.0","method":"eth_getCode","params":["`+address+`","latest"],"id":1}`)
 	} else {
 		data, err = c.get(url.Values{"module": {"proxy"}, "action": {"eth_getCode"}, "address": {address}, "tag": {"latest"}})
 	}
@@ -759,8 +773,11 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		}
 	case blockscout == "":
 		return fmt.Errorf("blockscout isn't offered for %s: only optimism and celo", cfg.Net.Name)
+	case cfg.APIKey != "":
+		blockscout = BlockscoutPro + cfg.Net.ID + "/api"
+		log.Printf("[source] Blockscout Pro API with your key: %s", blockscout)
 	default:
-		log.Printf("[source] Blockscout: %s", blockscout)
+		log.Printf("[source] Blockscout without a key: %s (about 10 calls per 12 minutes; a free key from dev.blockscout.com allows 5 a second)", blockscout)
 	}
 	if cfg.Net.ID != "1" || cfg.Tokens.on() || cfg.Internal {
 		what := []string{"network " + cfg.Net.Name + " (chain " + cfg.Net.ID + ")"}
@@ -987,7 +1004,7 @@ func (k *crawler) write() error {
 
 // Options describes the command-line flags, matching eth_crawler.py.
 var Options = []crawl.Opt{
-	{Name: "--api-key", Kind: "str", Help: "Etherscan API key (not needed with --source blockscout)"},
+	{Name: "--api-key", Kind: "str", Help: "Etherscan API key; with --source blockscout, an optional free Blockscout key (dev.blockscout.com)"},
 	{Name: "--seed", Kind: "str", Help: "Seed ETH address (required for a fresh run)"},
 	{Name: "--depth", Kind: "int", Default: 3, Help: "Max hops outward from the depth-0 frontier"},
 	{Name: "--max-addresses", Kind: "int", Default: 150, Help: "Cap on total distinct addresses visited"},
@@ -1007,7 +1024,7 @@ var Options = []crawl.Opt{
 	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level"},
 	{Name: "--reexpand-hubs", Kind: "flag"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
-	{Name: "--source", Kind: "str", Default: "etherscan", Choices: []string{"etherscan", "blockscout"}, Help: "Where to read the network: Etherscan (needs --api-key) or Blockscout (no key; optimism and celo only)"},
+	{Name: "--source", Kind: "str", Default: "etherscan", Choices: []string{"etherscan", "blockscout"}, Help: "Where to read the network: Etherscan (needs --api-key) or Blockscout (optimism and celo; a free key is optional but far faster)"},
 	{Name: "--network", Kind: "str", Default: "ethereum", Help: "EVM network to crawl through Etherscan: ethereum, polygon, arbitrum, linea, celo; bsc, base, optimism and avalanche need a paid Etherscan plan; or a chain id"},
 	{Name: "--tokens", Kind: "list", Help: "Also follow ERC-20 transfers: 'all', or tokens by symbol (USDT USDC DAI WETH, BRZ BRLA BRL1; official contracts only) or contract address"},
 	{Name: "--internal", Kind: "flag", Help: "Also follow internal transfers (value moved by contracts)"},
