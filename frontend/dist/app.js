@@ -2447,11 +2447,14 @@ function setTheme(t) {
 }
 setTheme(store.get('theme', ''));
 $('themeBtn').onclick = () => setTheme({ '': 'dark', dark: 'light' }[store.get('theme', '')] || '');
+// Optimism and Celo can also be read from Blockscout, with no Etherscan key.
+const blockscoutOn = () => $('cChain').value === 'eth' && ['optimism', 'celo'].includes($('cNet').value) && $('cEvmSrc').value === 'blockscout';
+const crawlKey = () => ($('cChain').value === 'tron' ? $('cTronKey') : blockscoutOn() ? $('cBsKey') : $('cKey')).value.trim();
 function crawlArgs(dir) {
   const chain = $('cChain').value, A = [];
   const v = (id) => $(id).value.trim();
-  if (chain === 'eth') A.push('--api-key', v('cKey') ? '__KEY__' : 'YOUR_ETHERSCAN_KEY');
-  if (chain === 'tron' && v('cTronKey')) A.push('--api-key', '__KEY__');
+  if (chain === 'eth' && !blockscoutOn()) A.push('--api-key', v('cKey') ? '__KEY__' : 'YOUR_ETHERSCAN_KEY');
+  else if (crawlKey()) A.push('--api-key', '__KEY__');
   const resume = $('cResume').checked && lastRun && lastRun.chain === chain;
   // Continuing picks up every address the last run found but didn't expand,
   // and "Max addresses" counts new ones (the crawler's cap includes the old ones).
@@ -2466,6 +2469,7 @@ function crawlArgs(dir) {
   A.push('--rate-sleep', v('cSleep') || (chain === 'eth' ? '0.35' : chain === 'tron' ? (v('cTronKey') ? '0.15' : '0.4') : '0.5'));
   if (chain === 'eth') {
     if ($('cNet').value !== 'ethereum') A.push('--network', $('cNet').value);
+    if (blockscoutOn()) A.push('--source', 'blockscout');
     const t = v('cEvmTok').split(/[\s,]+/).filter(Boolean); if (t.length) A.push('--tokens', ...t);
     if ($('cInternal').checked) A.push('--internal');
   }
@@ -2494,13 +2498,16 @@ const shq = (s) => (/^[\w./:@=~-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''"
 function updateCmd() {
   const chain = $('cChain').value;
   $('cKeyRow').style.display = chain === 'eth' ? '' : 'none';
+  $('cEvmSrcL').style.display = ['optimism', 'celo'].includes($('cNet').value) ? '' : 'none';
+  for (const el of [$('cKeyL'), $('cRemember').parentNode]) el.style.display = blockscoutOn() ? 'none' : '';
+  $('cBsKeyL').style.display = blockscoutOn() ? '' : 'none';
   $('cTronRow').style.display = chain === 'tron' ? '' : 'none';
   $('cSrcRow').style.display = chain === 'btc' ? '' : 'none';
   $('cOwnRow').hidden = !(chain === 'btc' && $('cSrc').value === 'own');
   $('cAnalyzeRow').style.display = chain === 'btc' ? '' : 'none';
   $('cIdentRow').style.display = chain === 'btc' ? 'none' : '';
   $('cResumeRow').style.display = lastRun && lastRun.chain === chain ? '' : 'none';
-  const args = crawlArgs(null).map((a) => (a === '__KEY__' ? (chain === 'tron' ? '"$TRONGRID_KEY"' : '"$ETHERSCAN_KEY"') : shq(a)));
+  const args = crawlArgs(null).map((a) => (a === '__KEY__' ? (chain === 'tron' ? '"$TRONGRID_KEY"' : blockscoutOn() ? '"$BLOCKSCOUT_KEY"' : '"$ETHERSCAN_KEY"') : shq(a)));
   $('cCmd').textContent = 'graph-viewer ' + chain + ' ' + args.join(' ');
 }
 function openCrawler(chain, seed) {
@@ -2578,9 +2585,9 @@ async function runCrawler() {
     if (!pattern.test(seed)) { $('cSeed').focus(); toast(problem); return; }
   }
   for (const id of ['cStart', 'cAnchor']) if ($(id).value.trim() && !/^\d{4}-\d{2}-\d{2}$/.test($(id).value.trim())) { $(id).focus(); toast('Write dates as YYYY-MM-DD'); return; }
-  const key = chain === 'tron' ? $('cTronKey').value.trim() : $('cKey').value.trim();
-  if (chain === 'eth' && !key) { $('cKey').focus(); toast('The Ethereum crawler needs an Etherscan API key'); return; }
-  if (chain === 'eth') store.set('ethKey', $('cRemember').checked ? key : '');
+  const key = crawlKey();
+  if (chain === 'eth' && !key && !blockscoutOn()) { $('cKey').focus(); toast('The Ethereum crawler needs an Etherscan API key'); return; }
+  if (chain === 'eth' && !blockscoutOn()) store.set('ethKey', $('cRemember').checked ? key : '');
   if (chain === 'tron') store.set('tronKey', $('cTronRemember').checked ? key : '');
   store.set('evmNet', $('cNet').value);
   store.set('btcSrc', $('cSrc').value); store.set('btcOwn', $('cOwn').value.trim()); store.set('reuse', $('cReuse').value);

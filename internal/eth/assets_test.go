@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -186,5 +187,78 @@ func TestPaidNetwork(t *testing.T) {
 	err := Run(context.Background(), ConfigFrom(pa), crawl.Log{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}})
 	if err == nil || !strings.Contains(err.Error(), "paid plan") || calls != 1 {
 		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+}
+
+// With --source blockscout and a key, every call goes to the Blockscout
+// Pro API for the network, carrying the key; without one the public
+// explorer was rate limited to about 10 calls per 12 minutes.
+func TestBlockscoutKey(t *testing.T) {
+	const seed, a = "0x0000000000000000000000000000000000000001", "0x00000000000000000000000000000000000000aa"
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path+" "+r.URL.Query().Get("apikey"))
+		res := []any{}
+		end, _ := strconv.ParseInt(r.URL.Query().Get("endblock"), 10, 64) // explorers honour it: OP is past block 100M
+		if r.URL.Query().Get("action") == "txlist" && r.URL.Query().Get("address") == seed && end >= 161133395 {
+			res = append(res, map[string]any{"hash": "0xb10c5c0e7", "blockNumber": "161133395", "timeStamp": "1700000000", "from": seed, "to": a, "value": "1000000000000000000", "isError": "0", "methodId": "a9059cbb"})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"status": "1", "message": "OK", "result": res})
+	}))
+	defer srv.Close()
+	old := BlockscoutPro
+	BlockscoutPro = srv.URL + "/"
+	defer func() { BlockscoutPro = old }()
+	dir := t.TempDir()
+	pa, _ := crawl.Parse("t", []string{"--source", "blockscout", "--network", "optimism", "--api-key", "proapi_k", "--seed", seed, "--depth", "0", "--rate-sleep", "0", "--out", filepath.Join(dir, "e.csv"), "--nodes-out", filepath.Join(dir, "n.csv")}, Options)
+	if err := Run(context.Background(), ConfigFrom(pa), crawl.Log{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) == 0 {
+		t.Fatal("the Blockscout Pro API was never called")
+	}
+	for _, p := range paths {
+		if p != "/10/api proapi_k" && p != "/10/json-rpc proapi_k" {
+			t.Fatalf("call without the Pro API or the key: %q (all: %v)", p, paths)
+		}
+	}
+	if edges, _ := os.ReadFile(filepath.Join(dir, "e.csv")); !strings.Contains(string(edges), "0xb10c5c0e7") || !strings.Contains(string(edges), ",0xa9059cbb,") { // the same method id as Etherscan writes
+		t.Fatalf("edge missing:\n%s", edges)
+	}
+}
+
+// A key Blockscout refuses (HTTP 401) stops the crawl at once.
+func TestBlockscoutBadKey(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(401)
+		w.Write([]byte(`{"error":"Unauthorized"}`))
+	}))
+	defer srv.Close()
+	old := BlockscoutPro
+	BlockscoutPro = srv.URL + "/"
+	defer func() { BlockscoutPro = old }()
+	dir := t.TempDir()
+	pa, _ := crawl.Parse("t", []string{"--source", "blockscout", "--network", "celo", "--api-key", "bad", "--seed", "0x0000000000000000000000000000000000000001", "--rate-sleep", "0", "--out", filepath.Join(dir, "e.csv"), "--nodes-out", filepath.Join(dir, "n.csv")}, Options)
+	err := Run(context.Background(), ConfigFrom(pa), crawl.Log{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}})
+	if err == nil || !strings.Contains(err.Error(), "refused the API key") || calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+}
+
+// Keyless Blockscout allows about 10 calls per 12 minutes: the crawl starts
+// at that pace whatever --rate-sleep says, and says so, so it doesn't look hung.
+func TestBlockscoutKeylessPace(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) }))
+	defer srv.Close()
+	oldURL, oldPace := Blockscout["42220"], KeylessPace
+	Blockscout["42220"], KeylessPace = srv.URL+"/api", 0.001
+	defer func() { Blockscout["42220"], KeylessPace = oldURL, oldPace }()
+	dir, out := t.TempDir(), &bytes.Buffer{}
+	pa, _ := crawl.Parse("t", []string{"--source", "blockscout", "--network", "celo", "--seed", "0x0000000000000000000000000000000000000001", "--rate-sleep", "0", "--out", filepath.Join(dir, "e.csv"), "--nodes-out", filepath.Join(dir, "n.csv")}, Options)
+	Run(context.Background(), ConfigFrom(pa), crawl.Log{Out: out, Err: out})
+	if !strings.Contains(out.String(), "one call every 0.001 s") {
+		t.Fatalf("pace not raised to the keyless limit:\n%s", out)
 	}
 }

@@ -26,6 +26,22 @@ const day = crawl.DaySeconds
 // Tests point it at a local mock server.
 var APIBase = "https://api.etherscan.io/v2/api"
 
+// Blockscout serves the same calls as Etherscan, without a key, from one
+// explorer per network: OP, which Etherscan now serves only on a paid plan,
+// and Celo, which both serve free (to cross-check the two). It differs in
+// two ways, both handled in client: no chainid or apikey parameters, and
+// contract code comes from its JSON-RPC endpoint (it has no proxy module).
+// BlockscoutPro serves every Blockscout network to a free key from
+// dev.blockscout.com (5 calls a second); the public explorers below allow
+// about 10 calls per 12 minutes without one.
+var BlockscoutPro = "https://api.blockscout.com/"
+
+// KeylessPace is the least time between keyless Blockscout calls: the
+// public explorers allow about 10 calls per 12 minutes.
+var KeylessPace = 72.0
+
+var Blockscout = map[string]string{"10": "https://explorer.optimism.io/api", "42220": "https://celo.blockscout.com/api"}
+
 // Config holds the command-line options.
 type Config struct {
 	APIKey             string
@@ -51,6 +67,7 @@ type Config struct {
 	LabelCSV     string
 	// Beyond the Python crawler (see assets.go).
 	NetworkName  string // --network: name or chain id
+	Source       string // --source: etherscan or blockscout
 	TokensSpec   string // --tokens: "all", symbols or contracts
 	Internal     bool
 	LookupLabels bool
@@ -121,29 +138,47 @@ func tsOf(t Tx) int64 {
 }
 
 type client struct {
-	chainID string
-	http    *http.Client
-	key     string
-	pace    crawl.Pace
-	log     crawl.Log
-	ctx     context.Context
+	blockscout string // the network's Blockscout API, when it is the source
+	chainID    string
+	http       *http.Client
+	key        string
+	pace       crawl.Pace
+	log        crawl.Log
+	ctx        context.Context
 }
 
 // get asks Etherscan, retrying rate limits and failures (see crawl.Fetch).
 func (c *client) get(params url.Values) (map[string]any, error) {
-	params.Set("chainid", c.chainID)
-	params.Set("apikey", c.key)
-	body, status, err := crawl.Fetch(c.ctx, c.http, func() (*http.Request, error) {
-		return http.NewRequestWithContext(c.ctx, "GET", APIBase+"?"+params.Encode(), nil)
+	base := c.blockscout
+	if base == "" {
+		base = APIBase
+		params.Set("chainid", c.chainID)
+	}
+	if c.key != "" {
+		params.Set("apikey", c.key)
+	}
+	return c.fetch("GET", base+"?"+params.Encode(), "")
+}
+
+func (c *client) fetch(method, u, body string) (map[string]any, error) {
+	resp, status, err := crawl.Fetch(c.ctx, c.http, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(c.ctx, method, u, strings.NewReader(body))
+		if err == nil && body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		return req, err
 	}, crawl.EtherscanRateLimited, &c.pace, c.log)
 	if err != nil {
 		return nil, err
 	}
+	if status == 401 { // Blockscout's answer to a bad key: no retry can fix it
+		return nil, errors.New("blockscout refused the API key")
+	}
 	if status != 200 {
-		return nil, fmt.Errorf("%w: Etherscan answered HTTP %d", crawl.ErrFetchFailed, status)
+		return nil, fmt.Errorf("%w: the explorer answered HTTP %d", crawl.ErrFetchFailed, status)
 	}
 	var data map[string]any
-	if err := json.Unmarshal(body, &data); err != nil {
+	if err := json.Unmarshal(resp, &data); err != nil {
 		return nil, err
 	}
 	// These fail every call alike: stop the crawl, not one address.
@@ -163,7 +198,7 @@ func (c *client) get(params url.Values) (map[string]any, error) {
 // need a paid plan.
 var refusals = map[string]string{
 	"apikey":                      "etherscan refused the API key",
-	"freeapiaccessisnotsupported": "etherscan serves this network only on a paid plan (pago no Etherscan)",
+	"freeapiaccessisnotsupported": "etherscan serves this network only on a paid plan (pago no Etherscan); for optimism and celo use --source blockscout",
 	"unsupportedchainid":          "etherscan doesn't support this network",
 	"freeapilimitreached":         "etherscan's daily limit for free keys on this network is used up",
 }
@@ -171,7 +206,17 @@ var refusals = map[string]string{
 // code is the address's contract code, "0x" for a plain wallet. A failed
 // lookup is an error, never read as "a wallet".
 func (c *client) code(address string) (string, error) {
-	data, err := c.get(url.Values{"module": {"proxy"}, "action": {"eth_getCode"}, "address": {address}, "tag": {"latest"}})
+	var data map[string]any
+	var err error
+	if c.blockscout != "" {
+		rpc := c.blockscout + "/eth-rpc"
+		if c.key != "" { // the Pro API's JSON-RPC endpoint
+			rpc = strings.TrimSuffix(c.blockscout, "api") + "json-rpc?apikey=" + url.QueryEscape(c.key)
+		}
+		data, err = c.fetch("POST", rpc, `{"jsonrpc":"2.0","method":"eth_getCode","params":["`+address+`","latest"],"id":1}`)
+	} else {
+		data, err = c.get(url.Values{"module": {"proxy"}, "action": {"eth_getCode"}, "address": {address}, "tag": {"latest"}})
+	}
 	if err != nil {
 		return "", err
 	}
@@ -442,7 +487,11 @@ func edgeRow(t Tx, ts int64, dt, from, to, node string, recv, lo, hi pycsv.Value
 	if fn == nil {
 		fn = ""
 	}
-	vals := []pycsv.Value{t.val("hash"), t.val("blockNumber"), ts, dt, from, to, weiToEth(t), t.val("gasUsed"), t.val("isError"), t.val("methodId"), fn, node, recv, lo, hi, depth, inWindow, relation, isHub, hubReason}
+	method := t.val("methodId")
+	if m, ok := method.(string); ok && m != "" && !strings.HasPrefix(m, "0x") {
+		method = "0x" + m // Blockscout leaves the prefix out on token transfers
+	}
+	vals := []pycsv.Value{t.val("hash"), t.val("blockNumber"), ts, dt, from, to, weiToEth(t), t.val("gasUsed"), t.val("isError"), method, fn, node, recv, lo, hi, depth, inWindow, relation, isHub, hubReason}
 	for i, f := range edgeFields {
 		r.Set(f, vals[i])
 	}
@@ -723,6 +772,22 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	if cfg.Tokens, err = ParseTokens(cfg.TokensSpec, cfg.Net); err != nil {
 		return err
 	}
+	blockscout := Blockscout[cfg.Net.ID]
+	switch {
+	case cfg.Source != "blockscout":
+		blockscout = ""
+		if cfg.APIKey == "" {
+			return errors.New("--api-key is required with Etherscan (or use --source blockscout where it is offered)")
+		}
+	case blockscout == "":
+		return fmt.Errorf("blockscout isn't offered for %s: only optimism and celo", cfg.Net.Name)
+	case cfg.APIKey != "":
+		blockscout = BlockscoutPro + cfg.Net.ID + "/api"
+		log.Printf("[source] Blockscout Pro API with your key: %s", blockscout)
+	default:
+		cfg.RateSleep = max(cfg.RateSleep, KeylessPace)
+		log.Printf("[source] Blockscout without a key: %s, one call every %g s, so this is slow (a free key from dev.blockscout.com allows 5 a second)", blockscout, cfg.RateSleep)
+	}
 	if cfg.Net.ID != "1" || cfg.Tokens.on() || cfg.Internal {
 		what := []string{"network " + cfg.Net.Name + " (chain " + cfg.Net.ID + ")"}
 		if cfg.Tokens.All {
@@ -737,7 +802,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	}
 	k := &crawler{
 		cfg: cfg, log: log,
-		c:       &client{chainID: cfg.Net.ID, http: &http.Client{Timeout: 15 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, pace: crawl.Pace{Sleep: cfg.RateSleep, Floor: cfg.RateSleep, Max: 4}, log: log, ctx: ctx},
+		c:       &client{blockscout: blockscout, chainID: cfg.Net.ID, http: &http.Client{Timeout: 15 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, pace: crawl.Pace{Sleep: cfg.RateSleep, Floor: cfg.RateSleep, Max: 4}, log: log, ctx: ctx},
 		visited: map[string]bool{}, codeCache: map[string]string{}, hubCache: map[string]hubResult{},
 		inboundDone: map[string]bool{}, nodes: map[string]*Node{}, exclude: map[string]bool{},
 	}
@@ -948,7 +1013,7 @@ func (k *crawler) write() error {
 
 // Options describes the command-line flags, matching eth_crawler.py.
 var Options = []crawl.Opt{
-	{Name: "--api-key", Kind: "str", Required: true, Help: "Etherscan API key"},
+	{Name: "--api-key", Kind: "str", Help: "Etherscan API key; with --source blockscout, an optional free Blockscout key (dev.blockscout.com)"},
 	{Name: "--seed", Kind: "str", Help: "Seed ETH address (required for a fresh run)"},
 	{Name: "--depth", Kind: "int", Default: 3, Help: "Max hops outward from the depth-0 frontier"},
 	{Name: "--max-addresses", Kind: "int", Default: 150, Help: "Cap on total distinct addresses visited"},
@@ -968,7 +1033,8 @@ var Options = []crawl.Opt{
 	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level"},
 	{Name: "--reexpand-hubs", Kind: "flag"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
-	{Name: "--network", Kind: "str", Default: "ethereum", Help: "EVM network to crawl through Etherscan: ethereum, polygon, arbitrum, linea, celo; bsc, base, optimism and avalanche need a paid Etherscan plan; or a chain id"},
+	{Name: "--source", Kind: "str", Default: "etherscan", Choices: []string{"etherscan", "blockscout"}, Help: "Where to read the network: Etherscan (needs --api-key) or Blockscout (optimism and celo; a free key is optional but far faster)"},
+	{Name: "--network", Kind: "str", Default: "ethereum", Help: "EVM network to crawl through Etherscan: ethereum, polygon, arbitrum, linea, celo; bsc, base, optimism and avalanche need a paid Etherscan plan (optimism and celo also work keyless with --source blockscout); or a chain id"},
 	{Name: "--tokens", Kind: "list", Help: "Also follow ERC-20 transfers: 'all', or tokens by symbol (USDT USDC DAI WETH, BRZ BRLA BRL1; official contracts only) or contract address"},
 	{Name: "--internal", Kind: "flag", Help: "Also follow internal transfers (value moved by contracts)"},
 	{Name: "--identify-contracts", Kind: "flag", Help: "After the crawl, ask Etherscan for the verified name of every contract found and classify it as SWAP (router, DEX), BRIDGE (funds leave for another chain), MIXER, TOKEN or CONTRACT; adds contract_name and contract_kind to the nodes file"},
@@ -989,7 +1055,7 @@ func ConfigFrom(a crawl.Args) Config {
 		StartDate: a.Str("--start-date"), NoHubDetection: a.Flag("--no-hub-detection"), HubFanoutThreshold: a.Int("--hub-fanout-threshold"),
 		TerminalMode: a.Str("--terminal-mode"), ResumeFromNodes: a.Str("--resume-from-nodes"), ResumeFromEdges: a.Str("--resume-from-edges"), ResumeUnexpanded: a.Flag("--resume-unexpanded"),
 		ReexpandHubs: a.Flag("--reexpand-hubs"), LabelCSV: a.Str("--label-csv"),
-		NetworkName: a.Str("--network"), TokensSpec: strings.Join(a.List("--tokens"), ","), Internal: a.Flag("--internal"),
+		NetworkName: a.Str("--network"), Source: a.Str("--source"), TokensSpec: strings.Join(a.List("--tokens"), ","), Internal: a.Flag("--internal"),
 		LookupLabels: a.Flag("--lookup-labels"), LookupLimit: a.Int("--lookup-limit"), Identify: a.Flag("--identify-contracts"),
 	}
 }

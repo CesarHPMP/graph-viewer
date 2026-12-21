@@ -137,7 +137,7 @@ func (c *client) list(action, address string, extra url.Values) (all []Tx, trunc
 	for page := 1; page <= maxPages; page++ {
 		p := url.Values{
 			"module": {"account"}, "action": {action}, "address": {address},
-			"startblock": {"0"}, "endblock": {"99999999"},
+			"startblock": {"0"}, "endblock": {"999999999999"}, // OP and Arbitrum are past block 100,000,000
 			"page": {strconv.Itoa(page)}, "offset": {strconv.Itoa(pageSize)}, "sort": {"asc"},
 		}
 		for k, v := range extra {
