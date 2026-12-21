@@ -502,7 +502,9 @@ func taggedValues(es []audit.Entry) map[string]bool {
 }
 
 type facts struct {
-	start, end         *audit.Entry
+	start, end         *audit.Entry      // the first start; the last session's end, if it has one
+	sessions           [][2]*audit.Entry // each session's start and end (nil while open)
+	ref                map[string]string // entry hash -> its number, "S.N" when there are several sessions
 	requests, failures int
 	responses          int
 	bytes              float64
@@ -526,12 +528,15 @@ func gather(es []audit.Entry) facts {
 		f.steps[e.Kind]++
 		switch e.Kind {
 		case "start":
-			f.start = e
+			f.sessions = append(f.sessions, [2]*audit.Entry{e, nil})
+			f.start = cmp.Or(f.start, e)
 			if s, _ := e.Data["session"].(string); s == "viewer" {
 				f.viewer = true
 			}
 		case "end":
-			f.end = e
+			if n := len(f.sessions); n > 0 {
+				f.sessions[n-1][1] = e
+			}
 		case "request":
 			f.requests++
 			if u, err := url.Parse(str(e.Data["url"])); err == nil {
@@ -571,6 +576,20 @@ func gather(es []audit.Entry) facts {
 			f.outputs = append(f.outputs, *e)
 		case "file opened", "export", "file":
 			f.files = append(f.files, *e)
+		}
+	}
+	if n := len(f.sessions); n > 0 {
+		f.end = f.sessions[n-1][1]
+	}
+	f.ref = map[string]string{}
+	k := 0
+	for _, e := range es {
+		if e.Kind == "start" {
+			k++
+		}
+		f.ref[e.Hash] = strconv.Itoa(e.Seq)
+		if len(f.sessions) > 1 {
+			f.ref[e.Hash] = fmt.Sprintf("%d.%d", k, e.Seq)
 		}
 	}
 	return f
@@ -636,6 +655,9 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		if f.viewer {
 			kind = "Sessão de análise no visualizador de grafos"
 		}
+		if len(f.sessions) > 1 {
+			kind = fmt.Sprintf("%d sessões de análise no visualizador de grafos (abaixo)", len(f.sessions))
+		}
 		w(`<tr><th>Natureza do registro</th><td>%s</td></tr>
 <tr><th>Ferramenta</th><td>%s %s</td></tr>
 <tr><th>Computador / sistema</th><td>%s — %s</td></tr>
@@ -649,6 +671,14 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		w(`<tr><th>Observações</th><td>%s</td></tr>`, h(c.Notes))
 	}
 	w(`</table>`)
+	if len(f.sessions) > 1 {
+		w(`<p class="small">Sessões encadeadas pelo hash final de cada uma. As entradas do registro são citadas como S.N: sessão S, entrada N.</p>
+<table><tr><th>Sessão</th><th>Início</th><th>Fim</th><th>Computador</th><th>Versão</th></tr>`)
+		for i, x := range f.sessions {
+			w(`<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, i+1, h(fmtTime(x[0].Time)), h(endTime(x[1])), h(str(x[0].Data["host"])), h(str(x[0].Data["version"])))
+		}
+		w(`</table>`)
+	}
 
 	// 2. Resultado da verificação
 	status := `<span class="ok">ÍNTEGRO</span> — a cadeia de hashes confere e todos os arquivos correspondem aos hashes registrados.`
@@ -735,7 +765,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 			if sum == "" {
 				sum = "ausente: " + str(e.Data["missing"])
 			}
-			w(`<tr><td>%d</td><td>%s</td><td><code>%s</code></td><td>%s</td><td class="hash">%s</td></tr>`, e.Seq, h(kind), h(name), size(num(e.Data["bytes"])), h(sum))
+			w(`<tr><td>%d</td><td>%s</td><td><code>%s</code></td><td>%s</td><td class="hash">%s</td></tr>`, f.ref[e.Hash], h(kind), h(name), size(num(e.Data["bytes"])), h(sum))
 		}
 		w(`</table>`)
 	}
@@ -796,7 +826,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	// 7. Registro de eventos
 	w(`<h2>7. Registro de eventos</h2><table><tr><th>#</th><th>Data/hora (UTC)</th><th>Evento</th><th>Detalhes</th><th>Hash da entrada</th></tr>`)
 	for _, e := range es {
-		w(`<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, e.Seq, h(fmtTime(e.Time)), h(ptKind(e.Kind)), h(summary(e)), h(e.Hash[:min(16, len(e.Hash))])+"…")
+		w(`<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, f.ref[e.Hash], h(fmtTime(e.Time)), h(ptKind(e.Kind)), h(summary(e)), h(e.Hash[:min(16, len(e.Hash))])+"…")
 	}
 	w(`</table>`)
 
@@ -857,7 +887,7 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 			if e.Kind == "finding rejected" {
 				v = "Descartado"
 			}
-			w(`<tr><td>%s</td><td class="hash">%s</td><td><b>%s:</b> %s</td><td>%s</td><td>%d</td></tr>`, h(fmtTime(e.Time)), h(str(e.Data["entity"])), v, h(str(e.Data["finding"])), h(str(e.Data["basis"])), e.Seq)
+			w(`<tr><td>%s</td><td class="hash">%s</td><td><b>%s:</b> %s</td><td>%s</td><td>%s</td></tr>`, h(fmtTime(e.Time)), h(str(e.Data["entity"])), v, h(str(e.Data["finding"])), h(str(e.Data["basis"])), f.ref[e.Hash])
 		}
 		w(`</table>`)
 	}
@@ -883,10 +913,10 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 		name := h(str(e.Data["name"]))
 		if x, ok := withdrawn[e.Hash]; ok {
 			name = "<s>" + name + "</s>"
-			dir += fmt.Sprintf("; <b>retirada pelo examinador em %s</b> (entrada %d, hash <code>%s</code>), mantida aqui porque o registro não apaga o que foi gravado", h(fmtTime(x.Time)), x.Seq, h(x.Hash))
+			dir += fmt.Sprintf("; <b>retirada pelo examinador em %s</b> (entrada %s, hash <code>%s</code>), mantida aqui porque o registro não apaga o que foi gravado", h(fmtTime(x.Time)), f.ref[x.Hash], h(x.Hash))
 		}
 		w(`<h3>%s</h3><p class="small">Salva em %s (entrada %d do registro, hash <code>%s</code>); caminho %s.</p>
-`, name, h(fmtTime(str(e.Data["saved_at"]))), e.Seq, h(e.Hash), dir)
+`, name, h(fmtTime(str(e.Data["saved_at"]))), f.ref[e.Hash], h(e.Hash), dir)
 		if b, ok := e.Data["bottleneck"].(map[string]any); ok {
 			w(`<p class="small"><b>No máximo %s %s</b> percorreram o caminho inteiro: a ligação #%d não leva mais. É um limite superior, não o valor movimentado.</p>`,
 				strings.Replace(strconv.FormatFloat(num(b["amount"]), 'f', -1, 64), ".", ",", 1), h(str(b["unit"])), int(num(b["hop"])))
@@ -995,7 +1025,7 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 <table><tr><th>Data/hora</th><th>Entidade</th><th>Arquivo</th><th>SHA-256</th><th>Tamanho</th><th>Entrada</th></tr>`)
 			first = false
 		}
-		w(`<tr><td>%s</td><td class="hash">%s</td><td>%s</td><td class="hash">%s</td><td>%s</td><td>%d</td></tr>`, h(fmtTime(e.Time)), h(str(e.Data["entity"])), h(str(e.Data["name"])), h(str(e.Data["sha256"])), h(size(num(e.Data["bytes"]))), e.Seq)
+		w(`<tr><td>%s</td><td class="hash">%s</td><td>%s</td><td class="hash">%s</td><td>%s</td><td>%s</td></tr>`, h(fmtTime(e.Time)), h(str(e.Data["entity"])), h(str(e.Data["name"])), h(str(e.Data["sha256"])), h(size(num(e.Data["bytes"]))), f.ref[e.Hash])
 	}
 	if !first {
 		w(`</table>`)
@@ -1087,13 +1117,13 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 				switch {
 				// by hash; logs before 0.44 cite traces by name
 				case x.Kind == "trace saved" && (listed(e.Data["traces"], x.Hash) || listed(e.Data["traces"], str(x.Data["name"]))):
-					basis = append(basis, h(fmt.Sprintf("trilha “%s” (entrada %d, hash %s)", str(x.Data["name"]), x.Seq, x.Hash)))
+					basis = append(basis, h(fmt.Sprintf("trilha “%s” (entrada %s, hash %s)", str(x.Data["name"]), f.ref[x.Hash], x.Hash)))
 				case (x.Kind == "attachment" || strings.HasPrefix(x.Kind, "finding ")) && listed(e.Data["entities"], str(x.Data["entity"])):
 					what := "conclusão: " + str(x.Data["finding"])
 					if x.Kind == "attachment" {
 						what = "anexo " + str(x.Data["name"]) + ", SHA-256 " + str(x.Data["sha256"])
 					}
-					basis = append(basis, h(fmt.Sprintf("%s, %s (entrada %d, hash %s)", str(x.Data["entity"]), what, x.Seq, x.Hash)))
+					basis = append(basis, h(fmt.Sprintf("%s, %s (entrada %s, hash %s)", str(x.Data["entity"]), what, f.ref[x.Hash], x.Hash)))
 				}
 			}
 			if len(basis) > 0 {
@@ -1113,7 +1143,7 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 		victims, _ := conv.Data["victims"].([]any)
 		top, _ := conv.Data["top"].([]any)
 		w(`<h2>5-K. Convergência de vítimas</h2>
-<p class="small">Endereços que mais vítimas (%d sementes que o examinador marcou como vítimas) alcançam no grafo, seguindo as ligações em ordem de tempo (entrada %d do registro). <b>Conta caminhos, não valores</b>: um endereço alcançável a partir de uma vítima pode não ter recebido nenhum recurso dela.</p>`, len(victims), conv.Seq)
+<p class="small">Endereços que mais vítimas (%d sementes que o examinador marcou como vítimas) alcançam no grafo, seguindo as ligações em ordem de tempo (entrada %s do registro). <b>Conta caminhos, não valores</b>: um endereço alcançável a partir de uma vítima pode não ter recebido nenhum recurso dela.</p>`, len(victims), f.ref[conv.Hash])
 		if b, _ := conv.Data["services_left_out"].(bool); b {
 			w(`<p class="small">Concentradores e serviços conhecidos (exchanges, DeFi, mixers, pela biblioteca de etiquetas ou pelo OSINT) foram deixados de fora.</p>`)
 		}
@@ -1141,6 +1171,39 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 		if n := int(num(conv.Data["more"])); n > 0 {
 			w(`<p class="small">E mais %d endereços alcançados por 2 ou mais vítimas.</p>`, n)
 		}
+	}
+
+	// 5-L. Entities every time-ordered route between two ends passes through.
+	var routes []audit.Entry
+	for _, e := range es {
+		if e.Kind == "routes between" {
+			routes = append(routes, e)
+		}
+	}
+	if len(routes) > 0 {
+		w(`<h2>5-L. Pontos de passagem entre dois endereços</h2>
+<p class="small">Fato estrutural do grafo coletado, não do dinheiro: um endereço não expandido pela coleta pode abrir outro caminho.</p>`)
+	}
+	for _, e := range routes[max(0, len(routes)-20):] {
+		ch, ok := e.Data["chokepoints"].([]any)
+		var text string
+		switch {
+		case !ok:
+			text = "subgrafo grande demais para testar pontos de passagem (mais de 500 entidades)."
+		case len(ch) == 0:
+			text = "nenhuma entidade isolada está em todos os caminhos em ordem temporal encontrados."
+		default:
+			names := make([]string, len(ch))
+			for i, x := range ch {
+				names[i] = "<code>" + h(str(x)) + "</code>"
+			}
+			text = "todos os caminhos em ordem temporal encontrados no grafo coletado passam por " + strings.Join(names, ", ") + "."
+		}
+		w(`<p class="small">De <code>%s</code> até <code>%s</code> (entrada %s; %d entidades e %d ligações conectam os dois; %d ligações ocultas por filtros): %s</p>`,
+			h(str(e.Data["from"])), h(str(e.Data["to"])), f.ref[e.Hash], int(num(e.Data["entities"])), int(num(e.Data["links"])), int(num(e.Data["links_hidden_by_filters"])), text)
+	}
+	if len(routes) > 20 {
+		w(`<p class="small">E mais %d análises anteriores no registro (seção 7).</p>`, len(routes)-20)
 	}
 }
 
@@ -1187,7 +1250,7 @@ var kindsPT = map[string]string{
 	"export": "exportação", "attachment": "anexo", "view only": "somente leitura", "trace path": "caminho traçado",
 	"crawl started": "coleta iniciada", "crawl loaded": "coleta carregada", "labels applied": "rótulos aplicados",
 	"rows pasted": "linhas coladas", "undo": "desfazer", "copied to clipboard": "copiado",
-	"audit log verified": "registro verificado",
+	"audit log verified": "registro verificado", "routes between": "caminhos entre dois endereços", "trace withdrawn": "trilha retirada",
 }
 
 // shapeTable prints a saved trace's shape metrics, each with its formula.

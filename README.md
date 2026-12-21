@@ -28,6 +28,12 @@ account, nothing uploaded anywhere.
   total span, longest dwell, what is retained at the end and the median
   retention per hop; CoinJoin hops are dashed and left out of the median retention. Saved
   traces carry these numbers, with their formulas, into report 5-C.
+  **Every route** greys out all but what connects the two ends in time order
+  (an address reached only after its last link towards the end is left out),
+  and lists the chokepoints: entities every such route found in the crawled
+  graph passes through (each tested by searching again without it). A crawl
+  that didn't expand an address could open another route, and the report
+  (5-L) says so. Esc clears it.
 - **Value in BRL (PTAX)** on a traced path gives each USDT or USDC hop its
   value in reais: every transaction times the Banco Central's PTAX selling
   rate for its day in Brasília (the last bulletin before it on weekends and

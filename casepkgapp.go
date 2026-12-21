@@ -45,7 +45,7 @@ func runFolders(caseDir string) []string {
 			if strings.HasSuffix(d, audit.FileName) || filepath.Ext(d) != "" {
 				d = filepath.Dir(d)
 			}
-			if seen[d] || strings.HasPrefix(d, caseDir) {
+			if seen[d] || d == caseDir || strings.HasPrefix(d, caseDir+string(filepath.Separator)) {
 				return
 			}
 			seen[d] = true

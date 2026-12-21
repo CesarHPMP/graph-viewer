@@ -109,6 +109,37 @@
     check('a withdrawn trace is no longer offered', (await savedTraces()).length === mine.length - 1);
     delete runs[caseId()];
 
+    // A remembered view only waits for the first graph shown (restored tabs
+    // replace the first one); a failed import's file steps stay in this case.
+    const views = async (id) => ((await GV.app.CaseSteps(id, ['view only'])) || []).length;
+    const t0 = caseId(), v0 = await views(t0);
+    setViewOnly(true, false, true); await wait(100);
+    const early = await views(t0);
+    csv(`from,to\n${A('7')},${A('8')}\n`, 'after-view-only.csv'); await wait(300);
+    check('remembered view only logged with the first graph shown', early === v0 && t0 !== caseId() && (await views(caseId())) === 1, `${early - v0}`);
+    setViewOnly(false);
+    fileSteps.push(['file opened', { name: 'broken.csv' }]); fail(new Error('selftest: import failed'));
+    check('a failed import leaves no file step waiting', !fileSteps.length);
+
+    // Every route: only links in time order towards B (X is reached after its
+    // link to B; N's bypass is too late, so M is a chokepoint only in time);
+    // a same-day bank line counts; undated parallel routes are both kept.
+    csv('from,to,value_eth,timestamp,tx_hash\n'
+      + 'A,X,1,2024-01-10T00:00:00Z,h1\nX,B,1,2024-01-05T00:00:00Z,h2\nA,M,1,2024-01-01T00:00:00Z,h3\nM,B,1,2024-01-02T15:00:00Z,h4\n'
+      + 'A,N,1,2024-01-05T00:00:00Z,h5\nN,B,1,2024-01-03T00:00:00Z,h6\nM,D,1,2024-01-01T12:00:00Z,h7\nD,B,1,2024-01-01,h8\n', 'routes.csv'); await wait(300);
+    const lab = (set) => [...set].map(nodeLabel).sort().join();
+    let c = connects(key('A'), key('B'));
+    check('every route in time order', lab(c.nodes) === 'A,B,D,M', lab(c.nodes));
+    check('chokepoint made by time order', lab(chokepoints(key('A'), key('B'), c)) === 'M', lab(chokepoints(key('A'), key('B'), c)));
+    csv('from,to\nA,Y\nY,B\nA,Z\nZ,B\n', 'diamond.csv'); await wait(300);
+    c = connects(key('A'), key('B'));
+    check('parallel undated routes kept, no chokepoint', lab(c.nodes) === 'A,B,Y,Z' && !chokepoints(key('A'), key('B'), c).length, lab(c.nodes));
+    tracePath(key('A'), key('B')); await wait(200); $('pAll').click(); await wait(200);
+    check('routes view says it is on', flowSet?.to && /Esc clears it/.test($('pRoutes').textContent));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    check('routes view cleared by Esc', !flowSet && pathNodes);
+    clearPath();
+
     // Export lists every format with its description: it needs the wide dialog.
     $('exportBtn').click(); await wait(200);
     check('export dialog wide', rect($('dExport')).width >= 700, rect($('dExport')).width);

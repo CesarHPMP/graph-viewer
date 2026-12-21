@@ -81,7 +81,7 @@ type CrossCaseHit struct {
 
 // CrossCaseLookup returns, for each of addrs that a nodes CSV under an
 // indexed folder lists as other than a hub, the files that list it. Files
-// this graph came from (under skipDirs, the case log's folder, or with a
+// this graph came from (under skipDirs or the case logs' folder, or with a
 // SHA-256 in skipHashes) are this case, not another, so they are skipped.
 func (a *App) CrossCaseLookup(addrs, skipDirs, skipHashes []string) map[string][]CrossCaseHit {
 	skipDirs = append(skipDirs, caseDir(""))

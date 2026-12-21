@@ -151,23 +151,30 @@ func TestConfirmHop(t *testing.T) {
 func TestReportCaseChain(t *testing.T) {
 	dir := t.TempDir()
 	l1, _ := audit.Create(filepath.Join(dir, "s1"), nil, false)
-	l1.Add("start", map[string]any{"session": "viewer"})
+	l1.Add("start", map[string]any{"session": "viewer", "host": "pc-one"})
 	t1, _ := l1.Add("trace saved", map[string]any{"name": "Dup", "saved_at": "2026-12-20T10:00:00Z"})
 	t2, _ := l1.Add("trace saved", map[string]any{"name": "Dup", "saved_at": "2026-12-20T11:00:00Z"})
 	h1, _ := l1.Close(map[string]any{"status": "app closed"})
 	l2, _ := audit.Create(filepath.Join(dir, "s2"), nil, false)
-	l2.Add("start", map[string]any{"session": "viewer", "previous_segment": "s1", "previous_final_hash": h1, "previous_closed": true})
+	l2.Add("start", map[string]any{"session": "viewer", "host": "pc-two", "previous_segment": "s1", "previous_final_hash": h1, "previous_closed": true})
 	l2.Add("trace withdrawn", map[string]any{"trace": t1, "name": "Dup"})
 	l2.Add("quesito", map[string]any{"number": 1, "question": "Q", "answer": "A", "traces": []string{t2}})
-	l2.Close(nil)
-	page, r, err := Build(context.Background(), dir, Case{}, false, "test")
+	l2.Add("routes between", map[string]any{"from": "0xa", "to": "0xb", "entities": 4, "links": 3, "chokepoints": []string{"0xmid"}, "links_hidden_by_filters": 2})
+	page, r, err := Build(context.Background(), dir, Case{}, false, "test") // the second session is still open
 	if err != nil || !r.OK() || r.Entries != 8 {
 		t.Fatalf("chain: %v %+v, %d entries", err, r.Problems, r.Entries)
 	}
 	if strings.Count(page, "<s>Dup</s>") != 1 || !strings.Contains(page, "retirada pelo examinador") {
 		t.Error("the withdrawn trace must print once, struck")
 	}
-	if !strings.Contains(page, "hash "+t2+")") || strings.Contains(page, "hash "+t1+")") {
-		t.Error("the quesito must cite the trace it names by hash, and only that one")
+	if !strings.Contains(page, "(entrada 1.3, hash "+t2+")") || strings.Contains(page, "hash "+t1+")") {
+		t.Error("the quesito must cite the trace it names by session, entry and hash, and only that one")
+	}
+	if !strings.Contains(page, "(entrada 2.4; 4 entidades e 3 ligações conectam os dois; 2 ligações ocultas por filtros): todos os caminhos em ordem temporal encontrados no grafo coletado passam por <code>0xmid</code>") || !strings.Contains(page, "não expandido pela coleta") {
+		t.Error("chokepoints: want the structural wording and the caveat")
+	}
+	es, _ := audit.ReadEntries(filepath.Join(dir, "s1", audit.FileName))
+	if !strings.Contains(page, "<td>"+fmtTime(es[0].Time)+" — não encerrado</td>") || !strings.Contains(page, "pc-one") || !strings.Contains(page, "pc-two") {
+		t.Error("the header must give the first session's start, no end while open, and every session's computer")
 	}
 }

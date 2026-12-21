@@ -121,7 +121,7 @@ function parseFiles(files, label) {
     w.postMessage({ files: files.map((f) => ({ name: f.name, buf: f.buf.slice(0) })) });
   });
 }
-function fail(e) { console.error(e); busy(''); toast(e.message || String(e)); }
+function fail(e) { console.error(e); busy(''); toast(e.message || String(e)); logFileSteps(); } // files read before it failed: this case
 
 // ---------- building / merging ----------
 // Transactions already in the graph from s to t in this unit: how many times
@@ -190,7 +190,7 @@ function blocked(what) {
   toast(viewLocked ? 'View only: this session is locked against changes' : 'View only: switch to Editing to ' + (what || 'change the graph'));
   return true;
 }
-function setViewOnly(on, locked) {
+function setViewOnly(on, locked, later) {
   if (viewLocked && !on) return;
   const was = viewOnly;
   viewOnly = on; if (locked) viewLocked = true;
@@ -204,7 +204,7 @@ function setViewOnly(on, locked) {
   if (!locked) store.set('viewOnly', on ? '1' : '');
   if (on) { if (linkFrom) endLinkMode(); if ($('dCrawl').open && !proc) $('dCrawl').close(); }
   if (graph && selected && graph.hasNode(selected)) renderDetails(selected); else if (graph && selectedEdge && graph.hasEdge(selectedEdge)) renderEdgeDetails(selectedEdge);
-  if (was !== on && !locked) step('view only', { on });
+  if (was !== on && !locked) (later ? fileSteps.push(['view only', { on }]) : step('view only', { on }));
 }
 let restoring = ''; // the case-log kind while a saved graph is put back
 // Each step goes to the log of the case it belongs to: one tab is one case.
@@ -881,7 +881,7 @@ function applyFilters(again) {
   const sig = [...wallets.keys()].join() + walletOf.size;
   if (sig !== walletSig && again !== true) { walletSig = sig; groupParallel(); applyFilters(true); return; }
   if (selected && hiddenNodes.has(selected)) { selected = null; closeDetails(); }
-  if (flowSet) flowSet = graph.hasNode(flowSet.from) ? flowFrom(flowSet.from, flowSet.timed) : null; // follow the filters
+  if (flowSet) flowSet = graph.hasNode(flowSet.from) && !flowSet.to ? flowFrom(flowSet.from, flowSet.timed) : null; // follow the filters; Every route is pressed again
   setFocus(); stats(); filterChip(); renderFindings();
 }
 ['onlyNotes', 'hideLeaves', 'noFake', 'dFrom', 'dTo', 'bundleAuto', 'changes'].forEach((id) => $(id).addEventListener('change', applyFilters));
@@ -1274,7 +1274,7 @@ function bfs(a, b, dir) {
   return r.prev.has(b) ? pathTo(r, b) : null;
 }
 // Everything reachable from a, each with the link it was reached by.
-function reach(a, dir) {
+function reach(a, dir, skip) {
   // Forward search never takes a link dated before the money reached u.
   // An entity is visited again when money reaches it earlier, since that
   // can open links the first, later arrival could not take. Among parallel
@@ -1283,7 +1283,7 @@ function reach(a, dir) {
   for (let i = 0; i < q.length; i++) {
     const u = q[i];
     const go = (v, e, t = -Infinity) => {
-      if (hiddenNodes.has(v) || at.get(v) <= t) return;
+      if (hiddenNodes.has(v) || skip?.has(v) || at.get(v) <= t) return;
       prev.set(v, [u, e]); at.set(v, t); q.push(v);
     };
     const each = dir === 'out' ? graph.forEachOutEdge : graph.forEachEdge;
@@ -1384,15 +1384,16 @@ function tracePath(a, b) {
   pathNodes = new Set(nodes); pathEdges = new Set(edges.map((x) => x[0]).filter(Boolean)); pathEnds = [nodes[0], nodes[nodes.length - 1]];
   selected = null; selectedEdge = null; hovered = null; focusSet = null; labelSet = null;
   refresh(); renderPath(nodes, edges, how); fitNodes(nodes);
-  step('trace path', { from: nodeLabel(a), to: nodeLabel(b), direction: how, hops: nodes.length - 1, path: nodes.map(nodeLabel) });
+  step('trace path', { from: nodeLabel(a), to: nodeLabel(b), direction: how, hops: nodes.length - 1, path: nodes.map(nodeLabel), links_hidden_by_filters: linksHidden() });
 }
 // Focus mode: everything the money of k could have come from or gone to,
 // following links with the arrow; in time order, by Trace to's rules.
 function flowFrom(k, timed) {
   const start = wallets.get(k) || [k]; // a collapsed cluster starts from all its members
-  const nodes = new Set([k, ...start]), edges = new Set();
+  const nodes = new Set([k, ...start]), edges = new Set(), times = [];
   for (const out of [true, false]) {
     const at = new Map(start.map((m) => [m, out ? -Infinity : Infinity])), q = [...start];
+    times.push(at); // earliest arrival downstream, latest departure upstream
     for (let i = 0; i < q.length; i++) {
       const u = q[i];
       (out ? graph.forEachOutEdge : graph.forEachInEdge).call(graph, u, (e, x, s, t) => {
@@ -1406,14 +1407,54 @@ function flowFrom(k, timed) {
       });
     }
   }
-  return { from: k, timed, nodes, edges };
+  return { from: k, timed, nodes, edges, times };
+}
+// Only what connects a to b: every link that money which left a can take and
+// still go on to b, both in time order by Trace to's rules. An entity reached
+// from a only after its last link towards b is left out.
+function connects(a, b) {
+  const [fromA] = flowFrom(a, true).times, [, toB] = flowFrom(b, true).times;
+  const nodes = new Set(), edges = new Set();
+  for (const [u, t] of fromA) {
+    graph.forEachOutEdge(u, (e, x, s, v) => {
+      const m = toB.has(v) && linkShown(x) && !hiddenNodes.has(v) ? leave(x, t) : undefined;
+      if (m === undefined || m > toB.get(v)) return;
+      nodes.add(u).add(v).add(walletOf.get(u) || u).add(walletOf.get(v) || v); edges.add(e).add(x.pdup || e);
+    });
+  }
+  return { from: a, to: b, timed: true, nodes, edges };
+}
+// Chokepoints of that subgraph: entities without which b is no longer reached
+// from a in time order (Trace to searched again, skipping one). A collapsed
+// wallet counts as one. null when there are too many to test.
+function chokepoints(a, b, c) {
+  const ids = new Set([...c.nodes].map((k) => walletOf.get(k) || k));
+  ids.delete(walletOf.get(a) || a); ids.delete(walletOf.get(b) || b);
+  if (ids.size > 500) return null;
+  return [...ids].filter((x) => !reach(a, 'out', new Set([x, ...(wallets.get(x) || [])])).prev.has(b));
+}
+const linksHidden = () => graph.filterEdges((e, x) => !linkShown(x)).length;
+// The routes view on the Trace to panel: grey out what doesn't connect the
+// two ends, and list the chokepoints. Esc or Clear path ends it.
+function showRoutes(a, b) {
+  flowSet = connects(a, b); refresh();
+  const ch = chokepoints(a, b, flowSet), name = (k) => `<span title="${esc(nodeLabel(k))}">${esc(shorten(nodeLabel(k)))}</span>`;
+  step('routes between', { from: nodeLabel(a), to: nodeLabel(b), entities: flowSet.nodes.size, links: flowSet.edges.size,
+    chokepoints: ch ? ch.map(nodeLabel) : 'subgraph too big', links_hidden_by_filters: linksHidden() });
+  $('pRoutes').innerHTML = `<p class="small"><b>Showing only what connects ${name(a)} to ${name(b)}</b> in time order: ${fmt(flowSet.nodes.size)} entities, ${fmt(flowSet.edges.size)} links. Esc clears it.</p>`
+    + (!ch ? '<p class="small">Too many entities to test for chokepoints (over 500).</p>'
+      : ch.length ? `<p class="small">Every time-ordered route found in the crawled graph from ${name(a)} to ${name(b)} passes through:</p>`
+        + ch.map((k) => `<div class="row nw small" style="justify-content:space-between;align-items:center">${name(k)}${GV.native ? `<span><button class="btn sm" data-watch="${esc(k)}">Watch</button></span>` : ''}</div>`).join('')
+      : '<p class="small">No single entity lies on every route.</p>')
+    + '<p class="small">An address the crawl did not expand could open another route.</p>';
+  $('pRoutes').querySelectorAll('[data-watch]').forEach((w) => { w.onclick = () => toggleWatch(w.dataset.watch); });
 }
 function setFlow(k) {
   flowSet = k ? flowFrom(k, flowTimed) : null;
   if (flowSet) step('focus', { entity: nodeLabel(k), in_time_order: flowTimed, entities: flowSet.nodes.size });
   refresh();
 }
-function clearPath() { pathNodes = pathEdges = null; pathEnds = []; closeDetails(); setFocus(); }
+function clearPath() { pathNodes = pathEdges = null; pathEnds = []; if (flowSet?.to) flowSet = null; closeDetails(); setFocus(); }
 function fitNodes(list) {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const k of list) { const d = renderer.getNodeDisplayData(k); if (!d) continue; x0 = Math.min(x0, d.x); x1 = Math.max(x1, d.x); y0 = Math.min(y0, d.y); y1 = Math.max(y1, d.y); }
@@ -1424,6 +1465,7 @@ function fitNodes(list) {
 }
 function renderPath(nodes, edges, how) {
   const D = $('details'), hops = nodes.length - 1;
+  if (flowSet?.to) { flowSet = null; refresh(); } // its panel is redrawn
   pathLabels.clear();
   const notes = {
     forward: 'Money flows along every link.',
@@ -1468,11 +1510,14 @@ function renderPath(nodes, edges, how) {
     <ol class="path">${steps}</ol>
     <div id="pShapeBox" hidden>${shaped ? shapeSVG(shaped) : ''}</div>
     <div class="acts"><button class="btn sm" id="pCopy">Copy as text</button><button class="btn sm" id="pClear">Clear path</button>${shaped ? '<button class="btn sm" id="pShape" title="The trail as vectors: length is the most still on it, angle the time since the first hop">Shape</button>' : ''}${GV.native && edges.some(([e]) => e && isUSD(graph.getEdgeAttributes(e)))
-      ? '<button class="btn sm" id="pBRL" title="USDT and USDC hops in reais at the BCB PTAX rate of each transaction\'s day">Value in BRL (PTAX)</button>' : ''}</div>
+      ? '<button class="btn sm" id="pBRL" title="USDT and USDC hops in reais at the BCB PTAX rate of each transaction\'s day">Value in BRL (PTAX)</button>' : ''}${how !== 'mixed'
+      ? '<button class="btn sm" id="pAll" title="Every time-ordered route between the two ends, and the entities all of them pass through">Every route</button>' : ''}</div>
+    <div id="pRoutes"></div>
     <form class="quick" id="pSaveF"><input id="pName" placeholder="Name this trace, e.g. Victim to exchange" aria-label="Trace name"><button class="btn sm pri">Save trace</button></form>
     <p class="small" id="pSaved">Saved traces go into the case log and the chain-of-custody report.</p>`;
   D.classList.add('on'); D.scrollTop = 0;
   $('closeD').onclick = clearPath; $('pClear').onclick = clearPath;
+  if ($('pAll')) $('pAll').onclick = () => showRoutes(nodes[0], nodes[nodes.length - 1]); // where the money starts, either way
   if ($('pShape')) $('pShape').onclick = () => { $('pShapeBox').hidden = !$('pShapeBox').hidden; };
   if ($('pBRL')) $('pBRL').onclick = async () => { $('pBRL').disabled = true; await valueInBRL(edges); renderPath(nodes, edges, how); };
   $('pSaveF').onsubmit = (ev) => { ev.preventDefault(); saveTrace($('pName').value.trim(), nodes, edges, how); };
@@ -1852,6 +1897,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === '?') { e.preventDefault(); openHelp(); }
   else if (e.key === 'Escape') {
     if (pathFrom) endPathMode();
+    else if (flowSet?.to) { flowSet = null; $('pRoutes').textContent = ''; refresh(); }
     else if (pathNodes) clearPath();
     else if (linkFrom) endLinkMode();
     else if (flowSet) setFlow(null);
@@ -2779,7 +2825,8 @@ async function showCaseLog() {
 }
 
 $('viewBtn').onclick = () => setViewOnly(!viewOnly);
-if (store.get('viewOnly', '') === '1') setViewOnly(true);
+// Remembered: logged with the first graph shown, since restored tabs replace the first one.
+if (store.get('viewOnly', '') === '1') setViewOnly(true, false, true);
 
 // Launched with --view-only and/or a file: lock, then open the file. The app
 // has already read the file and logged its SHA-256.
