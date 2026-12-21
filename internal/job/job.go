@@ -117,7 +117,7 @@ func Prepare(prog, chain string, args []string) (*Job, error) {
 	} else if chain == "tron" {
 		j.tronCfg = tron.ConfigFrom(a)
 		c := j.tronCfg
-		j.Out, j.NodesOut, label = c.Out, c.NodesOut, c.LabelCSV
+		j.Out, j.NodesOut, label, rn, re = c.Out, c.NodesOut, c.LabelCSV, c.ResumeFromNodes, c.ResumeFromEdges
 		j.secrets = []string{c.APIKey}
 	} else {
 		j.btcCfg = btc.ConfigFrom(a)

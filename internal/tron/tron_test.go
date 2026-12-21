@@ -5,13 +5,17 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
@@ -98,11 +102,13 @@ func addr(n int) string {
 	return a
 }
 
-func TestCrawl(t *testing.T) {
+// testChain: S gets 100 USDT from F, sends 60 to A (TRX 5 too) and 40 to H,
+// which pays 60 addresses (a hub). A sends 60 on to B.
+func testChain() (xs []xfer, S, A, B, H string) {
 	S, F, A, B, H := addr(1), addr(2), addr(3), addr(4), addr(5)
 	day := int64(86400)
 	t0 := int64(1700000000)
-	xs := []xfer{
+	xs = []xfer{
 		{from: F, to: S, ts: t0, usdt: 100_000000},
 		{from: S, to: A, ts: t0 + day, usdt: 60_000000},
 		{from: S, to: A, ts: t0 + day + 60, trx: 5_000000},
@@ -114,6 +120,11 @@ func TestCrawl(t *testing.T) {
 	for i := 0; i < 60; i++ {
 		xs = append(xs, xfer{from: H, to: addr(100 + i), ts: t0 + 3*day, usdt: 1_000000})
 	}
+	return xs, S, A, B, H
+}
+
+func TestCrawl(t *testing.T) {
+	xs, S, A, B, H := testChain()
 	srv := mock(t, xs)
 	defer srv.Close()
 	old := APIBase
@@ -177,4 +188,77 @@ func readCSV(t *testing.T, p string) []map[string]string {
 		out = append(out, m)
 	}
 	return out
+}
+
+// Stopping at any API call and continuing gives the same CSVs as one run.
+func TestStopThenContinue(t *testing.T) {
+	xs, S, _, _, _ := testChain()
+	var calls atomic.Int64
+	stopAt, cancel := int64(0), context.CancelFunc(nil)
+	inner := mock(t, xs)
+	defer inner.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == stopAt {
+			cancel()
+		}
+		resp, err := http.Get(inner.URL + r.URL.RequestURI())
+		if err == nil {
+			defer resp.Body.Close()
+			io.Copy(w, resp.Body)
+		}
+	}))
+	defer srv.Close()
+	old := APIBase
+	APIBase = srv.URL
+	defer func() { APIBase = old }()
+	dir := t.TempDir()
+	run := func(ctx context.Context, name string, extra ...string) error {
+		a, err := crawl.Parse("t", append([]string{"--rate-sleep", "0", "--out", filepath.Join(dir, name+".csv"), "--nodes-out", filepath.Join(dir, name+"_n.csv")}, extra...), Options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Run(ctx, ConfigFrom(a), crawl.Log{Out: io.Discard, Err: io.Discard})
+	}
+	if err := run(context.Background(), "full", "--seed", S); err != nil {
+		t.Fatal(err)
+	}
+	want, wantNodes := sorted(t, dir, "full")
+	for stop := int64(1); ; stop++ {
+		part := fmt.Sprintf("part%d", stop)
+		ctx, c := context.WithCancel(context.Background())
+		cancel, stopAt = c, calls.Load()+stop
+		err := run(ctx, part, "--seed", S)
+		if err == nil {
+			t.Logf("checked stops at calls 1 to %d", stop-1)
+			break // finished before this call
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, part+".csv")); err != nil {
+			continue // stopped before anything was found
+		}
+		stopAt = 0
+		more := "more" + part
+		if err := run(context.Background(), more, "--resume-from-nodes", filepath.Join(dir, part+"_n.csv"), "--resume-from-edges", filepath.Join(dir, part+".csv")); err != nil {
+			t.Fatal(err)
+		}
+		if got, gotNodes := sorted(t, dir, more); got != want || gotNodes != wantNodes {
+			t.Fatalf("stop at call %d + continue differs from one run:\n%s\n---\n%s\n%s\n---\n%s", stop, got, want, gotNodes, wantNodes)
+		}
+	}
+}
+
+// sorted is a run's edge rows and node rows, each sorted, as text.
+func sorted(t *testing.T, dir, name string) (string, string) {
+	text := func(p string) string {
+		b, err := os.ReadFile(filepath.Join(dir, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		slices.Sort(lines)
+		return strings.Join(lines, "\n")
+	}
+	return text(name + ".csv"), text(name + "_n.csv")
 }

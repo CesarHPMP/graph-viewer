@@ -2314,10 +2314,11 @@ function crawlArgs(dir) {
   const v = (id) => $(id).value.trim();
   if (chain === 'eth') A.push('--api-key', v('cKey') ? '__KEY__' : 'YOUR_ETHERSCAN_KEY');
   if (chain === 'tron' && v('cTronKey')) A.push('--api-key', '__KEY__');
-  const resume = $('cResume').checked && lastRun && lastRun.chain === chain && chain !== 'tron';
+  const resume = $('cResume').checked && lastRun && lastRun.chain === chain;
   // Continuing picks up every address the last run found but didn't expand,
   // and "Max addresses" counts new ones (the crawler's cap includes the old ones).
-  if (resume) A.push('--resume-from-nodes', lastRun.nodes, '--resume-from-edges', lastRun.edges, '--resume-unexpanded');
+  if (resume) A.push('--resume-from-nodes', lastRun.nodes, '--resume-from-edges', lastRun.edges);
+  if (resume && chain !== 'tron') A.push('--resume-unexpanded'); // Tron always continues every unexpanded address
   else A.push('--seed', v('cSeed') || 'SEED_ADDRESS');
   const maxA = (+v('cMax') || 150) + (resume ? lastRun.count || 0 : 0);
   A.push('--depth', v('cDepth') || '3', '--max-addresses', String(maxA), '--window-days', v('cWin') || '270', '--direction', $('cDir').value);
@@ -2360,7 +2361,7 @@ function updateCmd() {
   $('cOwnRow').hidden = !(chain === 'btc' && $('cSrc').value === 'own');
   $('cAnalyzeRow').style.display = chain === 'btc' ? '' : 'none';
   $('cIdentRow').style.display = chain === 'btc' ? 'none' : '';
-  $('cResumeRow').style.display = lastRun && lastRun.chain === chain && chain !== 'tron' ? '' : 'none';
+  $('cResumeRow').style.display = lastRun && lastRun.chain === chain ? '' : 'none';
   const args = crawlArgs(null).map((a) => (a === '__KEY__' ? (chain === 'tron' ? '"$TRONGRID_KEY"' : '"$ETHERSCAN_KEY"') : shq(a)));
   $('cCmd').textContent = 'graph-viewer ' + chain + ' ' + args.join(' ');
 }
@@ -2419,7 +2420,7 @@ if (GV.native) {
 }
 async function runCrawler() {
   const chain = $('cChain').value;
-  const resume = $('cResume').checked && lastRun && lastRun.chain === chain && chain !== 'tron';
+  const resume = $('cResume').checked && lastRun && lastRun.chain === chain;
   const seed = $('cSeed').value.trim();
   if (!seed && !resume) { $('cSeed').focus(); toast('Enter a seed address or transaction'); return; }
   if (chain === 'btc' && $('cSrc').value === 'own' && !$('cOwn').value.trim()) { $('cOwn').focus(); toast("Enter your server's address"); return; }

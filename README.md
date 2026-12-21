@@ -312,7 +312,10 @@ transfers inside each address's window are listed. An address with more than
 `--max-pages` pages of 200 transfers in its window (an exchange, say) is
 treated as a hub. Token approvals are skipped, and failed TRX transfers are
 listed but not followed. Its CSVs use the same columns as the extended
-Ethereum crawl. Continuing a stopped run isn't supported for Tron yet.
+Ethereum crawl. A stopped or capped run can be continued with
+`--resume-from-nodes` and `--resume-from-edges`: every address it found but
+didn't expand is expanded, and the address it stopped in is read again from
+its first page.
 
 TronGrid allows very few calls without a key, and the crawler slows down
 whenever it's refused. A free key from [trongrid.io](https://www.trongrid.io)

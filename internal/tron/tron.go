@@ -65,13 +65,15 @@ type Config struct {
 	LookupLabels       bool
 	Identify           bool
 	LookupLimit        int
+	ResumeFromNodes    string
+	ResumeFromEdges    string
 	Transport          http.RoundTripper
 }
 
 // Options are the command-line flags.
 var Options = []crawl.Opt{
 	{Name: "--api-key", Kind: "str", Help: "TronGrid API key (optional; without one TronGrid allows few requests per second)"},
-	{Name: "--seed", Kind: "str", Required: true, Help: "Seed Tron address (T…)"},
+	{Name: "--seed", Kind: "str", Help: "Seed Tron address (T…; required for a fresh run)"},
 	{Name: "--depth", Kind: "int", Default: 3, Help: "Max hops outward from the seed"},
 	{Name: "--max-addresses", Kind: "int", Default: 150, Help: "Cap on total distinct addresses visited"},
 	{Name: "--rate-sleep", Kind: "float", Default: 0.4, Help: "Seconds between API calls"},
@@ -90,6 +92,8 @@ var Options = []crawl.Opt{
 	{Name: "--identify-contracts", Kind: "flag", Help: "After the crawl, ask TronGrid which addresses are contracts and their names, and classify them as SWAP, BRIDGE, MIXER, TOKEN or CONTRACT (up to 300 addresses; adds is_contract, contract_name and contract_kind)"},
 	{Name: "--lookup-labels", Kind: "flag", Help: "After the crawl, look the addresses up in CryptoLabel's free database of known owners (exchanges, services…). This sends the addresses to cryptolabel.io; 1,000 lookups a day without a key (GV_CRYPTOLABEL_KEY)"},
 	{Name: "--lookup-limit", Kind: "int", Default: 200, Help: "Most addresses to look up with --lookup-labels"},
+	{Name: "--resume-from-nodes", Kind: "str", Help: "Continue a stopped or capped run: its nodes CSV. Every address it found but didn't expand is expanded"},
+	{Name: "--resume-from-edges", Kind: "str", Help: "Continue a stopped or capped run: its edges CSV"},
 	{Name: "--audit", Kind: "str", Help: "Folder for a forensic audit log: a hash-chained record of every step and API call, the raw responses, and SHA-256 of every input and output file"},
 	{Name: "--no-evidence", Kind: "flag", Help: "With --audit, record the hash of each API response but don't keep the response itself"},
 	{Name: "--ots", Kind: "flag", Help: "With --audit, anchor the log's final hash in Bitcoin with OpenTimestamps"},
@@ -105,6 +109,7 @@ func ConfigFrom(a crawl.Args) Config {
 		StartDate: a.Str("--start-date"), HubFanoutThreshold: a.Int("--hub-fanout-threshold"), MaxPages: a.Int("--max-pages"),
 		Tokens: a.List("--tokens"), NoTRX: a.Flag("--no-trx"), LabelCSV: a.Str("--label-csv"),
 		LookupLabels: a.Flag("--lookup-labels"), LookupLimit: a.Int("--lookup-limit"), Identify: a.Flag("--identify-contracts"),
+		ResumeFromNodes: a.Str("--resume-from-nodes"), ResumeFromEdges: a.Str("--resume-from-edges"),
 	}
 }
 
@@ -385,6 +390,7 @@ type crawler struct {
 	entities  map[string]labels.Entity
 	named     map[string][2]string // contract address -> name, kind
 	idDone    map[string]bool      // addresses asked about
+	current   string               // address being expanded, kept as unfinished if the run stops
 }
 
 type fetched struct {
@@ -568,15 +574,10 @@ type item struct {
 }
 
 func (k *crawler) run() error {
-	seed := k.cfg.Seed
-	k.log.Printf("[seed] fetching transfers for %s ...", seed)
-	recv, source, err := k.seedReceivedAt(seed)
+	queue, err := k.start()
 	if err != nil {
 		return err
 	}
-	k.log.Printf("[anchor] seed received_at = %s  (%s)\n", crawl.ISO(recv), source)
-	k.record(seed, "SEED", 0, recv, "", nil, nil)
-	queue := []item{{seed, 0, recv}}
 	for len(queue) > 0 && len(k.visited) < k.cfg.MaxAddresses {
 		q := queue[0]
 		queue = queue[1:]
@@ -584,7 +585,23 @@ func (k *crawler) run() error {
 			continue
 		}
 		k.visited[q.addr] = true
+		k.current = q.addr
 		lo, hi := k.window(q.recv)
+		// Continuing: an address found after the cap, or whose lookup failed,
+		// hasn't had its hub check yet.
+		if n := k.nodes[q.addr]; q.depth > 0 && (n.role == "FETCH_FAILED" || strings.HasPrefix(n.hubReason, "not checked")) {
+			isHub, reason, ds, dr, err := k.hub(q.addr, lo, hi)
+			if errors.Is(err, crawl.ErrFetchFailed) {
+				k.fetchFailed(q.addr, q.depth, q.recv, err)
+				continue
+			} else if err != nil {
+				return err
+			}
+			n.role, n.hubReason, n.senders, n.recipients = map[bool]string{true: "HUB_TERMINAL", false: "PATH"}[isHub], reason, ds, dr
+			if isHub {
+				continue
+			}
+		}
 		k.log.Printf("[depth %d] %s  received_at=%s  window=[%s .. %s]  (%d/%d visited)", q.depth, q.addr, crawl.ISO(q.recv), crawl.ISO(lo), crawl.ISO(hi), len(k.visited), k.cfg.MaxAddresses)
 		list, capped, err := k.history(q.addr, lo, hi)
 		if errors.Is(err, crawl.ErrFetchFailed) && q.depth > 0 {
@@ -646,9 +663,60 @@ func (k *crawler) run() error {
 	return nil
 }
 
+// start returns the first addresses to expand: the seed, or every address a
+// previous run found but didn't expand.
+func (k *crawler) start() ([]item, error) {
+	if k.cfg.ResumeFromNodes != "" {
+		return k.loadResume()
+	}
+	seed := k.cfg.Seed
+	k.log.Printf("[seed] fetching transfers for %s ...", seed)
+	recv, source, err := k.seedReceivedAt(seed)
+	if err != nil {
+		return nil, err
+	}
+	k.log.Printf("[anchor] seed received_at = %s  (%s)\n", crawl.ISO(recv), source)
+	k.record(seed, "SEED", 0, recv, "", nil, nil)
+	return []item{{seed, 0, recv}}, nil
+}
+
+// loadResume reads a previous run's CSVs. The address it was expanding when
+// it stopped is expanded again from its first page.
+func (k *crawler) loadResume() ([]item, error) {
+	_, nrows, err := pycsv.ReadFile(k.cfg.ResumeFromNodes)
+	if err != nil {
+		return nil, err
+	}
+	_, erows, err := pycsv.ReadFile(k.cfg.ResumeFromEdges)
+	if err != nil {
+		return nil, err
+	}
+	unfinished := crawl.ReadUnfinished(k.cfg.ResumeFromNodes)
+	for _, r := range erows {
+		if a := r.String("node_address"); a != unfinished {
+			r.Set("in_window", r.String("in_window") == "True")
+			k.rows = append(k.rows, r)
+			k.visited[a] = true
+		}
+	}
+	var queue []item
+	for _, r := range nrows {
+		depth, _ := strconv.ParseInt(r.String("min_depth_seen"), 10, 64)
+		recv, _ := strconv.ParseInt(r.String("received_at"), 10, 64)
+		n := &node{r.String("address"), r.String("role"), depth, recv, r.String("hub_reason"), r.Get("distinct_senders"), r.Get("distinct_recipients")}
+		k.nodes[n.addr] = n
+		k.order = append(k.order, n.addr)
+		if !k.visited[n.addr] && n.role != "HUB_TERMINAL" {
+			queue = append(queue, item{n.addr, depth, recv})
+		}
+	}
+	k.log.Printf("[resume] %d addresses already expanded, %d to go", len(k.visited), len(queue))
+	return queue, nil
+}
+
 // Run crawls and writes the two CSVs.
 func Run(ctx context.Context, cfg Config, log crawl.Log) error {
-	if !Valid(cfg.Seed) {
+	if cfg.ResumeFromNodes == "" && !Valid(cfg.Seed) {
 		return fmt.Errorf("--seed %q is not a valid Tron address (T… with 34 characters)", cfg.Seed)
 	}
 	if cfg.MaxPages < 1 {
@@ -697,6 +765,8 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	}
 	if stopped {
 		log.Errorf("\n[!] Stopped -- saving partial results ...")
+	} else {
+		k.current = ""
 	}
 	if len(k.rows) == 0 {
 		log.Printf("No transfers found anywhere in the crawl. Nothing to write.")
@@ -784,6 +854,9 @@ func (k *crawler) write() error {
 		}
 	}
 	if err := pycsv.WriteFile(k.cfg.NodesOut, nf, nrows); err != nil {
+		return err
+	}
+	if err := crawl.WriteUnfinished(k.cfg.NodesOut, k.current); err != nil {
 		return err
 	}
 	inWin := 0
