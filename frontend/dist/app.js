@@ -1848,6 +1848,7 @@ addEventListener('keydown', (e) => {
     else if (pathNodes) clearPath();
     else if (linkFrom) endLinkMode();
     else if (flowSet) setFlow(null);
+    else if (findSet) { $('fDim').checked = false; findSet = null; refresh(); }
     else { selected = null; selectedEdge = null; closeDetails(); setFocus(); }
   }
   else if (e.key === 'Delete' && selectedEdge) deleteEdge(selectedEdge);
@@ -2038,6 +2039,11 @@ addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; document.bo
 // ---------- rail: one side panel at a time ----------
 // An icon opens its panel, the same icon or Ctrl+B folds it.
 function showPanel(p) {
+  if (railOn === 'findings') { // leaving Findings: don't keep the graph greyed out with no visible cause
+    $('fDim').checked = false;
+    findSet = null;
+    refresh();
+  }
   railOn = p === railOn ? '' : p;
   if (railOn) railLast = railOn;
   $('side').hidden = !railOn;
@@ -2069,7 +2075,8 @@ function openCmd() { $('cmdQ').value = ''; drawCmd(); $('dCmd').showModal(); }
 function drawCmd() {
   const q = $('cmdQ').value.trim().toLowerCase();
   const btns = [...document.querySelectorAll('header .pop button, #rail button, .tools button, #side>[data-p] .col button, #side>[data-p]>button')]
-    .filter((b) => !b.disabled && !b.closest('[hidden]') && cmdName(b).toLowerCase().includes(q));
+    .filter((b) => !b.disabled && !b.closest('[hidden]') && cmdName(b).toLowerCase().includes(q))
+    .filter((b, i, all) => all.findIndex((x) => cmdName(x) === cmdName(b)) === i); // the same action from two places once
   const ents = q && graph ? findEntities(q).slice(0, 8) : [];
   cmdItems = [...btns.map((b) => [cmdName(b), () => b.click(), '']),
     ...ents.map((k) => [nodeLabel(k), () => select(k, true), fmt(graph.degree(k)) + ' links'])];
@@ -2106,6 +2113,7 @@ function renderFindings() {
   const all = graph ? findings() : [], src = $('fSrc').value, q = $('fText').value.trim().toLowerCase();
   const counts = new Map();
   all.forEach((f) => f.flags.forEach((x) => counts.set(x, (counts.get(x) || 0) + 1)));
+  if (!counts.has(findFlag)) findFlag = '';
   $('fChips').innerHTML = [...counts].sort((x, y) => y[1] - x[1])
     .map(([f, n]) => `<button class="btn sm${f === findFlag ? ' pri' : ''}" data-f="${esc(f)}" aria-pressed="${f === findFlag}">${esc(f)} · ${fmt(n)}</button>`).join('');
   $('fSrc').innerHTML = '<option value="">All sources</option>'
@@ -2115,7 +2123,7 @@ function renderFindings() {
   findSet = $('fDim').checked ? new Set(shown.map((f) => f.k)) : null;
   $('fList').innerHTML = !all.length ? '<p class="small">No OSINT results yet: run OSINT from ⋯ or on an entity.</p>'
     : shown.slice(0, 300).map((f) => `<button class="nb" data-k="${esc(f.k)}"><span class="dot" style="background:${f.a.color}"></span>`
-      + `<span class="l">${esc(f.a.d.notes || f.a.d.label)}</span><span class="e">${esc(f.flags.join(' ') || 'lookup failed')}</span></button>`).join('')
+      + `<span class="l">${esc(f.a.d.label)}</span><span class="e">${esc(f.flags.join(' ') || 'lookup failed')}</span></button>`).join('')
       + (shown.length > 300 ? `<p class="small">and ${fmt(shown.length - 300)} more</p>` : '') + (shown.length ? '' : '<p class="small">None match</p>');
 }
 $('fChips').onclick = (e) => { const b = e.target.closest('[data-f]'); if (!b) return; findFlag = findFlag === b.dataset.f ? '' : b.dataset.f; renderFindings(); refresh(); };
