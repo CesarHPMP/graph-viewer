@@ -76,8 +76,8 @@ func (a *App) LogStep(kind string, data map[string]any) (string, error) {
 // entry's data, or nil if no file was picked.
 // Files over 500 MB are refused: they are read whole into memory.
 func (a *App) AttachEvidence(entity string) (map[string]any, error) {
-	if a.viewOnly {
-		return nil, errors.New("view-only session")
+	if err := a.writable(); err != nil {
+		return nil, err
 	}
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Attach evidence to " + entity})
 	if err != nil || path == "" {
@@ -128,6 +128,9 @@ func (a *App) VerifyLog(path string, online bool) (audit.Report, error) {
 // StampLog timestamps a log's latest entry with OpenTimestamps and/or an
 // RFC 3161 authority (a URL, or "freetsa").
 func (a *App) StampLog(path string, ots bool, tsaURL string) (audit.StampResult, error) {
+	if err := a.writable(); err != nil {
+		return audit.StampResult{}, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	return audit.Stamp(ctx, path, audit.StampOptions{OTS: ots, TSA: job.TSAConfig(tsaURL)})

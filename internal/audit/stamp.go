@@ -257,9 +257,9 @@ func checkTSR(p string, pc *ProofCheck) {
 	pc.Authority = info.TSA
 	pc.Status = "signed by the authority at " + info.Time.Format(time.RFC3339)
 	if info.ICPBrasil {
-		pc.Details = append(pc.Details, "issued under ICP-Brasil")
+		pc.Details = append(pc.Details, "claims ICP-Brasil (chain not checked)")
 	} else {
-		pc.Details = append(pc.Details, "not issued under ICP-Brasil")
+		pc.Details = append(pc.Details, "no ICP-Brasil certificate")
 	}
 	pc.Details = append(pc.Details, "signature checked with the certificate in the timestamp; confirm the authority's chain with: openssl ts -verify -in "+filepath.Base(p)+" -digest "+pc.Hash+" -CAfile <chain>.pem")
 }

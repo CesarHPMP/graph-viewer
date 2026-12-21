@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -77,6 +76,9 @@ func (a *App) TagsMatch(values []string) (map[string][]tags.Tag, error) {
 // TagsUpdate downloads GraphSense's public packs, pinned to its latest
 // commit, and records the download in the case log.
 func (a *App) TagsUpdate() (TagsInfo, error) {
+	if err := a.writable(); err != nil {
+		return TagsInfo{}, err
+	}
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -98,6 +100,9 @@ func (a *App) TagsUpdate() (TagsInfo, error) {
 
 // TagsImport adds a TagPack someone gave you to the library.
 func (a *App) TagsImport(name, content string) (tags.Pack, error) {
+	if err := a.writable(); err != nil {
+		return tags.Pack{}, err
+	}
 	path, p, err := tags.Import(tags.DefaultDir(), name, []byte(content))
 	if err != nil {
 		return tags.Pack{}, err
@@ -118,8 +123,8 @@ type TagsWritten struct {
 
 // TagsWrite saves the examiner's own tags as a TagPack in the library.
 func (a *App) TagsWrite(h tags.Header, ts []tags.NewTag) (TagsWritten, error) {
-	if a.viewOnly {
-		return TagsWritten{}, errors.New("view-only session")
+	if err := a.writable(); err != nil {
+		return TagsWritten{}, err
 	}
 	path, sum, err := tags.Write(tags.DefaultDir(), h, ts, time.Now())
 	if err != nil {

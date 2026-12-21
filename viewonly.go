@@ -36,6 +36,15 @@ type StartupOptions struct {
 	Error   string          `json:"error"`
 }
 
+// writable refuses changes in a locked view-only session. The page hides
+// what would change the case; this guards every bound method that would.
+func (a *App) writable() error {
+	if a.viewOnly {
+		return errors.New("view-only session: nothing can be changed")
+	}
+	return nil
+}
+
 // parseLaunchArgs reads --view-only and an optional file path.
 func parseLaunchArgs(args []string) (viewOnly bool, file string, err error) {
 	for _, a := range args {
@@ -77,7 +86,11 @@ func (a *App) StartupOptions() StartupOptions {
 	}
 	o := StartupOptions{ViewOnly: a.viewOnly, Package: pkg}
 	if a.viewOnly {
-		a.LogStep("view only", map[string]any{"on": true, "locked": true, "reason": "started with --view-only"})
+		reason := "started with --view-only"
+		if pkg != nil {
+			reason = "opened a case package"
+		}
+		a.LogStep("view only", map[string]any{"on": true, "locked": true, "reason": reason})
 	}
 	if a.startFile == "" {
 		return o

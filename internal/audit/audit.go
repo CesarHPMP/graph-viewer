@@ -16,6 +16,7 @@ package audit
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -59,6 +60,7 @@ type Log struct {
 	seq      int
 	secrets  []string
 	evidence bool
+	lost     error // the first entry that could not be written
 }
 
 // Create starts a new audit log in dir (which is created if needed). Any
@@ -109,7 +111,11 @@ func (l *Log) redact(s string) string {
 func (l *Log) Add(kind string, data map[string]any) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.add(kind, data)
+	h, err := l.add(kind, data)
+	if err != nil && l.f != nil && l.lost == nil {
+		l.lost = fmt.Errorf("audit log: a %s entry could not be written: %w", kind, err)
+	}
+	return h, err
 }
 
 func (l *Log) add(kind string, data map[string]any) (string, error) {
@@ -164,7 +170,8 @@ func (l *Log) Close(data map[string]any) (string, error) {
 		err = cerr
 	}
 	l.f = nil
-	return h, err
+	// Entries lost on the way (a full disk, say) make the whole log fail.
+	return h, cmp.Or(l.lost, err)
 }
 
 // Writer returns an io.Writer that records every complete line written to it
@@ -187,7 +194,9 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		w.l.Add(w.kind, map[string]any{"text": string(w.buf[:i])})
+		if _, err := w.l.Add(w.kind, map[string]any{"text": string(w.buf[:i])}); err != nil {
+			return 0, err
+		}
 		w.buf = w.buf[i+1:]
 	}
 	return w.next.Write(p)
@@ -224,7 +233,11 @@ type transport struct {
 }
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	id, _ := t.l.Add("request", map[string]any{"method": req.Method, "url": req.URL.String()})
+	// A request the log can't record is not made: its answer could not be shown as evidence.
+	id, err := t.l.Add("request", map[string]any{"method": req.Method, "url": req.URL.String()})
+	if err != nil {
+		return nil, err
+	}
 	resp, err := t.next.RoundTrip(req)
 	if err != nil {
 		t.l.Add("response", map[string]any{"request": id, "error": err.Error()})
@@ -255,7 +268,9 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			d["evidence"] = rel
 		}
 	}
-	t.l.Add("response", d)
+	if _, err := t.l.Add("response", d); err != nil {
+		return nil, err
+	}
 	if rerr != nil {
 		return nil, rerr
 	}
@@ -478,7 +493,7 @@ func Verify(dir string) (Report, error) {
 				r.Notes = append(r.Notes, fmt.Sprintf("line %d: %s file %s is no longer there (%v)", line, e.Kind, path, err))
 			case got != want:
 				if e.Kind == "output" {
-					bad("output file %s was changed since the run (SHA-256 now %s, recorded %s)", path, got[:12], want[:12])
+					bad("output file %s was changed since the run (SHA-256 now %s, recorded %s)", path, got[:12], crawl.Short(want))
 				} else {
 					r.Notes = append(r.Notes, fmt.Sprintf("line %d: %s file %s has changed since the run (it may have been reused)", line, e.Kind, path))
 				}

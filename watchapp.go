@@ -17,6 +17,9 @@ func (a *App) WatchList() (*watch.Store, error) { return watch.Load(watch.Defaul
 
 // WatchAdd starts watching an address.
 func (a *App) WatchAdd(addr, note string) (*watch.Store, error) {
+	if err := a.writable(); err != nil {
+		return nil, err
+	}
 	s, err := watch.Load(watch.DefaultPath())
 	if err != nil {
 		return nil, err
@@ -34,6 +37,9 @@ func (a *App) WatchAdd(addr, note string) (*watch.Store, error) {
 
 // WatchRemove stops watching an address.
 func (a *App) WatchRemove(addr string) (*watch.Store, error) {
+	if err := a.writable(); err != nil {
+		return nil, err
+	}
 	s, err := watch.Load(watch.DefaultPath())
 	if err != nil {
 		return nil, err
@@ -49,6 +55,9 @@ func (a *App) WatchRemove(addr string) (*watch.Store, error) {
 
 // WatchNotify saves where alerts go.
 func (a *App) WatchNotify(n watch.Notify) error {
+	if err := a.writable(); err != nil {
+		return err
+	}
 	s, err := watch.Load(watch.DefaultPath())
 	if err != nil {
 		return err

@@ -84,6 +84,9 @@ func (a *App) ReadTextFile(path string) (string, error) {
 
 // WriteTextFile writes a file, creating its folder (labels.csv for a crawl).
 func (a *App) WriteTextFile(path, content string) error {
+	if err := a.writable(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -218,6 +221,9 @@ type CrawlDone struct {
 // passes through the page's log. Output arrives as "crawl:log" events and the
 // end as one "crawl:done" event.
 func (a *App) StartCrawl(chain string, args []string, apiKey string) error {
+	if err := a.writable(); err != nil {
+		return err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.cancel != nil {

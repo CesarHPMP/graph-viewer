@@ -1148,10 +1148,10 @@ func ptStatus(t audit.ProofCheck) string {
 }
 
 func ptICP(d string) string {
-	if strings.HasPrefix(d, "not") {
-		return "não emitido na ICP-Brasil"
+	if strings.HasPrefix(d, "no ") {
+		return "sem certificado da ICP-Brasil"
 	}
-	return "emitido na ICP-Brasil"
+	return "declara ICP-Brasil (cadeia não conferida)"
 }
 
 var kindsPT = map[string]string{

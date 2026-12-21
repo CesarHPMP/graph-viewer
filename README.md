@@ -490,8 +490,11 @@ every entry before it. Two kinds are supported, and you can use both:
   full legal standing; give your ACT's URL. `freetsa` uses the free FreeTSA
   service, which is handy for trying it out but not accredited. If the
   authority needs a login, set `GV_TSA_USER` and `GV_TSA_PASSWORD`; they are
-  never written to the log. The `.tsr` files are standard, so OpenSSL checks
-  them too.
+  never written to the log. A reply whose nonce differs from the request's is
+  rejected. Verify checks the signature with the certificate in the reply and
+  says whether a certificate *claims* ICP-Brasil; it does not check the chain
+  up to the ICP-Brasil root, so confirm that with OpenSSL (`openssl ts
+  -verify … -CAfile <chain>.pem`), which reads the standard `.tsr` files.
 
 ```bash
 graph-viewer eth ... --audit case --ots --tsa https://your-act.example/tsa

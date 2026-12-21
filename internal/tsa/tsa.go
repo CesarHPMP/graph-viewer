@@ -48,10 +48,11 @@ type Info struct {
 	Policy      string    `json:"policy"`
 	TSA         string    `json:"tsa"`        // signer certificate subject
 	TSAIssuer   string    `json:"tsa_issuer"` // its issuer
-	ICPBrasil   bool      `json:"icp_brasil"` // issued under the ICP-Brasil root
-	Qualified   bool      `json:"qualified"`
-	Digest      string    `json:"digest"`
-	SignatureOK bool      `json:"signature_ok"`
+	ICPBrasil   bool      `json:"icp_brasil"` // a certificate names ICP-Brasil; the chain is not checked
+	nonce       *big.Int
+	Qualified   bool   `json:"qualified"`
+	Digest      string `json:"digest"`
+	SignatureOK bool   `json:"signature_ok"`
 }
 
 // Stamp asks the authority to timestamp a SHA-256 digest and returns the
@@ -98,6 +99,9 @@ func Stamp(ctx context.Context, c Config, digest []byte) ([]byte, *Info, error) 
 	if err != nil {
 		return nil, nil, err
 	}
+	if info.nonce == nil || info.nonce.Cmp(nonce) != 0 {
+		return nil, nil, errors.New("the reply's nonce differs from the request's, so it may be a replayed reply")
+	}
 	return raw, info, nil
 }
 
@@ -121,7 +125,7 @@ func Check(raw, digest []byte) (*Info, error) {
 	if digest != nil && !bytes.Equal(ts.HashedMessage, digest) {
 		return nil, errors.New("the timestamp covers a different digest")
 	}
-	i := &Info{Time: ts.Time.UTC(), Policy: ts.Policy.String(), Qualified: ts.Qualified, Digest: fmt.Sprintf("%x", ts.HashedMessage)}
+	i := &Info{Time: ts.Time.UTC(), Policy: ts.Policy.String(), Qualified: ts.Qualified, Digest: fmt.Sprintf("%x", ts.HashedMessage), nonce: ts.Nonce}
 	if ts.SerialNumber != nil {
 		i.Serial = ts.SerialNumber.String()
 	}

@@ -85,6 +85,9 @@ func runFolders(logPath string) []string {
 // MakePackage writes a case package: the graph, this session's case log,
 // every run folder it refers to, and a timestamped package log.
 func (a *App) MakePackage(req PackageRequest) (casepkg.Result, error) {
+	if err := a.writable(); err != nil {
+		return casepkg.Result{}, err
+	}
 	l, err := a.caseLog()
 	if err != nil {
 		return casepkg.Result{}, err

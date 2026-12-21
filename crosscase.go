@@ -51,6 +51,9 @@ func (a *App) CrossCaseFolders() []string { return loadCrossCase().Folders }
 
 // CrossCaseAdd asks for a case folder and adds it to the index.
 func (a *App) CrossCaseAdd() ([]string, error) {
+	if err := a.writable(); err != nil {
+		return nil, err
+	}
 	s := loadCrossCase()
 	dir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Add a case folder to the cross-case index"})
 	if err != nil || dir == "" || slices.Contains(s.Folders, dir) {
@@ -62,6 +65,9 @@ func (a *App) CrossCaseAdd() ([]string, error) {
 
 // CrossCaseRemove takes a case folder out of the index.
 func (a *App) CrossCaseRemove(dir string) ([]string, error) {
+	if err := a.writable(); err != nil {
+		return nil, err
+	}
 	s := loadCrossCase()
 	s.Folders = slices.DeleteFunc(s.Folders, func(f string) bool { return f == dir })
 	return a.saveCrossCase(s, "cross-case folder removed")

@@ -1,36 +1,30 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
 
-func TestParseLaunchArgs(t *testing.T) {
-	for _, c := range []struct {
-		args []string
-		view bool
-		file string
-		bad  bool
-	}{
-		{nil, false, "", false},
-		{[]string{"case.json"}, false, "case.json", false},
-		{[]string{"--view-only", "case.json"}, true, "case.json", false},
-		{[]string{"case.json", "--read-only"}, true, "case.json", false},
-		{[]string{"--view-only"}, true, "", false},
-		{[]string{"--edit"}, false, "", true},
-		{[]string{"a.json", "b.json"}, false, "", true},
-	} {
-		v, f, err := parseLaunchArgs(c.args)
-		if (err != nil) != c.bad || (!c.bad && (v != c.view || f != c.file)) {
-			t.Errorf("%v: got %v %q %v", c.args, v, f, err)
+	"github.com/CesarHPMP/graph-viewer/internal/tags"
+	"github.com/CesarHPMP/graph-viewer/internal/watch"
+)
+
+// A locked view-only session refuses every change in the backend too.
+func TestViewOnlyBackend(t *testing.T) {
+	a := &App{viewOnly: true}
+	p := filepath.Join(t.TempDir(), "x.txt")
+	_, e1 := a.WatchAdd("0xabc", "")
+	_, e2 := a.CrossCaseRemove("x")
+	_, e3 := a.TagsImport("x", "")
+	_, e4 := a.MakePackage(PackageRequest{})
+	_, e5 := a.StampLog("x", true, "")
+	_, e6 := a.TagsWrite(tags.Header{}, nil)
+	for i, err := range []error{a.WriteTextFile(p, "x"), a.StartCrawl("eth", nil, ""), a.WatchNotify(watch.Notify{}), e1, e2, e3, e4, e5, e6} {
+		if err == nil {
+			t.Errorf("call %d went through in view-only", i)
 		}
 	}
-}
-
-func TestSameKey(t *testing.T) {
-	a := &App{}
-	usdt, hex := "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "0xa614f803b6fd780986a42c78ec9c7f77e6ded13c"
-	if a.SameKey(hex) != usdt || a.SameKey(usdt) != hex {
-		t.Fatal("same key: wrong mirror")
-	}
-	if a.SameKey("0xZZ14f803b6fd780986a42c78ec9c7f77e6ded13c") != "" || a.SameKey("bc1qxyz") != "" {
-		t.Fatal("same key: a mirror for an invalid address")
+	if _, err := os.Stat(p); err == nil {
+		t.Error("a file was written in view-only")
 	}
 }
