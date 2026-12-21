@@ -636,8 +636,8 @@ Each link carries an evidence grade and the field that decided it:
 **confirmada** when a shared identifier ties the source to a destination
 transaction (LayerZero GUID, Wormhole emitter chain/emitter/sequence, Across
 depositId, CCTP nonce and source domain, deBridge orderId, THORChain `OUT:`
-memo) and the explorer says the transfer was delivered (or, on THORChain,
-refunded), **não confirmada** with the status when it shows a destination
+memo) and the explorer says the transfer was delivered (a THORChain refund
+reads **confirmada (reembolso à origem)**: the money went back, not across), **não confirmada** with the status when it shows a destination
 transaction but not a delivered status, **indício** when
 the source only states where the money should go, and **não resolvida**
 otherwise. Amount and time are never used to match the two sides. The grade

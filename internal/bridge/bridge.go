@@ -112,6 +112,8 @@ func Lookup(ctx context.Context, rt http.RoundTripper, qs []Query, pause func())
 // Amounts and times alone never confirm a link.
 func Grade(h Hop) string {
 	switch {
+	case h.MatchedBy != "" && h.DstTx != "" && h.Status == "refund":
+		return "confirmada (reembolso à origem)"
 	case h.MatchedBy != "" && h.DstTx != "" && finished.MatchString(h.Status):
 		return "confirmada"
 	case h.MatchedBy != "" && h.DstTx != "":
@@ -122,9 +124,8 @@ func Grade(h Hop) string {
 	return "não resolvida"
 }
 
-// finished are the explorers' words for a delivered transfer (a THORChain
-// refund is delivered too: the money went back to the sender).
-var finished = regexp.MustCompile(`(?i)^(delivered|succeeded|completed?|filled|fulfilled|sentunlock|claimedunlock|done|refund)$`)
+// finished are the explorers' words for a delivered transfer.
+var finished = regexp.MustCompile(`(?i)^(delivered|succeeded|completed?|filled|fulfilled|sentunlock|claimedunlock|done)$`)
 
 // sameTx compares hashes ignoring case and a 0x prefix (Tron hashes come both ways).
 func sameTx(a, b string) bool {

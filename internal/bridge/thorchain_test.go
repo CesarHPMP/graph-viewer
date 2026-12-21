@@ -35,7 +35,7 @@ func TestTHORChain(t *testing.T) {
 	if len(a) != 2 || a[0].DstTx != "OUTTX" || a[0].DstChain != "ethereum" || a[0].Amount != "1.5" || a[0].App != "streaming swap" || Grade(a[0]) != "confirmada" || a[1].DstTx != "" {
 		t.Errorf("done: %+v", a)
 	}
-	if b, _ := thorchain(ctx, hc, in('B')); len(b) != 1 || b[0].Status != "refund" || Grade(b[0]) != "confirmada" {
+	if b, _ := thorchain(ctx, hc, in('B')); len(b) != 1 || b[0].Status != "refund" || Grade(b[0]) != "confirmada (reembolso à origem)" {
 		t.Errorf("refund: %+v", b)
 	}
 	if c, _ := thorchain(ctx, hc, in('C')); len(c) != 1 || c[0].To != "0xdest" || c[0].DstChain != "ethereum" || Grade(c[0]) != "indício" {

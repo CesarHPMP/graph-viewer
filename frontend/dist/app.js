@@ -776,7 +776,10 @@ function bindRenderer() {
     closeDetails(); setFocus();
   });
   renderer.on('doubleClickNode', ({ node, preventSigmaDefault }) => { preventSigmaDefault(); select(node, true); });
-  renderer.on('downNode', ({ node }) => { dragging = node; dragMoved = false; const a = graph.getNodeAttributes(node); dragging0 = [a.x, a.y]; });
+  // The running layout works on its own copy, so it pauses while an entity is
+  // dragged and starts again around it, now pinned.
+  let resume = false;
+  renderer.on('downNode', ({ node }) => { dragging = node; dragMoved = false; const a = graph.getNodeAttributes(node); dragging0 = [a.x, a.y]; resume = !!fa2; stopForce(); });
   renderer.getMouseCaptor().on('mousemovebody', (e) => {
     if (!dragging) return;
     dragMoved = true;
@@ -793,6 +796,7 @@ function bindRenderer() {
       pinsChanged(); scheduleSave();
       if (k === selected) renderDetails(k);
     }
+    if (dragging && resume) startForce();
     dragging = null; setTimeout(() => (dragMoved = false), 0);
   });
 }
@@ -918,7 +922,7 @@ function setLayoutButton(name) {
   $('layoutMaltego').disabled = !hasSavedLayout;
 }
 function stopForce() {
-  if (fa2) { fa2.kill(); fa2 = null; scheduleSave(); }
+  if (fa2) { fa2.kill(); fa2.copyOut(); fa2 = null; scheduleSave(); }
   clearTimeout(stopForce.t);
   const b = document.querySelector('#layouts [data-l=force]'); if (b) b.textContent = 'Force';
 }
@@ -948,6 +952,7 @@ function startForce(ms) {
   settings.barnesHutOptimize = sub.order > 1500;
   settings.slowDown = sub.order > 20000 ? 4 : 2;
   fa2 = new L.FA2Layout(sub, { settings });
+  fa2.copyOut = copyOut;
   fa2.start();
   setLayoutButton('force');
   document.querySelector('#layouts [data-l=force]').textContent = 'Stop';

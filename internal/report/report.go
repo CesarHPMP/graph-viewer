@@ -757,7 +757,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	findings(w, es, f, r, hopChecks, direction)
 	if len(crossChain) > 0 {
 		w(`<h2>5-L. Transferências entre redes</h2>
-<p class="small"><b>Confirmada</b>: um identificador comum liga a transação de origem à de destino (o campo está indicado) e o explorador diz que a transferência foi entregue. <b>Não confirmada</b>: há transação de destino, mas o status não é de entrega (pendente, cancelada ou falhou). <b>Indício</b>: a origem só declara o destino, sem transação de saída. <b>Não resolvida</b>: nenhum identificador liga os dois lados. Valor e horário não bastam para confirmar.</p>
+<p class="small"><b>Confirmada</b>: um identificador comum liga a transação de origem à de destino (o campo está indicado) e o explorador diz que a transferência foi entregue; num reembolso da THORChain o dinheiro voltou à origem e não atravessou. <b>Não confirmada</b>: há transação de destino, mas o status não é de entrega (pendente, cancelada ou falhou). <b>Indício</b>: a origem só declara o destino, sem transação de saída. <b>Não resolvida</b>: nenhum identificador liga os dois lados. Valor e horário não bastam para confirmar.</p>
 <table><tr><th>Ponte</th><th>Origem</th><th>Destino</th><th>Prova</th><th>Identificador</th></tr>`)
 		const shown = 100
 		for _, b := range crossChain[:min(len(crossChain), shown)] {
