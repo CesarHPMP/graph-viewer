@@ -238,9 +238,12 @@ to pass the memo.
 transactions the crawl already fetched (no extra API calls, and the crawl
 itself is unchanged):
 
-- **CoinJoin flags.** A transaction with several inputs from different
-  addresses and at least three outputs of exactly the same value is marked
-  `coinjoin`. Its inputs are not clustered and its outputs can't be told
+- **CoinJoin flags.** A transaction with at least three outputs of exactly
+  the same value, at least as many input addresses as those outputs (each
+  participant pays in), and either at most one other output per participant
+  (Whirlpool, JoinMarket) or 20 and more input addresses (Wasabi) is marked
+  `coinjoin`. A batch payment of equal amounts from one wallet's few inputs
+  is not. Its inputs are not clustered and its outputs can't be told
   apart, so treat the trail through it as broken. A later transaction that
   spends two or more CoinJoin outputs together is marked `postmix_merge`: a
   lead that the mixed coins came back to one wallet. It is found only when
@@ -633,7 +636,9 @@ Each link carries an evidence grade and the field that decided it:
 **confirmada** when a shared identifier ties the source to a destination
 transaction (LayerZero GUID, Wormhole emitter chain/emitter/sequence, Across
 depositId, CCTP nonce and source domain, deBridge orderId, THORChain `OUT:`
-memo), **indício** when
+memo) and the explorer says the transfer was delivered (or, on THORChain,
+refunded), **não confirmada** with the status when it shows a destination
+transaction but not a delivered status, **indício** when
 the source only states where the money should go, and **não resolvida**
 otherwise. Amount and time are never used to match the two sides. The grade
 is worked out from that field each time, so older lookups get one too. The

@@ -114,7 +114,7 @@ func TestCrossChainSection(t *testing.T) {
 	l, _ := audit.Create(dir, nil, false)
 	l.Add("start", map[string]any{"tool": "graph-viewer", "chain": "bridge"})
 	l.Close(nil)
-	os.WriteFile(filepath.Join(dir, "bridge.json"), []byte(`{"results":[{"tx":"0xs","hops":[{"bridge":"deBridge","src_chain":"arbitrum","src_tx":"0xs","dst_chain":"tron","dst_tx":"t1","matched_by":"deBridge orderId 0xord"}]}]}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "bridge.json"), []byte(`{"results":[{"tx":"0xs","hops":[{"bridge":"deBridge","src_chain":"arbitrum","src_tx":"0xs","dst_chain":"tron","dst_tx":"t1","status":"Fulfilled","matched_by":"deBridge orderId 0xord"}]}]}`), 0o644)
 	page, _, err := Build(context.Background(), dir, Case{}, false, "test")
 	if err != nil || !strings.Contains(page, "5-L. Transferências entre redes") || !strings.Contains(page, "<td>confirmada</td><td>deBridge orderId 0xord</td>") {
 		t.Errorf("cross-chain section missing (%v)", err)

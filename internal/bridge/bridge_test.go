@@ -76,6 +76,9 @@ func TestLookup(t *testing.T) {
 	if a[1].MatchedBy != "CCTP nonce 9, source domain 0" || w[0].MatchedBy != "Wormhole VAA (emitter chain/emitter/sequence) 2/000abc/42" {
 		t.Errorf("matched by: %q, %q", a[1].MatchedBy, w[0].MatchedBy)
 	}
+	if g := Grade(Hop{MatchedBy: "deBridge orderId 1", DstTx: "0xd", Status: "OrderCancelled"}); g != "não confirmada: status OrderCancelled" {
+		t.Errorf("a cancelled order with a destination tx graded %q", g)
+	}
 	if g := Grade(Hop{MatchedBy: "deBridge orderId 1"}); g != "não resolvida" {
 		t.Errorf("an unfilled order graded %q", g)
 	}

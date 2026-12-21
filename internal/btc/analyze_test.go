@@ -2,7 +2,9 @@ package btc
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -135,5 +137,34 @@ func TestOpReturn(t *testing.T) {
 	}
 	if (Tx{}).OpReturn() != "" {
 		t.Error("a transaction without OP_RETURN gave data")
+	}
+}
+
+// Real mainnet transactions (December 2026), addresses renamed.
+func TestCoinJoinRealTransactions(t *testing.T) {
+	data, err := os.ReadFile("testdata/coinjoin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Tx, Why  string
+		CoinJoin bool
+		Ins      [][2]any
+		Outs     []int64
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		var ins, outs []typedOut
+		for _, i := range c.Ins {
+			ins = append(ins, typedOut{i[0].(string), "", int64(i[1].(float64))})
+		}
+		for _, v := range c.Outs {
+			outs = append(outs, typedOut{"o", "", v})
+		}
+		if got := isCoinJoin(ins, outs); got != c.CoinJoin {
+			t.Errorf("%s (%s): coinjoin %v", c.Tx[:12], c.Why, got)
+		}
 	}
 }

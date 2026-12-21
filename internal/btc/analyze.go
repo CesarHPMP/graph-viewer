@@ -74,32 +74,51 @@ func scriptOuts(t Tx) (ins, outs []typedOut) {
 	return
 }
 
-// isCoinJoin: at least 3 inputs from at least 2 addresses and at least 3
-// outputs of exactly the same value (Wasabi, Whirlpool, JoinMarket and
-// similar all produce this shape).
+// isCoinJoin recognises two shapes, checked against real transactions in
+// testdata/coinjoin.json:
+//   - Wasabi 2: 20 and more input addresses, and 5 and more outputs of one
+//     value (its denominations go down to 5,000 sats);
+//   - Whirlpool and JoinMarket: 3 and more equal outputs of at least 10,000
+//     sats, at least as many input addresses, at most one other output per
+//     participant, and at least half the participants paying in the mixed
+//     amount or more each.
+//
+// A batch payment or a wallet splitting coins into equal parts has one payer,
+// so its equal outputs are funded by one address or a few.
 func isCoinJoin(ins, outs []typedOut) bool {
-	if len(ins) < 3 || len(outs) < 3 {
-		return false
-	}
-	addrs := map[string]bool{}
+	paid := map[string]int64{}
 	for _, i := range ins {
-		addrs[i.addr] = true
+		paid[i.addr] += i.sat
 	}
-	if len(addrs) < 2 {
-		return false
+	if len(paid) >= 20 && equalOutputs(outs, 5000).n >= 5 {
+		return true
 	}
+	g := equalOutputs(outs, 10000)
+	funders := 0
+	for _, s := range paid {
+		if s >= g.sat {
+			funders++
+		}
+	}
+	return g.n >= 3 && len(paid) >= g.n && funders >= max(2, (g.n+1)/2) && len(outs) <= 2*g.n+1
+}
+
+// equalOutputs finds the most repeated output value of at least min sats.
+func equalOutputs(outs []typedOut, min int64) (best struct {
+	sat int64
+	n   int
+}) {
 	same := map[int64]int{}
-	best := 0
 	for _, o := range outs {
-		if o.sat <= 0 {
+		if o.sat < min {
 			continue
 		}
 		same[o.sat]++
-		if same[o.sat] > best {
-			best = same[o.sat]
+		if n := same[o.sat]; n > best.n || (n == best.n && o.sat > best.sat) {
+			best.sat, best.n = o.sat, n
 		}
 	}
-	return best >= 3
+	return
 }
 
 // changeGuess returns the likely change output of a two-output payment and
