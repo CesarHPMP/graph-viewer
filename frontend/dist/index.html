@@ -240,7 +240,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <details open><summary><h2>Filters</h2></summary>
       <label class="check"><input type="checkbox" id="onlyNotes"> Only labelled entities</label>
       <label class="check"><input type="checkbox" id="hideLeaves"> Hide single-link entities</label>
-      <label class="check" id="noFakeL" hidden title="Tokens that copy a known name (USDT, USDC…) from another contract, and possible address poisoning: zero or dust transfers with a look-alike of a real counterparty (a heuristic)"><input type="checkbox" id="noFake"> Hide fake tokens and possible poisoning</label>
+      <label class="check" id="noFakeL" hidden title="Tokens that copy a known name (USDT, USDC…) from another contract, and possible address poisoning: zero or dust transfers with a look-alike of a real counterparty (a heuristic)"><input type="checkbox" id="noFake" checked> Hide fake tokens and possible poisoning (<span id="noFakeN"></span> links)</label>
       <label for="minDeg" class="small" id="minDegL">Minimum links: 0</label>
       <input type="range" id="minDeg" min="0" max="20" value="0">
       <label class="check"><input type="checkbox" id="bundleAuto" checked> Bundle big fan-outs</label>

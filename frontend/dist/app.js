@@ -481,7 +481,8 @@ function measureFlow() {
     graph.forEachEdge((e, a) => { if (a.amt > 0 && !a.unit) a.unit = named[0]; });
     units.delete('');
   }
-  $('noFakeL').hidden = !graph.someEdge((e, a) => isFake(a));
+  const fakes = graph.filterEdges((e, a) => isFake(a)).length;
+  $('noFakeL').hidden = !fakes; $('noFakeN').textContent = fmt(fakes);
   const hadDates = !isNaN(flow.t0);
   flow = { amt, t0: t0 === Infinity ? NaN : t0, t1: t1 === -Infinity ? NaN : t1 };
   $('amtFilter').hidden = !amt; $('widthAmtL').hidden = !amt;

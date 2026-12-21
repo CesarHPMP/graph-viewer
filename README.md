@@ -188,8 +188,9 @@ graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --network polygon --tok
   get `poisoning` = True in the edges CSV: the look-alike is planted in the victim's
   history to be copied by mistake ([Tsuchiya et al. 2025](https://www.usenix.org/conference/usenixsecurity25/presentation/tsuchiya)).
   It is a heuristic. The Tron crawler does the same (under 1 TRX or 1 token),
-  and the app's "Hide fake tokens and possible poisoning" switch hides links
-  made only of such transfers.
+  and the app's "Hide fake tokens and possible poisoning" switch (on by
+  default, with the number of such links beside it) hides links made only of
+  such transfers.
 - `--internal` follows value moved by contracts (internal transactions).
 - `--network` picks the chain: `ethereum` (default), `polygon`, `arbitrum`,
   `linea`, `celo`, or a chain id. Since November 2025 Etherscan serves
@@ -373,6 +374,8 @@ graph-viewer tags list               # every pack with its SHA-256
   non-commercial use only**, so it is never shipped with the app; you download
   it yourself, and the app says so before downloading. Wallets known only by
   an exchange account number can't be matched and are counted in the pack.
+  Other official crypto lists, such as Japan's MoF and the UK's OFSI, aren't
+  included yet.
   An entity's panel lists every tag for it with its pack, source, confidence
   and date.
 - **Your own tags:** label entities, then **Save your labels as a tag file**
@@ -515,7 +518,8 @@ every entry before it. Two kinds are supported, and you can use both:
   OpenTimestamps calendars, which anchor it in a Bitcoin block within a few
   hours. Anyone can check the proof against the Bitcoin blockchain without
   trusting a third party. The `.ots` files are the standard format, so the
-  official `ots` client and opentimestamps.org read them too.
+  official `ots` client and opentimestamps.org read them too. Crawls run
+  from the app get one by default; offline mode skips it.
 - **RFC 3161** from a timestamp authority (TSA) of your choice. In Brazil,
   timestamps from an ACT accredited by ICP-Brasil (MP 2.200-2/2001) carry
   full legal standing; give your ACT's URL. `freetsa` uses the free FreeTSA

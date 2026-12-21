@@ -723,8 +723,12 @@ function quesitoForm() {
 function serviceTag(k) {
   const d = graph.getNodeAttribute(k, 'd');
   const flag = (d.props.find((p) => p[2] === 'osint_flags') || [])[1] || '';
+  // A listed or abuse-tagged wallet is a lead, never a service or hub to leave out.
+  const ts = tagMatches.get(d.label) || [];
+  if (/ABUSE|SANCTIONED/.test(flag) || ts.some((t) => t.abuse || /^(sanction|black_list)$/.test(t.category))) return '';
   if (/HUB/.test(d.type)) return 'hub';
-  if (tagMatches.has(d.label) || /EXCHANGE|DEFI|MIXER|NAMED/.test(flag)) return d.notes || 'service';
+  const service = ts.some((t) => /^(exchange|defi|mixing_service|coinjoin|payment_processor|gambling|wallet_service|bridge|market|miner|faucet)/.test(t.category || ''));
+  if (service || /EXCHANGE|DEFI|MIXER|NAMED/.test(flag)) return d.notes || 'service';
   return '';
 }
 $('convBtn').onclick = () => {
