@@ -4,8 +4,6 @@ const $ = (id) => document.getElementById(id);
 document.addEventListener('submit', (ev) => ev.preventDefault(), true);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => n.toLocaleString('en-US');
-// Four significant digits, never fewer than the whole part, rounded up: for upper bounds.
-const roundUp = (x) => x.toLocaleString('en-US', { maximumSignificantDigits: Math.min(21, Math.max(4, String(Math.trunc(x)).length)), roundingMode: 'ceil' });
 const R = MaltegoReader;
 
 const PALETTE = ['#4e9cf5', '#f08c2e', '#3cc48a', '#e8618c', '#a07cf0', '#2fbfcf', '#c9b02a', '#8fbf3a', '#d65db1', '#8a9bb0', '#6f7cf2', '#d9822b'];
@@ -1359,13 +1357,13 @@ function shapeSVG(s) {
   const pts = [[0, 0]], segs = s.hs.map((h, i) => {
     const r = Math.min(h.deg, 360) * Math.PI / 180, x0 = x, y0 = y;
     x += h.len * Math.cos(r); y -= h.len * Math.sin(r); pts.push([x, y]);
-    return `<line x1="${x0}" y1="${y0}" x2="${x}" y2="${y}" stroke="currentColor" stroke-width="0.02"${h.mixed ? ' stroke-dasharray="0.05 0.04"' : ''}><title>#${i + 1} · at most ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)}</title></line>`
-      + `<text x="${x + 0.03}" y="${y - 0.03}" font-size="0.11" fill="currentColor">#${i + 1}</text>`; // at the hop's end, off the line
+    return `<line x1="${x0}" y1="${y0}" x2="${x}" y2="${y}" stroke="currentColor" stroke-width="0.02"${h.mixed ? ' stroke-dasharray="0.05 0.04"' : ''}><title>#${i + 1} · at most ${(h.len * 100).toFixed(1)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)}</title></line>`
+      + `<text x="${(x0 + x) / 2 + 0.09 * Math.sin(r)}" y="${(y0 + y) / 2 + 0.09 * Math.cos(r) + 0.04}" font-size="0.11" fill="currentColor">#${i + 1}</text>`; // beside the hop's middle
   });
   const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), m = 0.15;
   const box = [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) - Math.min(...xs) + 2 * m, Math.max(...ys) - Math.min(...ys) + 2 * m];
   return `<svg viewBox="${box.join(' ')}" width="100%" style="max-height:160px" role="img" aria-label="Trail shape">${segs.join('')}</svg>`
-    + `<ol class="small">${s.hs.map((h) => `<li>at most ${(h.len * 100).toFixed(0)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)} after the first hop${h.mixed ? ' · CoinJoin, left out of the median retention' : ''}</li>`).join('')}</ol>`
+    + `<ol class="small">${s.hs.map((h) => `<li>at most ${(h.len * 100).toFixed(1)}% · ${h.deg.toFixed(0)}° · ${hrs(h.hours)} after the first hop${h.mixed ? ' · CoinJoin, left out of the median retention' : ''}</li>`).join('')}</ol>`
     + `<table class="small"><tr><td>Hops</td><td>${s.metrics.hops}</td></tr><tr><td>Total span</td><td>${hrs(s.metrics.span_h)}</td></tr>`
     + `<tr><td>Longest dwell</td><td>${hrs(s.metrics.dwell_h)}, before link #${s.metrics.dwell_hop}</td></tr>`
     + `<tr><td>Retained at end</td><td>at most ${(s.metrics.retained * 100).toFixed(1)}%</td></tr><tr><td>Median per-hop retention</td><td>${s.metrics.median_retention === null ? '—' : (s.metrics.median_retention * 100).toFixed(1) + '%'}</td></tr></table>`;
@@ -1447,7 +1445,7 @@ function renderPath(nodes, edges, how) {
       const undatedTx = ea.times && !ea.dayOnly && isFinite(moved) && !ea.times.includes(moved);
       const when = undatedTx ? 'an undated transaction' : !isFinite(t) ? '' : ea.dayOnly ? brazilDay(t) : day(t);
       const date = when && !String(lab).includes(when) ? (undatedTx ? 'undated' : when + (ea.dayOnly ? ' (Brasília)' : ' UTC')) : '';
-      pathLabels.set(e, [`#${i + 1}`, date, lab].filter(Boolean).join(' · '));
+      pathLabels.set(e, [`#${i + 1}`, lab, date].filter(Boolean).join(' · ')); // the amount first: a long label is cut at its end
       const b = ptaxBRL.get(e);
       const brl = b ? ` · ≈ ${b.brl}${b.missing ? ` (${b.missing} undated not valued)` : ''}` : '';
       hop = `<div class="hop">${fwd ? '↓' : '↑ against the arrow'}${lab ? ' · ' + esc(lab) : ''}${when && !String(lab).includes(when) ? ' · ' + when : ''}${esc(brl)}</div>`;
@@ -1459,7 +1457,7 @@ function renderPath(nodes, edges, how) {
   D.innerHTML = `
     <div class="dhead"><span class="pill">Path · ${fmt(hops)} ${hops === 1 ? 'hop' : 'hops'}</span><button class="x" id="closeD" aria-label="Close path">×</button></div>
     <p class="small">${note}</p>
-    ${neck ? `<p class="small"><b>At most ${roundUp(neck.amount)} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}
+    ${neck ? `<p class="small"><b>At most ${R.roundUp(neck.amount)} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}
     ${swapped.map((s) => `<p class="small"><b>Possible swap</b> after link #${s.hop}: ${esc(s.in)} came in and ${esc(s.out)} went out in the same transaction ${esc(s.tx)}. Inferred from that rule alone; the rate and the amounts exchanged are not known.</p>`).join('')}
     <ol class="path">${steps}</ol>
     <div id="pShapeBox" hidden>${shaped ? shapeSVG(shaped) : ''}</div>

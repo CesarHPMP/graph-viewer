@@ -81,7 +81,7 @@ body.viewonly #moreBtn::after{content:'View only'}body.offline #moreBtn::after{c
 input[type=range]{width:100%;accent-color:var(--ink)}
 .small{font-size:12px;color:var(--mute);margin:4px 0 0}
 #stage{position:relative;min-height:0;background:var(--bg);overflow:hidden}
-#sigma{position:absolute;inset:0}
+#sigma{position:absolute;inset:0 0 64px} /* Fit leaves the bottom for the tool pill */
 #details{width:360px;background:var(--bg);border-left:1px solid var(--line);overflow:auto;padding:16px;display:none}
 #details.on{display:block}
 .dhead{display:flex;align-items:flex-start;gap:8px}
@@ -182,7 +182,7 @@ dialog form{display:flex;flex-direction:column;max-height:90dvh}
 .radios label,.cb{display:flex;gap:6px;align-items:center;font-size:14px;cursor:pointer}
 .exp{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .exp p{margin:2px 0 0}
-body.viewonly .edit,body.viewlocked .imp{display:none!important}
+body.viewonly .edit,body.viewlocked .nolock{display:none!important}
 #viewBtn[aria-pressed="true"]{background:var(--acc);color:var(--acc-ink);border-color:transparent}
 #viewBtn:disabled{opacity:1;cursor:default}
 .audit .hash,.audit .path{font-family:ui-monospace,monospace;font-size:11px;word-break:break-all;margin:2px 0 0}
@@ -233,7 +233,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <button class="btn" id="themeBtn" aria-label="Switch theme">Auto</button>
       <button class="btn" id="helpBtn" aria-label="Help and shortcuts" title="Help and shortcuts">Help</button>
     </div></details>
-    <button class="btn pri imp" id="open">Import</button>
+    <button class="btn pri nolock" id="open">Import</button>
     <input id="file" type="file" multiple accept=".mtgl,.mtgx,.graphml,.xml,.csv,.tsv,.txt,.json" hidden>
   </header>
   <main>
@@ -319,7 +319,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
         <div class="drop">
           <h2>Drop a Maltego graph or a CSV here</h2>
           <p>Opens .mtgl and .mtgx files from Maltego, GraphML and any CSV. Build graphs by hand, label entities and transactions, or crawl Bitcoin and Ethereum fund flows. Everything stays on this computer.</p>
-          <div class="row" style="justify-content:center"><button class="btn pri imp big" id="open2">Choose files</button><button class="btn edit big" id="crawl2">Run a crawler</button></div>
+          <div class="row" style="justify-content:center"><button class="btn pri nolock big" id="open2">Choose files</button><button class="btn edit big" id="crawl2">Run a crawler</button></div>
           <p class="edit"><button class="linkish" data-click="newGraph">or start an empty graph and add entities by hand</button></p>
         </div>
       </div>

@@ -476,6 +476,9 @@
   }
 
   // "1,234.5" or, with decimalComma, "1.234,56": drop the thousands separator.
+  // Four significant digits, never fewer than the whole part, rounded up: for upper bounds.
+  const roundUp = (x) => x.toLocaleString('en-US', { maximumSignificantDigits: Math.min(21, Math.max(4, String(Math.trunc(x)).length)), roundingMode: 'ceil' });
+
   function parseNumber(v, decimalComma) {
     const s = String(v ?? '').trim();
     // A comma is a decimal mark in semicolon files, and anywhere it can't be a
@@ -629,5 +632,5 @@
     return { nodes, edges, types: {}, format: 'JSON' };
   }
 
-  root.MaltegoReader = { readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, readSimba, maskDoc, parseCsv, parseNumber, withoutTxs, guessMapping };
+  root.MaltegoReader = { readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, readSimba, maskDoc, parseCsv, parseNumber, roundUp, withoutTxs, guessMapping };
 })(typeof self !== 'undefined' ? self : globalThis);

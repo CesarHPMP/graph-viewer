@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -17,6 +18,8 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: go build -tags desktop,production,webkit2_41 -o /tmp/graph-viewer .
+      - run: node --test frontend/test/
+      - run: GV_SELFTEST=1 xvfb-run -a /tmp/graph-viewer # rendered regression checks (frontend/dist/selftest.js)
   windows:
     runs-on: windows-latest
     steps:

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -318,13 +319,18 @@ func (a *App) SameKey(addr string) string {
 }
 
 // selfTest (GV_SELFTEST=1) checks that the page, its libraries and the Go
-// bindings load in the real window, prints a JSON report and quits.
+// bindings load in the real window, runs the rendered regression checks in
+// selftest.js, prints a JSON report and quits; it exits 1 if a check failed.
 const selfTestJS = `setTimeout(function () {
   var r = { title: document.title, native: !!(window.GV && GV.native), sigma: typeof Sigma !== 'undefined',
     graphology: typeof graphology !== 'undefined', layouts: typeof graphologyLibrary !== 'undefined',
     fflate: typeof fflate !== 'undefined', font: document.fonts && document.fonts.check('16px Manrope'),
     crawlButton: !!document.getElementById('crawl2'), subtle: !!(window.crypto && crypto.subtle), locked: document.body.classList.contains('viewlocked'), stats: (document.getElementById('stats') || {}).textContent };
-  window.go.main.App.SelfTestReport(JSON.stringify(r));
+  var s = document.createElement('script');
+  s.src = 'selftest.js';
+  s.onload = function () { gvSelfTest().then(function (f) { r.failures = f; }, function (e) { r.failures = [String(e)]; })
+    .then(function () { window.go.main.App.SelfTestReport(JSON.stringify(r)); }); };
+  document.body.appendChild(s);
 }, 1500);`
 
 func (a *App) domReady(ctx context.Context) {
@@ -339,5 +345,9 @@ func (a *App) SelfTestReport(report string) {
 		return
 	}
 	fmt.Println("SELFTEST", report)
+	var r struct{ Failures []string }
+	if json.Unmarshal([]byte(report), &r) != nil || len(r.Failures) > 0 {
+		os.Exit(1)
+	}
 	runtime.Quit(a.ctx)
 }
