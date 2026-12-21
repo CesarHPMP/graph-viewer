@@ -1439,6 +1439,7 @@ function maxFlow(a, b, links) {
   for (const e of links) {
     const x = graph.getEdgeAttributes(e);
     for (const [, v, d] of x.tx ? Object.values(x.tx.rows) : [[, x.amt, x.t0]]) {
+      if (!(+v > 0)) return null; // a transaction with no amount would count as zero
       const m = typeof d === 'number' ? d : parseTime(d), day = 864e5;
       if (isNaN(m)) undated++;
       const [out, into] = isNaN(m) ? [Infinity, -Infinity] : x.dayOnly ? [m + day + 3 * 36e5 - 1, m] : [m, m];
@@ -1451,7 +1452,8 @@ function maxFlow(a, b, links) {
   }
   for (const m of wallets.get(a) || [a]) arcs.push(['source', m + '@-Infinity', Infinity]);
   for (const m of wallets.get(b) || [b]) arcs.push([m + '@Infinity', 'sink', Infinity]);
-  return { amount: maxFlowValue(arcs, 'source', 'sink'), unit: asset(as[0].unit), undated, transactions: arcs.length };
+  const amount = maxFlowValue(arcs, 'source', 'sink');
+  return isFinite(amount) ? { amount, unit: asset(as[0].unit), undated } : null; // not finite: the two ends share a wallet
 }
 // Edmonds–Karp: shortest augmenting paths until none is left.
 function maxFlowValue(arcs, S, T) {
@@ -1483,14 +1485,14 @@ function chokepoints(a, b, c) {
   const without = (x) => ({ has: (k) => k === x || walletOf.get(k) === x || !c.nodes.has(k) });
   return [...ids].filter((x) => !reach(a, 'out', without(x)).prev.has(b));
 }
-const linksHidden = () => graph.filterEdges((e, x) => !linkShown(x)).length;
+const linksHidden = () => graph.filterEdges((e, x, s, t) => !linkShown(x) || hiddenNodes.has(s) || hiddenNodes.has(t)).length;
 // The routes view on the Trace to panel: grey out what doesn't connect the
 // two ends, and list the chokepoints. Esc or Clear path ends it.
 function showRoutes(a, b) {
   flowSet = connects(a, b); refresh();
-  const ch = chokepoints(a, b, flowSet), mf = maxFlow(a, b, flowSet.links), name = (k) => `<span title="${esc(nodeLabel(k))}">${esc(shorten(nodeLabel(k)))}</span>`;
+  const ch = chokepoints(a, b, flowSet), mf = maxFlow(a, b, flowSet.links), hid = [linksHidden(), hiddenNodes.size], name = (k) => `<span title="${esc(nodeLabel(k))}">${esc(shorten(nodeLabel(k)))}</span>`;
   step('routes between', { from: nodeLabel(a), to: nodeLabel(b), entities: flowSet.nodes.size, links: flowSet.edges.size,
-    chokepoints: ch ? ch.map(nodeLabel) : 'subgraph too big', links_hidden_by_filters: linksHidden(),
+    chokepoints: ch ? ch.map(nodeLabel) : 'subgraph too big', links_hidden_by_filters: hid[0], entities_hidden_by_filters: hid[1],
     ...(mf && { max_flow: { amount: mf.amount, unit: mf.unit, undated_transactions: mf.undated } }) });
   $('pRoutes').innerHTML = `<p class="small"><b>Showing only what connects ${name(a)} to ${name(b)}</b> in time order: ${fmt(flowSet.nodes.size)} entities, ${fmt(flowSet.edges.size)} links. Esc clears it.</p>`
     + (mf ? `<p class="small"><b>At most ${R.roundUp(mf.amount)} ${esc(mf.unit)}</b> can have gone from one end to the other over the transactions in the crawled graph, by all these routes together. That is an upper bound, not what moved.`
@@ -1499,7 +1501,8 @@ function showRoutes(a, b) {
       : ch.length ? `<p class="small">Every time-ordered route found in the crawled graph from ${name(a)} to ${name(b)} passes through:</p>`
         + ch.map((k) => `<div class="row nw small" style="justify-content:space-between;align-items:center">${name(k)}${GV.native ? `<span><button class="btn sm" data-watch="${esc(k)}">Watch</button></span>` : ''}</div>`).join('')
       : '<p class="small">No single entity lies on every route.</p>')
-    + '<p class="small">An address the crawl did not expand could open another route.</p>';
+    + '<p class="small">An address the crawl did not expand could open another route.</p>'
+    + (hid[0] || hid[1] ? `<p class="small"><b>${fmt(hid[0])} links and ${fmt(hid[1])} entities hidden by filters were left out</b>: the real bound can be higher, and routes may exist that avoid the entities listed.</p>` : '');
   $('pRoutes').querySelectorAll('[data-watch]').forEach((w) => { w.onclick = () => toggleWatch(w.dataset.watch); });
 }
 function setFlow(k) {

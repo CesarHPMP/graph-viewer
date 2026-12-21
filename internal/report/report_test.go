@@ -180,6 +180,9 @@ func TestReportCaseChain(t *testing.T) {
 	if !strings.Contains(page, "(entrada 2.4; 4 entidades e 3 ligações conectam os dois; 2 ligações ocultas por filtros): todos os caminhos em ordem temporal encontrados no grafo coletado passam por <code>0xmid</code>") || !strings.Contains(page, "não expandido pela coleta") {
 		t.Error("chokepoints: want the structural wording and the caveat")
 	}
+	if !strings.Contains(page, "<b>2 ligações e 0 entidades ocultas por filtros ficaram de fora</b>") {
+		t.Error("routes with filters on must say what was left out")
+	}
 	if !strings.Contains(page, "<b>No máximo 2,5 ETH</b> podem ter ido de <code>0xa</code> a <code>0xb</code> pelas transações do grafo coletado") || !strings.Contains(page, "1 transação(ões) sem data") {
 		t.Error("max flow: want the upper-bound wording and the undated count")
 	}

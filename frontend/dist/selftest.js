@@ -143,6 +143,13 @@
     check('max flow keeps time order', flowOf() === 0, flowOf());
     csv('from,to,value_eth,timestamp,tx_hash\nA,M,5,2024-01-02T00:00:00Z,g1\nM,B,4,2024-01-01T00:00:00Z,g2\nM,B,3,2024-01-03T00:00:00Z,g3\n', 'flow-multi.csv'); await wait(300);
     check('max flow uses each transaction by its time', flowOf() === 3, flowOf());
+    csv('from,to,value_eth,timestamp,tx_hash\nA,M,5,2024-01-02T00:00:00Z,k1\nM,B,4,2024-01-03T00:00:00Z,k2\nM,B,,2024-01-04T00:00:00Z,k3\n', 'flow-noamount.csv'); await wait(300);
+    check('max flow refused when a transaction has no amount', maxFlow(key('A'), key('B'), new Set(graph.edges())) === null);
+    csv('from,to,value_eth\nA,Y,2\nY,B,2\nA,Z,0.001\nZ,B,0.001\n', 'flow-dust.csv'); await wait(300);
+    $('minAmt').value = '1'; $('minAmt').dispatchEvent(new Event('input')); await wait(300);
+    tracePath(key('A'), key('B')); await wait(200); $('pAll').click(); await wait(200);
+    check('routes view says what filters left out', /2 links and 1 entities hidden by filters were left out/.test($('pRoutes').textContent), $('pRoutes').textContent.slice(-200));
+    clearPath(); $('minAmt').value = ''; $('minAmt').dispatchEvent(new Event('input')); await wait(200);
     csv('from,to\nA,Y\nY,B\nA,Z\nZ,B\n', 'diamond.csv'); await wait(300);
     tracePath(key('A'), key('B')); await wait(200); $('pAll').click(); await wait(200);
     check('routes view says it is on', flowSet?.to && /Esc clears it/.test($('pRoutes').textContent));
