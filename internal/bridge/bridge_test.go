@@ -42,7 +42,7 @@ func TestLookup(t *testing.T) {
 	}))
 	defer srv.Close()
 	Pause = 0
-	LayerZeroAPI, WormholeAPI, AcrossAPI, CircleAPI, DeBridgeAPI = srv.URL+"/lz", srv.URL+"/wh", srv.URL+"/across", srv.URL+"/circle", srv.URL+"/deb"
+	LayerZeroAPI, WormholeAPI, AcrossAPI, CircleAPI, DeBridgeAPI, THORNodeAPI = srv.URL+"/lz", srv.URL+"/wh", srv.URL+"/across", srv.URL+"/circle", srv.URL+"/deb", srv.URL+"/thor"
 	dir := filepath.Join(t.TempDir(), "run")
 	var log strings.Builder
 	rs, head, err := Run(context.Background(), []Query{{Tx: txA}, {Tx: txW}, {Tx: txL}, {Tx: "not-a-hash"}}, dir, audit.StampOptions{}, "test", &log)
@@ -79,7 +79,7 @@ func TestLookup(t *testing.T) {
 	if g := Grade(Hop{MatchedBy: "deBridge orderId 1"}); g != "não resolvida" {
 		t.Errorf("an unfilled order graded %q", g)
 	}
-	if rep, _ := audit.Verify(dir); !rep.OK() || rep.Responses != 32 {
+	if rep, _ := audit.Verify(dir); !rep.OK() || rep.Responses != 35 {
 		t.Errorf("audit %+v", rep)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "bridge.json")); err != nil {

@@ -51,8 +51,8 @@ func Run(ctx context.Context, qs []Query, auditDir string, stamp audit.StampOpti
 	for _, q := range clean {
 		txs, nets = append(txs, q.Tx), append(nets, q.Network)
 	}
-	l.Add("start", map[string]any{"tool": "graph-viewer", "version": version, "chain": "bridge", "args": txs, "networks": nets, "host": host})
-	fmt.Fprintf(log, "[bridge] looking up %d transaction(s) at LayerZero, Wormhole, Across, Circle CCTP and deBridge ...\n", len(clean))
+	l.Add("start", map[string]any{"tool": "graph-viewer", "version": version, "chain": "bridge", "args": txs, "networks": nets, "host": host, "thorchain_gateway": THORNodeAPI})
+	fmt.Fprintf(log, "[bridge] looking up %d transaction(s) at LayerZero, Wormhole, Across, Circle CCTP, deBridge and THORChain (%s) ...\n", len(clean), THORNodeAPI)
 	rs := Lookup(ctx, l.Transport(nil), clean, pause)
 	n := 0
 	for _, r := range rs {

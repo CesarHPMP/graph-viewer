@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/labels"
@@ -239,7 +240,7 @@ func (k *crawler) addOpReturns() {
 }
 
 // OpReturn is the data a transaction carries in OP_RETURN outputs (protocol
-// memos such as THORChain's), as text when printable, else as hex; several
+// memos such as THORChain's), as text when it is printable UTF-8, else as hex; several
 // outputs are joined with " | ".
 func (t Tx) OpReturn() string {
 	var out []string
@@ -260,7 +261,7 @@ func (t Tx) OpReturn() string {
 			continue
 		}
 		s := string(data)
-		if strings.IndexFunc(s, func(r rune) bool { return r < 0x20 || r > 0x7e }) >= 0 {
+		if !utf8.ValidString(s) || strings.IndexFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
 			s = "0x" + hex.EncodeToString(data)
 		}
 		out = append(out, s)

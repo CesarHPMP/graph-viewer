@@ -1620,7 +1620,7 @@ function renderDetails(k, editing) {
       ${chain ? `<button class="btn sm edit" id="crawlV">Crawl from here</button><button class="btn sm edit" id="osintV"
         title="Sanctions, owner, balance and public mentions of this address">OSINT</button>` : ''}
       ${GV.native && bridgeTxs(k).length ? `<button class="btn sm edit" id="bridgeV"
-        title="Ask LayerZero, Wormhole, Across, Circle CCTP and deBridge where funds in these transactions crossed to another chain">Follow bridge</button>` : ''}
+        title="Ask LayerZero, Wormhole, Across, Circle CCTP, deBridge and THORChain where funds in these transactions crossed to another chain">Follow bridge</button>` : ''}
       ${chain && GV.native && !/^(0x)?[0-9a-f]{64}$/i.test(n.label) ? `<button class="btn sm" id="watchV" aria-pressed="${isWatched(n.label)}"
         title="Alert me when funds move at this address">${isWatched(n.label) ? 'Watching' : 'Watch'}</button>` : ''}
       ${link ? `<a class="btn sm" href="${esc(link[1])}" target="_blank" rel="noopener">${esc(link[0])} ↗</a>` : ''}

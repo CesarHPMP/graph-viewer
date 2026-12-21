@@ -77,7 +77,11 @@ func Lookup(ctx context.Context, rt http.RoundTripper, qs []Query, pause func())
 			return cctp(ctx, hc, tx, q.Network, pause)
 		}
 		r := Result{Tx: tx}
-		for _, f := range []func(context.Context, *http.Client, string) ([]Hop, error){layerZero, wormhole, across, cctpOn, deBridge} {
+		followers := []func(context.Context, *http.Client, string) ([]Hop, error){layerZero, wormhole, across, cctpOn, deBridge, thorchain}
+		if strings.EqualFold(q.Network, "bitcoin") {
+			followers = followers[5:] // only THORChain swaps leave Bitcoin here
+		}
+		for _, f := range followers {
 			if ctx.Err() != nil {
 				break
 			}

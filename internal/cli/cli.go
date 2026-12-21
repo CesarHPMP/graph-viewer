@@ -768,7 +768,7 @@ func Bridge(prog string, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(txs) == 0 {
-		fmt.Fprintf(stderr, "usage: %s bridge [--network NAME] [--audit FOLDER [--ots] [--tsa URL]] [--json] TXHASH...\n\nAsks the LayerZero, Wormhole, Across, Circle CCTP and deBridge explorers where each transaction's\ncross-chain transfer went (or came from): the other chain, its transaction\nand, where given, the recipient. --network (e.g. ethereum, base) is the chain the\ntransactions are on; it saves Circle CCTP lookups, which otherwise try each chain.\n", prog)
+		fmt.Fprintf(stderr, "usage: %s bridge [--network NAME] [--audit FOLDER [--ots] [--tsa URL]] [--json] TXHASH...\n\nAsks the LayerZero, Wormhole, Across, Circle CCTP and deBridge explorers and THORChain where each transaction's\ncross-chain transfer went (or came from): the other chain, its transaction\nand, where given, the recipient. --network (e.g. ethereum, base) is the chain the\ntransactions are on; it saves Circle CCTP lookups, which otherwise try each chain.\n", prog)
 		return 2
 	}
 	if dir == "" && (st.OTS || st.TSA.URL != "") {

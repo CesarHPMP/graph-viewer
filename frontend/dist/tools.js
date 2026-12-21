@@ -786,7 +786,15 @@ function bridgeTxs(k) {
   // EVM and Solana hashes; Tron's are 64 hex digits without 0x (Bitcoin's look the same, so only on Tron).
   const ok = (h, net) => /^0x[0-9a-fA-F]{64}$/.test(h) || /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(h) || (/^tron$/i.test(net) && /^[0-9a-fA-F]{64}$/.test(h));
   if (ok(v, own)) out.set(v, own);
-  if (/^(bc1|[13])/.test(v)) return [];
+  // Bitcoin: only the transactions of links that carry a THORChain memo.
+  if (/^(bc1|[13])/.test(v)) {
+    graph.forEachEdge(k, (e, a) => {
+      if (a.tx && (a.p || []).some((p) => p[2] === 'op_return' && /THORChain/.test(p[1]))) {
+        for (const h of Object.keys(a.tx.rows)) if (out.size < 40 && /^[0-9a-f]{64}$/i.test(h)) out.set(h, 'bitcoin');
+      }
+    });
+    return [...out].map(([tx, network]) => ({ tx, network }));
+  }
   graph.forEachEdge(k, (e, a) => {
     const net = netOf(a.p) || own;
     const hashes = a.tx ? Object.keys(a.tx.rows) : (a.p || []).filter((p) => /hash/i.test(p[2] || p[0])).flatMap((p) => String(p[1]).split(/[\s,;]+/));
@@ -852,7 +860,7 @@ async function followBridge(k) {
     if (h.direction === 'in') edges.push({ s: o, t: s, label: lab, props }); else edges.push({ s, t: o, label: lab, props });
   }
   if (b) { b.disabled = false; b.textContent = 'Follow bridge'; }
-  if (!n) { toast(`No cross-chain transfer found in ${txs.length} transaction${txs.length === 1 ? '' : 's'} (LayerZero, Wormhole, Across, Circle CCTP, deBridge)`); return; }
+  if (!n) { toast(`No cross-chain transfer found in ${txs.length} transaction${txs.length === 1 ? '' : 's'} (LayerZero, Wormhole, Across, Circle CCTP, deBridge, THORChain)`); return; }
   merge({ nodes, edges, format: 'Bridge lookup' }, 'bridges', 'add');
   toast(`${n} cross-chain transfer${n === 1 ? '' : 's'} added. Evidence: ${r.run_dir}`);
 }

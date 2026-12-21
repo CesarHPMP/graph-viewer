@@ -128,8 +128,9 @@ func TestOpReturn(t *testing.T) {
 	memo := "=:ETH.ETH:0xab:0"
 	out := func(asm string) any { return map[string]any{"scriptpubkey_type": "op_return", "scriptpubkey_asm": asm} }
 	tx := Tx{"vout": []any{map[string]any{"scriptpubkey_address": "bc1x", "value": 5.0},
-		out("OP_RETURN OP_PUSHBYTES_16 " + hex.EncodeToString([]byte(memo))), out("OP_RETURN OP_PUSHBYTES_2 00ff")}}
-	if got := tx.OpReturn(); got != memo+" | 0x00ff" {
+		out("OP_RETURN OP_PUSHBYTES_16 " + hex.EncodeToString([]byte(memo))), out("OP_RETURN OP_PUSHBYTES_2 00ff"),
+		out("OP_RETURN OP_PUSHBYTES_6 " + hex.EncodeToString([]byte("ação")))}}
+	if got := tx.OpReturn(); got != memo+" | 0x00ff | ação" {
 		t.Errorf("got %q", got)
 	}
 	if (Tx{}).OpReturn() != "" {

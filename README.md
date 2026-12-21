@@ -596,10 +596,19 @@ graph-viewer bridge --audit FOLDER 0xTXHASH...
 No key is needed. Circle's explorer gives the recipient but not the
 destination transaction. The chains' own canonical bridges are not covered yet.
 
+**THORChain** swaps are followed too, through THORNode's
+`/thorchain/tx/status` on Liquify's public gateway (no key; its URL is named
+in the audit log). Each outbound carries `OUT:<inbound hash>` (or `REFUND:`)
+as its memo, which ties it to the inbound; refunds are their own status, and a
+streaming swap can pay out several times. Before any outbound exists, the
+inbound's memo only states where the swap should pay. On a Bitcoin address,
+Follow bridge asks about the transactions whose OP_RETURN is a THORChain memo.
+
 Each link carries an evidence grade and the field that decided it:
 **confirmada** when a shared identifier ties the source to a destination
 transaction (LayerZero GUID, Wormhole emitter chain/emitter/sequence, Across
-depositId, CCTP nonce and source domain, deBridge orderId), **indício** when
+depositId, CCTP nonce and source domain, deBridge orderId, THORChain `OUT:`
+memo), **indício** when
 the source only states where the money should go, and **não resolvida**
 otherwise. Amount and time are never used to match the two sides. The grade
 is worked out from that field each time, so older lookups get one too. The
