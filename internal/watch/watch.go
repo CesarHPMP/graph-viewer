@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ type State struct {
 	Amount   float64 `json:"amount"`
 	Unit     string  `json:"unit"`
 	USDT     float64 `json:"usdt,omitempty"`
+	USDC     float64 `json:"usdc,omitempty"`
 	TxCount  int64   `json:"tx_count,omitempty"`
 	Received float64 `json:"total_received,omitempty"`
 	RunDir   string  `json:"run_dir,omitempty"`
@@ -240,7 +242,7 @@ func Check(ctx context.Context, s *Store, o Options, log crawl.Log) (Result, err
 		if !ok {
 			continue
 		}
-		if f.Balance == nil {
+		if f.Balance == nil || slices.ContainsFunc(f.Errors, func(s string) bool { return strings.HasPrefix(s, "balance:") }) {
 			msg := e.Address + ": no balance"
 			if len(f.Errors) > 0 {
 				msg += " (" + strings.Join(f.Errors, "; ") + ")"
@@ -251,7 +253,7 @@ func Check(ctx context.Context, s *Store, o Options, log crawl.Log) (Result, err
 			continue
 		}
 		res.Checked++
-		st := State{Checked: now, Amount: f.Balance.Amount, Unit: f.Balance.Unit, USDT: f.Balance.USDT, TxCount: f.Balance.TxCount, Received: f.Balance.Received, RunDir: dir}
+		st := State{Checked: now, Amount: f.Balance.Amount, Unit: f.Balance.Unit, USDT: f.Balance.USDT, USDC: f.Balance.USDC, TxCount: f.Balance.TxCount, Received: f.Balance.Received, RunDir: dir}
 		if e.Last == nil {
 			res.Baselines++
 		} else if what := diff(*e.Last, st); what != "" {
@@ -275,6 +277,9 @@ func diff(a, b State) string {
 	}
 	if d := b.USDT - a.USDT; math.Abs(d) > 1e-6 {
 		p = append(p, fmt.Sprintf("USDT %s → %s (%+.6g)", num(a.USDT), num(b.USDT), d))
+	}
+	if d := b.USDC - a.USDC; math.Abs(d) > 1e-6 {
+		p = append(p, fmt.Sprintf("USDC %s → %s (%+.6g)", num(a.USDC), num(b.USDC), d))
 	}
 	return strings.Join(p, ", ")
 }

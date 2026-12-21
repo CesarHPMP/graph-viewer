@@ -78,7 +78,7 @@ var Options = []crawl.Opt{
 	{Name: "--skip", Kind: "list", Help: "Sources to skip: library (local tag library), ofac, balance, tags (Etherscan name tags), cryptolabel, github, chainabuse, mentions (all of them), bitcointalk, hackernews, reddit, web"},
 	{Name: "--flag-balance-btc", Kind: "float", Default: 0.5, Help: "Flag HIGH_BALANCE above this many BTC"},
 	{Name: "--flag-balance-eth", Kind: "float", Default: 10.0, Help: "Flag HIGH_BALANCE above this many ETH"},
-	{Name: "--flag-balance-usdt", Kind: "float", Default: 10000.0, Help: "Flag HIGH_BALANCE above this many USDT (Tron)"},
+	{Name: "--flag-balance-usdt", Kind: "float", Default: 10000.0, Help: "Flag HIGH_BALANCE above this many USDT (Tron) or USDT plus USDC (Ethereum)"},
 	{Name: "--rate-sleep", Kind: "float", Default: 0.35, Help: "Seconds between calls to the same service"},
 	{Name: "--audit", Kind: "str", Help: "Folder for a forensic audit log of every lookup (see crawl --audit)"},
 	{Name: "--no-evidence", Kind: "flag", Help: "With --audit, keep only hashes of responses, not the responses"},
@@ -174,6 +174,7 @@ type Balance struct {
 	Amount     float64 `json:"amount"`
 	Unit       string  `json:"unit"`
 	USDT       float64 `json:"usdt,omitempty"`
+	USDC       float64 `json:"usdc,omitempty"` // Ethereum
 	TxCount    int64   `json:"tx_count,omitempty"`
 	Received   float64 `json:"total_received,omitempty"`
 	IsContract bool    `json:"is_contract,omitempty"`
@@ -590,6 +591,25 @@ func (r *runner) ethBalance(f *Finding) error {
 			f.Balance.TxCount = v // transactions sent
 		}
 	}
+	return r.ethStablecoins(f)
+}
+
+// ethStablecoins reads the address's USDT and USDC (one call each). A failed
+// read is an error, so a check never takes it for an empty balance.
+func (r *runner) ethStablecoins(f *Finding) error {
+	word := strings.Repeat("0", 24) + strings.TrimPrefix(strings.ToLower(f.Address), "0x")
+	for _, s := range freezable["eth"] {
+		held, err := r.ethCall(s.contract, balanceOf+word)
+		if err != nil {
+			return fmt.Errorf("%s balance: %w", s.token, err)
+		}
+		v, _ := new(big.Float).Quo(new(big.Float).SetInt(held), big.NewFloat(1e6)).Float64()
+		if s.token == "USDT" {
+			f.Balance.USDT = v
+		} else {
+			f.Balance.USDC = v
+		}
+	}
 	return nil
 }
 
@@ -855,10 +875,10 @@ func (r *runner) flag(f *Finding) {
 		if b.IsContract {
 			add("CONTRACT")
 		}
-		high := (b.Unit == "BTC" && b.Amount > r.cfg.FlagBTC) || (b.Unit == "ETH" && b.Amount > r.cfg.FlagETH) || b.USDT > r.cfg.FlagUSDT
+		high := (b.Unit == "BTC" && b.Amount > r.cfg.FlagBTC) || (b.Unit == "ETH" && b.Amount > r.cfg.FlagETH) || b.USDT+b.USDC > r.cfg.FlagUSDT
 		if high {
 			add("HIGH_BALANCE")
-		} else if b.Amount == 0 && b.USDT == 0 && (b.Received > 0 || b.TxCount > 0) {
+		} else if b.Amount == 0 && b.USDT == 0 && b.USDC == 0 && (b.Received > 0 || b.TxCount > 0) {
 			add("EMPTIED")
 		}
 	}
@@ -919,7 +939,7 @@ func (f *Finding) Summary() string {
 	return strings.Join(p, " · ")
 }
 
-var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "tron_activator", "tron_activated_at", "tron_activation_tx", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_errors"}
+var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "tron_activator", "tron_activated_at", "tron_activation_tx", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "usdc_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_errors"}
 
 func (r *runner) write(items []*Finding) error {
 	var rows []*pycsv.Row
@@ -964,10 +984,15 @@ func (r *runner) write(items []*Finding) error {
 		if b := f.Balance; b != nil {
 			set("balance", b.Amount)
 			set("balance_unit", b.Unit)
-			if b.Unit == "TRX" {
+			if b.Unit != "BTC" {
 				set("usdt_balance", b.USDT)
 			} else {
 				set("usdt_balance", "")
+			}
+			if b.Unit == "ETH" {
+				set("usdc_balance", b.USDC)
+			} else {
+				set("usdc_balance", "")
 			}
 			if b.Unit == "TRX" {
 				set("tx_count", "") // TronGrid's account record has no count
@@ -976,7 +1001,7 @@ func (r *runner) write(items []*Finding) error {
 			}
 			set("is_contract", b.IsContract)
 		} else {
-			for _, k := range []string{"balance", "balance_unit", "usdt_balance", "tx_count", "is_contract"} {
+			for _, k := range []string{"balance", "balance_unit", "usdt_balance", "usdc_balance", "tx_count", "is_contract"} {
 				set(k, "")
 			}
 		}

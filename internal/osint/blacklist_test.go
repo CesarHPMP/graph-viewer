@@ -114,3 +114,28 @@ func TestFreezeCheckRateLimit(t *testing.T) {
 		t.Errorf("partial check: %q at %q", f.FrozenList(), f.FrozenAsOf)
 	}
 }
+
+func TestEthStablecoins(t *testing.T) {
+	broken := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if broken {
+			w.Write([]byte(`{"status":"0","message":"NOTOK","result":"Invalid API Key"}`))
+			return
+		}
+		held := map[string]string{"0xdac17f958d2ee523a2206206994597c13d831ec7": "1312d00", "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": "4c4b40"}[strings.ToLower(r.URL.Query().Get("to"))]
+		w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x` + strings.Repeat("0", 64-len(held)) + held + `"}`))
+	}))
+	defer srv.Close()
+	old, wait := EtherscanAPI, crawl.RetryScale
+	EtherscanAPI, crawl.RetryScale = srv.URL, 0
+	defer func() { EtherscanAPI, crawl.RetryScale = old, wait }()
+	r := &runner{log: crawl.Log{Out: io.Discard, Err: io.Discard}, ctx: context.Background(), hc: srv.Client(), cfg: Config{EtherscanKey: "k"}}
+	f := &Finding{Chain: "eth", Address: "0x" + strings.Repeat("1", 40), Balance: &Balance{Unit: "ETH"}}
+	if err := r.ethStablecoins(f); err != nil || f.Balance.USDT != 20 || f.Balance.USDC != 5 {
+		t.Fatalf("got USDT %v, USDC %v, %v", f.Balance.USDT, f.Balance.USDC, err)
+	}
+	broken = true
+	if err := r.ethStablecoins(f); err == nil {
+		t.Error("a failed read was taken as a balance")
+	}
+}

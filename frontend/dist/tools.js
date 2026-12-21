@@ -86,7 +86,7 @@ function applyOsint(rows) {
   const byValue = new Map();
   graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
   const keep = [
-    'osint_flags', 'ofac_entity', 'ofac_programs', 'frozen', 'frozen_checked_at', 'usdt_blacklist_history', 'tron_activator', 'tron_activated_at', 'tron_activation_tx', 'delegated_to', 'delegated_checked_at', 'delegate_unverified', 'possible_sweeper', 'balance', 'balance_unit', 'usdt_balance', 'tx_count', 'is_contract',
+    'osint_flags', 'ofac_entity', 'ofac_programs', 'frozen', 'frozen_checked_at', 'usdt_blacklist_history', 'tron_activator', 'tron_activated_at', 'tron_activation_tx', 'delegated_to', 'delegated_checked_at', 'delegate_unverified', 'possible_sweeper', 'balance', 'balance_unit', 'usdt_balance', 'usdc_balance', 'tx_count', 'is_contract',
     'etherscan_tag', 'owner_name', 'owner_category', 'owner_label', 'github_mentions', 'github_urls',
     'chainabuse_reports', 'chainabuse_categories', 'mentions', 'mention_sources', 'mention_links',
     'tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod', 'osint_errors',
@@ -395,7 +395,7 @@ function watchRows() {
     const l = e.last;
     let st = 'not checked yet';
     if (l) {
-      st = `${l.amount} ${esc(l.unit)}` + (l.usdt ? ' · ' + l.usdt + ' USDT' : '') + (l.tx_count ? ' · ' + fmt(l.tx_count) + ' tx' : '')
+      st = `${l.amount} ${esc(l.unit)}` + (l.usdt ? ' · ' + l.usdt + ' USDT' : '') + (l.usdc ? ' · ' + l.usdc + ' USDC' : '') + (l.tx_count ? ' · ' + fmt(l.tx_count) + ' tx' : '')
         + ` · checked ${esc(l.checked.slice(0, 16).replace('T', ' '))} UTC`;
     }
     return `<label><code title="${esc(e.address)}">${esc(e.address)}</code>`

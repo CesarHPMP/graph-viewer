@@ -399,10 +399,12 @@ graph-viewer watch check --every 15m   # keep running; Ctrl+C to stop
 - **Evidence:** each check is an audited balance lookup in
   `~/.graph-viewer/runs/watch-*`, with the raw API answers, so a movement can be
   shown later. The first check of an address only records its state.
-- **What counts as a movement:** a change in balance, USDT balance (Tron) or
-  number of transactions (Bitcoin; sent transactions on Ethereum). Ethereum
-  needs an Etherscan key (`--etherscan-key` or `GV_ETHERSCAN_KEY`); ERC-20
-  token balances are not checked yet.
+- **What counts as a movement:** a change in balance, USDT balance (Tron),
+  USDT or USDC balance (Ethereum, one call each) or number of transactions
+  (Bitcoin; sent transactions on Ethereum). Ethereum needs an Etherscan key
+  (`--etherscan-key` or `GV_ETHERSCAN_KEY`); other ERC-20 tokens are not
+  checked. A check whose stablecoin read fails reports an error and keeps the
+  previous state, so it is never taken for an emptied address.
 - **With the app closed:** run the `check --every` command in a terminal, or
   from a systemd user timer or cron.
 
@@ -415,7 +417,7 @@ about Bitcoin, Ethereum and Tron addresses:
 | Source | What | Needs |
 | --- | --- | --- |
 | OFAC SDN list | Exact match against every "Digital Currency Address" on the US Treasury's sanctions list (downloaded once per run; `--ofac-file` to use a saved copy) | nothing |
-| Balances | Current balance and activity: Esplora (Bitcoin), Etherscan (Ethereum), TronGrid (Tron, TRX and USDT) | Etherscan key for Ethereum |
+| Balances | Current balance and activity: Esplora (Bitcoin), Etherscan (Ethereum: ETH, USDT and USDC), TronGrid (Tron, TRX and USDT) | Etherscan key for Ethereum |
 | Stablecoin freezes | Asks the USDT and USDC contracts on Ethereum and Tron whether their issuer froze the address (`isBlackListed`, `isBlacklisted`) and, if so, what it still holds. A snapshot: the read time is kept as `frozen_checked_at`. Flag: `FROZEN` | Etherscan key for Ethereum |
 | Tron activator | Who created a Tron address, when its oldest incoming transaction is a TRX transfer and no TRC20 transfer came earlier (a TRC10 or TRC20 transfer can create an account too, and then nothing is named) (`tron_activator`, `tron_activated_at`, `tron_activation_tx`; a lead in the report). Hubs, tagged addresses and funders with 200 or more outgoing transactions are left out, since services activate countless accounts | none |
 | USDT blacklist history | Fetches every `AddedBlackList`, `RemovedBlackList` and `DestroyedBlackFunds` event of USDT on Ethereum (Etherscan) and on Tron (TronGrid, 200 a page), once per run and only for a chain the run has addresses on (the address is not an indexed topic, so events can't be filtered by it), keeps them as evidence and matches them here: `usdt_blacklist_history` shows when Tether added or removed the address and what it destroyed, even if it is not frozen now. Flag: `BLACKLIST_HISTORY` | Etherscan key for Ethereum |
