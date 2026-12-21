@@ -198,6 +198,9 @@ graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --network polygon --tok
   key the crawl stops at once with a message saying so. Scroll and zkSync
   were dropped because Etherscan V2 no longer serves them at all (checked
   live on 2026-12-21: "Missing or unsupported chainid").
+- `--source blockscout` reads OP (`optimism`) or Celo from Blockscout's
+  free explorers instead, with no API key. Its answers use Etherscan's
+  format; the crawl log and audit log name the explorer used.
 
 With any of these, each edge row gets six more columns: `network`,
 `transfer_type` (normal, internal or token), `asset`, `amount` (in the
