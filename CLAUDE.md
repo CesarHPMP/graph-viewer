@@ -15,7 +15,7 @@ Every line is a possible bug. Be conservative.
 A fix ships with a regression test that fails before the fix and passes after it (César, 2026-12-21).
 
 - Go code: a Go test.
-- The page's pure helpers (readers.js): `node --test frontend/test/`.
+- The page's pure helpers (readers.js): `node --test frontend/test/*.test.mjs`.
 - Anything you have to see: a check in `frontend/dist/selftest.js`, run in the real window by `GV_SELFTEST=1 graph-viewer` (CI runs it under xvfb). It exits 1 if a check fails.
 - Run the new test against the old code once, to see it fail.
 - Render UI changes in light and dark, with an empty and a loaded graph, before calling them done.
