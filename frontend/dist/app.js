@@ -284,6 +284,7 @@ function merge(g, label, mode) {
     entities_read: g.nodes.length, links_read: (g.edges || []).length, labels_applied: nl || 0,
     entities_now: graph.order, links_now: graph.size,
   });
+  if (!restoring) localChecks();
   hasSavedLayout = false;
   graph.forEachNode((k, a) => { if (a.mx !== undefined) hasSavedLayout = true; });
   if (replace) {

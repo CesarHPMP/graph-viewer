@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/CesarHPMP/graph-viewer/internal/osint"
 	"github.com/CesarHPMP/graph-viewer/internal/tags"
 )
 
@@ -57,20 +61,65 @@ func (a *App) TagsStatus() (TagsInfo, error) {
 	return TagsInfo{Dir: l.Dir, Packs: l.Packs, Addresses: l.Addresses(), GraphSense: tags.ReadManifest(l.Dir), Errors: l.Errors}, nil
 }
 
-// TagsMatch returns the library's tags for each value that has any. Nothing
-// leaves the computer.
-func (a *App) TagsMatch(values []string) (map[string][]tags.Tag, error) {
+// LocalFound is what the local checks found: tags from the library and
+// entries on the saved OFAC sanctions list, with that list's date and
+// SHA-256 ("" when no list has been saved yet).
+type LocalFound struct {
+	Tags            map[string][]tags.Tag       `json:"tags"`
+	Sanctions       map[string][]osint.Sanction `json:"sanctions"`
+	SanctionsAsOf   string                      `json:"sanctions_as_of"`
+	SanctionsSHA256 string                      `json:"sanctions_sha256"`
+}
+
+// The saved sanctions list, parsed once per version of the file.
+var (
+	sdnMu    sync.Mutex
+	sdnSaved time.Time
+	sdnVal   map[string][]osint.Sanction
+	sdnSum   string
+)
+
+// LocalMatch checks values against the tag library and the sanctions list
+// saved by the last OSINT run. Nothing leaves the computer.
+func (a *App) LocalMatch(values []string) (LocalFound, error) {
+	f := LocalFound{Tags: map[string][]tags.Tag{}, Sanctions: map[string][]osint.Sanction{}}
 	l, err := library()
 	if err != nil {
-		return nil, err
+		return f, err
 	}
-	out := map[string][]tags.Tag{}
 	for _, v := range values {
 		if ts := l.Lookup(v); len(ts) > 0 {
-			out[v] = ts
+			f.Tags[v] = ts
 		}
 	}
-	return out, nil
+	st, err := os.Stat(osint.OFACCache())
+	if err != nil {
+		return f, nil // no list saved yet
+	}
+	sdnMu.Lock()
+	defer sdnMu.Unlock()
+	if !st.ModTime().Equal(sdnSaved) {
+		data, err := os.ReadFile(osint.OFACCache())
+		if err != nil {
+			return f, err
+		}
+		if sdnVal, _, err = osint.ParseSDN(data); err != nil {
+			return f, err
+		}
+		sum := sha256.Sum256(data)
+		sdnSaved, sdnSum = st.ModTime(), hex.EncodeToString(sum[:])
+	}
+	f.SanctionsAsOf, f.SanctionsSHA256 = sdnSaved.UTC().Format(time.RFC3339), sdnSum
+	for _, v := range values {
+		k := v
+		if strings.HasPrefix(k, "0x") {
+			k = strings.ToLower(k)
+		}
+		if s := sdnVal[k]; len(s) > 0 {
+			f.Sanctions[v] = s
+		}
+	}
+	return f, nil
 }
 
 // TagsUpdate downloads GraphSense's public packs, pinned to its latest

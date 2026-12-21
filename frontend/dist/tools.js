@@ -119,7 +119,7 @@ function applyOsint(rows) {
 // ---------- tag library ----------
 // Who an address belongs to, from the local library of TagPacks. Matching
 // happens in the desktop app; nothing is sent anywhere.
-let tagMatches = new Map(), depositGuesses = new Map(), depositClusters = new Map();
+let tagMatches = new Map(), depositGuesses = new Map(), depositClusters = new Map(), sanctions = { found: new Map() };
 // The exchange an entity belongs to, from library tags or OSINT owner data.
 function exchangeOf(k) {
   const d = graph.getNodeAttribute(k, 'd');
@@ -184,7 +184,7 @@ async function tagBox(k) {
   const box = $('tagBox'); if (!box || !GV.native) return;
   const v = graph.getNodeAttribute(k, 'd').label;
   let m = {};
-  try { m = await GV.app.TagsMatch([v]); } catch (e) { return; }
+  try { m = (await GV.app.LocalMatch([v])).tags; } catch (e) { return; }
   const ts = m[v] || [];
   if (selected !== k || !ts.length) return;
   box.innerHTML = `<h2>Tag library · ${fmt(ts.length)}</h2>` + ts.slice(0, 8).map(tagLine).join('') + (ts.length > 8 ? `<p class="small">and ${fmt(ts.length - 8)} more</p>` : '');
@@ -224,8 +224,9 @@ async function tagCheckGraph() {
   const vals = [];
   graph.forEachNode((k, a) => { if (chainOf(a.d.label)) vals.push(a.d.label); });
   let m = {};
-  try { m = await GV.app.TagsMatch(vals); } catch (e) { $('tMatch').textContent = String(e.message || e); return; }
-  tagMatches = new Map(Object.entries(m));
+  try { m = await GV.app.LocalMatch(vals); } catch (e) { $('tMatch').textContent = String(e.message || e); return; }
+  tagMatches = new Map(Object.entries(m.tags || {}));
+  sanctions = { found: new Map(Object.entries(m.sanctions || {})), asOf: m.sanctions_as_of, sha256: m.sanctions_sha256 };
   const n = tagMatches.size;
   depositGuesses = findDeposits();
   depositClusters = findDepositClusters();
@@ -236,8 +237,16 @@ async function tagCheckGraph() {
   else if (depositGuesses.size) match += ` ${fmt(depositGuesses.size)} more look like exchange deposit addresses: everything each sends`;
   if (depositGuesses.size) match += ' goes to one exchange. That is a guess, and is marked as one.';
   if (depositClusters.size) match += ` ${fmt(depositClusters.size)} addresses paid a deposit address a tag names, so each may be that exchange customer. Anyone can pay a deposit address, the victim or someone paying for something included: confirm with the exchange.`;
+  match += !sanctions.asOf ? ' No sanctions list is saved yet: an OSINT run with OFAC on saves one.'
+    : ` ${fmt(sanctions.found.size)} on the OFAC list saved ${sanctions.asOf.slice(0, 10)}.`;
   $('tMatch').textContent = match;
-  $('tApply').disabled = !n && !depositGuesses.size && !depositClusters.size;
+}
+// The local checks run after every crawl or import: the tag library and the
+// saved sanctions list, matched on this computer, each match logged.
+async function localChecks() {
+  if (!GV.native || viewOnly || !graph.order) return;
+  await tagCheckGraph();
+  applyChecks();
 }
 function tagMineList() {
   const rows = [];
@@ -289,7 +298,7 @@ $('tUpdate').onclick = async (ev) => {
   if (offline) { toast('Offline: go online to download the tag library'); return; }
   const b = ev.currentTarget; b.disabled = true; b.textContent = 'Downloading…';
   $('tLog').style.display = ''; $('tLog').textContent = 'Downloading GraphSense\'s public TagPacks from GitHub…\n';
-  try { tagStatus(await GV.app.TagsUpdate()); if (graph.order) await tagCheckGraph(); b.textContent = 'Downloaded'; }
+  try { tagStatus(await GV.app.TagsUpdate()); await localChecks(); b.textContent = 'Downloaded'; }
   catch (e) { $('tLog').textContent += 'Failed: ' + (e.message || e) + '\n'; b.textContent = 'Download GraphSense\'s public tags'; }
   b.disabled = false;
 };
@@ -305,11 +314,9 @@ $('tFile').onchange = async () => {
     catch (e) { $('tLog').textContent += `${f.name}: ${e.message || e}\n`; }
   }
   try { tagStatus(await GV.app.TagsStatus()); } catch (e) {}
-  if (graph.order) tagCheckGraph();
+  localChecks();
 };
-$('tApply').onclick = (ev) => {
-  ev.preventDefault();
-  if (blocked('add tags')) return;
+function applyChecks() {
   const before = [];
   let n = 0;
   const byValue = new Map();
@@ -327,6 +334,18 @@ $('tApply').onclick = (ev) => {
     }
     d.props = props;
     if (!d.notes) d.notes = (ts[0].label || ts[0].category) + (ts[0].category && ts[0].label ? ' (' + ts[0].category + ')' : '');
+    n++;
+  }
+  // A listing is a fact about the list, as of the day it was saved.
+  for (const [v, ss] of sanctions.found) {
+    const k = byValue.get(v); if (!k) continue;
+    const d = graph.getNodeAttribute(k, 'd');
+    before.push([k, JSON.parse(JSON.stringify(d))]);
+    const flags = ((d.props.find((p) => (p[2] || p[0]) === 'osint_flags') || [])[1] || '').split(' ').filter((f) => f && f !== 'SANCTIONED');
+    d.props = d.props.filter((p) => !['osint_flags', 'ofac_entity', 'ofac_programs', 'sanctions_list'].includes(p[2] || p[0]));
+    d.props.push(['osint_flags', ['SANCTIONED', ...flags].join(' '), 'osint_flags'], ['ofac_entity', ss.map((s) => s.name).join('; '), 'ofac_entity'],
+      ['ofac_programs', [...new Set(ss.flatMap((s) => s.programs || []))].join(' '), 'ofac_programs'],
+      ['sanctions_list', `Listed on OFAC's SDN list as saved ${sanctions.asOf.slice(0, 10)} (SHA-256 ${sanctions.sha256})`, 'sanctions_list']);
     n++;
   }
   for (const [k, exn] of depositGuesses) {
@@ -358,11 +377,14 @@ $('tApply').onclick = (ev) => {
   const deposits = [...depositGuesses].map(([k, e]) => [graph.hasNode(k) ? graph.getNodeAttribute(k, 'd').label : k, e]);
   const exchanges = [];
   graph.forEachNode((k, a) => { const e = exchangeOf(k); if (e) exchanges.push([a.d.label, e]); });
-  step('tags applied', { entities: n, values: [...tagMatches.keys()].slice(0, 500), likely_deposits: deposits, exchanges: exchanges.slice(0, 500) });
+  if (!n) return;
+  step('tags applied', { automatic: true, entities: n, values: [...tagMatches.keys()].slice(0, 500), more_values: Math.max(0, tagMatches.size - 500),
+    sanctioned: [...sanctions.found].slice(0, 500).map(([v, ss]) => [v, ss.map((s) => s.name)]), sanctions_list_saved: sanctions.asOf || '', sanctions_list_sha256: sanctions.sha256 || '',
+    likely_deposits: deposits, exchanges: exchanges.slice(0, 500) });
   if (depositClusters.size) step('deposit clusters', { members: [...depositClusters].slice(0, 500).map(([k, m]) => [graph.getNodeAttribute(k, 'd').label, m.deposits, m.funder]) });
-  toast(`Tags added to ${fmt(n)} entities`);
+  toast(`Local checks: ${fmt(n)} entities tagged` + (sanctions.found.size ? ` · ${fmt(sanctions.found.size)} SANCTIONED` : ''));
   if (selected) renderDetails(selected);
-};
+}
 $('tSave').onclick = async (ev) => {
   ev.preventDefault();
   if (blocked('save tags')) return;

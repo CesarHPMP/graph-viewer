@@ -450,11 +450,22 @@ func (r *runner) loadOFAC() error {
 	if err != nil {
 		return err
 	}
+	var n int
+	if r.ofac, n, err = ParseSDN(data); err != nil {
+		return err
+	}
+	r.log.Printf("[ofac] %d sanctioned digital currency address(es) loaded", n)
+	return nil
+}
+
+// ParseSDN reads OFAC's sdn.xml: every digital currency address, by address
+// (EVM ones in lower case), and how many there are.
+func ParseSDN(data []byte) (map[string][]Sanction, int, error) {
 	var l sdnList
 	if err := xml.Unmarshal(data, &l); err != nil {
-		return fmt.Errorf("could not read the SDN list: %w", err)
+		return nil, 0, fmt.Errorf("could not read the SDN list: %w", err)
 	}
-	r.ofac = map[string][]Sanction{}
+	out := map[string][]Sanction{}
 	n := 0
 	for _, e := range l.Entries {
 		name := strings.TrimSpace(strings.TrimSpace(e.FirstName) + " " + strings.TrimSpace(e.LastName))
@@ -466,15 +477,14 @@ func (r *runner) loadOFAC() error {
 			if strings.HasPrefix(k, "0x") {
 				k = strings.ToLower(k)
 			}
-			r.ofac[k] = append(r.ofac[k], Sanction{Name: name, Programs: e.Programs, IDType: id.Type, UID: e.UID})
+			out[k] = append(out[k], Sanction{Name: name, Programs: e.Programs, IDType: id.Type, UID: e.UID})
 			n++
 		}
 	}
 	if n == 0 {
-		return errors.New("the SDN list has no digital currency addresses (format changed?)")
+		return nil, 0, errors.New("the SDN list has no digital currency addresses (format changed?)")
 	}
-	r.log.Printf("[ofac] %d sanctioned digital currency address(es) loaded", n)
-	return nil
+	return out, n, nil
 }
 
 // ---- per-address lookups ----------------------------------------------------

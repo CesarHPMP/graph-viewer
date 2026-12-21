@@ -706,6 +706,9 @@ func (k *crawler) loadResume() ([]item, error) {
 		n := &node{r.String("address"), r.String("role"), depth, recv, r.String("hub_reason"), r.Get("distinct_senders"), r.Get("distinct_recipients")}
 		k.nodes[n.addr] = n
 		k.order = append(k.order, n.addr)
+		if r.String("expanded") == "True" && n.addr != unfinished {
+			k.visited[n.addr] = true // expanded, even with no transfers to list
+		}
 		if !k.visited[n.addr] && n.role != "HUB_TERMINAL" {
 			queue = append(queue, item{n.addr, depth, recv})
 		}
@@ -808,7 +811,7 @@ func (k *crawler) write() error {
 	if err := pycsv.WriteFile(k.cfg.Out, fields, rows); err != nil {
 		return err
 	}
-	nf := []string{"address", "role", "min_depth_seen", "received_at", "is_contract", "hub_reason", "distinct_senders", "distinct_recipients"}
+	nf := []string{"address", "role", "min_depth_seen", "received_at", "is_contract", "hub_reason", "distinct_senders", "distinct_recipients", "expanded"}
 	if len(labels) > 0 {
 		nf = append(nf, "label", "category")
 	}
@@ -828,7 +831,8 @@ func (k *crawler) write() error {
 			_, ok := k.named[a]
 			isC = ok
 		}
-		for i, v := range []pycsv.Value{n.addr, n.role, n.depth, n.receivedAt, isC, n.hubReason, n.senders, n.recipients} {
+		expanded := k.visited[a] && a != k.current && n.role != "FETCH_FAILED" // read in full: continuing skips it
+		for i, v := range []pycsv.Value{n.addr, n.role, n.depth, n.receivedAt, isC, n.hubReason, n.senders, n.recipients, expanded} {
 			r.Set(nf[i], v)
 		}
 		if len(labels) > 0 {

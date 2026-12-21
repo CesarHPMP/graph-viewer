@@ -194,7 +194,9 @@ graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --network polygon --tok
 - `--network` picks the chain: `ethereum` (default), `polygon`, `arbitrum`,
   `linea`, `celo`, or a chain id. Since November 2025 Etherscan serves
   `bsc`, `base`, `optimism` and `avalanche` only on a paid plan; with a free
-  key the crawl stops at once with a message saying so.
+  key the crawl stops at once with a message saying so. Scroll and zkSync
+  were dropped because Etherscan V2 no longer serves them at all (checked
+  live on 2026-12-21: "Missing or unsupported chainid").
 
 With any of these, each edge row gets six more columns: `network`,
 `transfer_type` (normal, internal or token), `asset`, `amount` (in the
@@ -266,8 +268,8 @@ itself is unchanged):
   **Collapse cluster** on an address) draws each cluster as one entity, so
   you see flows between clusters instead of addresses; expand it to get the
   addresses back.
-- **Deposit clusters (EVM, from the tag library).** When **Apply tags**
-  finds a deposit address that a TagPack names, the EVM addresses that paid
+- **Deposit clusters (EVM, from the tag library).** When the local checks
+  find a deposit address that a TagPack names, the EVM addresses that paid
   it get `deposit_cluster` (`deposit:<address>`): an exchange gives each
   customer their own deposit address, so they may be one customer
   ([Victor 2020](https://doi.org/10.1007/978-3-030-51280-4_33)). Guessed
@@ -354,8 +356,12 @@ graph-viewer tags import colleague.yaml
 graph-viewer tags list               # every pack with its SHA-256
 ```
 
-- **In the app:** the **Tags** button downloads GraphSense's packs, imports tag
-  files from colleagues, checks the graph and adds matching tags to entities.
+- **In the app:** after every crawl or import the graph is checked on this
+  computer against the tag library and the OFAC sanctions list the last OSINT
+  run saved. Matching tags are added to the entities, a listed address gets
+  `SANCTIONED` with the list's date and SHA-256, and every match goes into the
+  case log. The **Tags** button downloads GraphSense's packs and imports tag
+  files from colleagues.
   An entity's panel lists every tag for it with its pack, source, confidence
   and date.
 - **Your own tags:** label entities, then **Save your labels as a tag file**
