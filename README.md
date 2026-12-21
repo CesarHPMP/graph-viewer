@@ -13,7 +13,7 @@ account, nothing uploaded anywhere.
   transaction. Each address gets its own time
   window after it received the funds. Hubs, contracts and change outputs are
   detected so the crawl doesn't explode.
-- **Theme**: the header button switches between Auto (follows the system), Dark
+- **Theme**: the ⋯ menu's theme button switches between Auto (follows the system), Dark
   and Light, and the app remembers the choice.
 - **Trace to…**: the shortest money trail between two entities, hop by hop,
   with amounts and dates, numbered on the graph (#1, #2…). You can copy it as
@@ -79,6 +79,11 @@ account, nothing uploaded anywhere.
   unless you untick that; your own labels on an address don't count. The
   report's 5-K lists them. It counts paths, not money: a shared address may
   hold none of a given victim's funds.
+- **Minimal layout**: the header keeps search, Export and Import; crawls,
+  OSINT, tags, watch and victims converge sit under *Investigate*, and view
+  only, offline, theme and help under *⋯* (which shows "View only" while it
+  is on). Side-panel sections fold, and *+* on the canvas adds entities,
+  links and new graphs.
 - **Tabs**: every graph you open (or *New graph*, or a finished crawl) gets
   its own tab, and *Add* merges into the open one. Tabs are kept between
   sessions; switching a tab starts its undo history afresh and clears a

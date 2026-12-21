@@ -2241,6 +2241,11 @@ async function restore() {
   return false;
 }
 
+// Menus close when one of their items is chosen, or on a click elsewhere.
+document.addEventListener('click', (ev) => {
+  document.querySelectorAll('details.menu[open]').forEach((m) => { if (!m.contains(ev.target) || ev.target.closest('.pop button')) m.open = false; });
+});
+
 // ---------- tabs: one graph each ----------
 // The open tab's graph is the live one; the others wait as saved snapshots.
 const tabId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);

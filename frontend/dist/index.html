@@ -48,6 +48,13 @@ main{position:relative;display:grid;grid-template-columns:250px minmax(0,1fr) au
 aside{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:14px;min-height:0}
 aside h2,#details h2{font-size:12px;font-weight:600;color:var(--mute);margin:18px 0 8px}
 aside h2:first-child{margin-top:0}
+aside summary{list-style:none;cursor:pointer}aside summary::-webkit-details-marker{display:none}
+aside summary h2{display:inline-block}aside summary h2::after{content:' ▸'}aside details[open]>summary h2::after{content:' ▾'}
+aside details:first-child summary h2{margin-top:0}
+.menu{position:relative}.menu>summary{list-style:none;cursor:pointer}.menu>summary::-webkit-details-marker{display:none}
+.menu .pop{position:absolute;right:0;top:calc(100% + 6px);display:flex;flex-direction:column;gap:4px;padding:6px;min-width:170px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgb(0 0 0/.18);z-index:20}
+.menu .pop.left{left:0;right:auto}
+body.viewonly #moreBtn{background:var(--acc);color:var(--acc-ink)}body.viewonly #moreBtn::after{content:'View only'}.menu .pop .btn{justify-content:flex-start}
 .types label{display:flex;align-items:center;gap:9px;padding:5px 6px;border-radius:6px;cursor:pointer;font-size:14px}
 .types label:hover{background:var(--hover)}
 .types input{accent-color:var(--ink);width:16px;height:16px;margin:0}
@@ -206,24 +213,29 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <div class="results" id="results" role="listbox"></div>
     </div>
     <div class="stats" id="stats">No graph open</div>
-    <button class="btn view" id="viewBtn" aria-pressed="false" title="Click to switch to view only">Editing</button>
-    <button class="btn view" id="offBtn" aria-pressed="false" hidden title="Online: crawls and lookups contact outside services. Click to go offline.">Online</button>
-    <button class="btn" id="themeBtn" aria-label="Switch theme">Auto</button>
-    <button class="btn" id="helpBtn" aria-label="Help and shortcuts" title="Help and shortcuts">?</button>
-    <button class="btn edit" id="crawlBtn">Crawl</button>
-    <button class="btn" id="watchBtn" title="Watched addresses: alerts when funds move">Watch</button>
-    <button class="btn" id="tagsBtn" title="Who addresses belong to: your own tags, colleagues' and GraphSense's public tags, checked on this computer">Tags</button>
-    <button class="btn edit" id="osintBtn" title="Sanctions, owners, balances and public mentions of the graph's addresses">OSINT</button>
+    <details class="menu"><summary class="btn">Investigate ▾</summary><div class="pop">
+      <button class="btn edit" id="crawlBtn">Crawl</button>
+      <button class="btn edit" id="osintBtn" title="Sanctions, owners, balances and public mentions of the graph's addresses">OSINT</button>
+      <button class="btn" id="tagsBtn" title="Who addresses belong to: your own tags, colleagues' and GraphSense's public tags, checked on this computer">Tags</button>
+      <button class="btn" id="watchBtn" title="Watched addresses: alerts when funds move">Watch</button>
+      <button class="btn" id="convBtn" title="With several victims' crawls added together: the addresses most of their money paths reach">Victims converge</button>
+    </div></details>
+    <details class="menu"><summary class="btn" id="moreBtn" aria-label="Settings and help">⋯</summary><div class="pop">
+      <button class="btn view" id="viewBtn" aria-pressed="false" title="Click to switch to view only">Editing</button>
+      <button class="btn view" id="offBtn" aria-pressed="false" hidden title="Online: crawls and lookups contact outside services. Click to go offline.">Online</button>
+      <button class="btn" id="themeBtn" aria-label="Switch theme">Auto</button>
+      <button class="btn" id="helpBtn" aria-label="Help and shortcuts" title="Help and shortcuts">Help</button>
+    </div></details>
     <button class="btn" id="exportBtn">Export</button>
     <button class="btn pri imp" id="open">Import</button>
     <input id="file" type="file" multiple accept=".mtgl,.mtgx,.graphml,.xml,.csv,.tsv,.txt,.json" hidden>
   </header>
   <main>
     <aside id="side">
-      <h2>Entity types</h2>
+      <details open><summary><h2>Entity types</h2></summary>
       <div class="types" id="types"><p class="small">Open a graph to see its entity types.</p></div>
-      <div class="row" style="margin-top:8px"><button class="btn" id="allT">Show all</button><button class="btn" id="noneT">Hide all</button></div>
-      <h2>Filters</h2>
+      <div class="row" style="margin-top:8px"><button class="btn" id="allT">Show all</button><button class="btn" id="noneT">Hide all</button></div></details>
+      <details open><summary><h2>Filters</h2></summary>
       <label class="check"><input type="checkbox" id="onlyNotes"> Only labelled entities</label>
       <label class="check"><input type="checkbox" id="hideLeaves"> Hide single-link entities</label>
       <label class="check" id="noFakeL" hidden title="Tokens that copy a known name (USDT, USDC…) from another contract, and possible address poisoning: zero or dust transfers with a look-alike of a real counterparty (a heuristic)"><input type="checkbox" id="noFake"> Hide fake tokens and possible poisoning</label>
@@ -234,11 +246,11 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <label class="check" id="walletAllL" hidden title="Draw each cluster of addresses spent together (crawl with --analyze) as one entity. They may share an owner; the common-input heuristic can be wrong."><input type="checkbox" id="walletAll"> Collapse clusters</label>
       <div id="amtFilter" hidden><label class="fl">Hide links below this amount<input type="number" id="minAmt" min="0" step="any" placeholder="e.g. 0.001" inputmode="decimal"></label><select id="amtUnit" aria-label="Unit of the minimum" hidden></select></div>
       <div id="dateFilter" hidden><div class="dates"><label class="fl">Links from<input type="date" id="dFrom"></label><label class="fl">to<input type="date" id="dTo"></label></div><div class="row play"><button class="btn sm" id="dReset" type="button">All dates</button><button class="btn sm" id="dPlay" type="button" title="Show the links appearing in date order">▶ Play</button></div><input type="range" id="dSlide" min="0" max="100" value="100" aria-label="Show links up to this date"></div>
-      <h2>Layout</h2>
+      </details>
+      <details><summary><h2>Layout</h2></summary>
       <div class="lay" id="layouts">
         <button class="btn" data-l="force" title="Live force-directed layout">Force</button>
         <button class="btn" data-l="hierarchy" title="Columns from the seed or selected entity, following the money">Hierarchy</button>
-        <button class="btn" id="convBtn" title="With several victims' crawls added together: the addresses most of their money paths reach">Victims converge</button>
         <button class="btn" data-l="radial" title="Rings around the selected entity or seed">Radial</button>
         <button class="btn" data-l="type" title="One cluster per entity type">By type</button>
         <button class="btn" data-l="circle">Circle</button>
@@ -247,22 +259,24 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
         <button class="btn" data-l="maltego" id="layoutMaltego" title="Positions saved in the Maltego file">Maltego</button>
       </div>
       <p class="small">Hierarchy and Radial start from the selected entity, or from the seed. Dragging an entity pins it, and layouts leave pinned entities where they are. Undo with Ctrl+Z.</p>
-      <button class="btn sm" id="unpinAll" type="button" hidden>Unpin all</button>
-      <h2>Display</h2>
+      <button class="btn sm" id="unpinAll" type="button" hidden>Unpin all</button></details>
+      <details><summary><h2>Display</h2></summary>
       <label class="check"><input type="checkbox" id="showLabels" checked> Entity labels</label>
       <label class="check"><input type="checkbox" id="showEdges" checked> Links</label>
       <label class="check" id="widthAmtL" hidden><input type="checkbox" id="widthAmt" checked> Thicker links for bigger amounts</label>
-      <label class="fl">Link values<select id="edgeLabelMode"><option value="select">On the selected entity</option><option value="always">Always</option><option value="off">Never</option></select></label>
+      <label class="fl">Link values<select id="edgeLabelMode"><option value="select">On the selected entity</option><option value="always">Always</option><option value="off">Never</option></select></label></details>
       <p class="small" style="margin-top:14px">Drop .mtgl, .mtgx, GraphML or any CSV anywhere. Files stay on this computer.</p>
       <p class="saved" id="saved"></p>
     </aside>
     <section id="stage">
       <div id="sigma"></div>
       <div class="tools">
-        <button class="btn sm edit" id="addEnt" title="Add entity (N)">+ Entity</button>
-        <button class="btn sm edit" id="addLink" title="Add link (L)">+ Link</button>
+        <details class="menu edit"><summary class="btn sm" aria-label="Add">+</summary><div class="pop left">
+          <button class="btn sm" id="addEnt" title="Add entity (N)">Entity</button>
+          <button class="btn sm" id="addLink" title="Add link (L)">Link</button>
+          <button class="btn sm" id="newGraph" title="Start an empty graph in a new tab">New graph</button>
+        </div></details>
         <button class="btn sm edit" id="undo" title="Undo (Ctrl+Z)">Undo</button>
-        <button class="btn sm edit" id="newGraph" title="Start an empty graph in a new tab">New graph</button>
         <span id="tabs" class="tabs" aria-label="Open graphs"></span>
       </div>
       <div class="modebar" id="modeBar"><span id="modeText"></span><button id="modeCancel">Cancel</button></div>
