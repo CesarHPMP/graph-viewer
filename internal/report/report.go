@@ -765,7 +765,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 			if sum == "" {
 				sum = "ausente: " + str(e.Data["missing"])
 			}
-			w(`<tr><td>%d</td><td>%s</td><td><code>%s</code></td><td>%s</td><td class="hash">%s</td></tr>`, f.ref[e.Hash], h(kind), h(name), size(num(e.Data["bytes"])), h(sum))
+			w(`<tr><td>%s</td><td>%s</td><td><code>%s</code></td><td>%s</td><td class="hash">%s</td></tr>`, f.ref[e.Hash], h(kind), h(name), size(num(e.Data["bytes"])), h(sum))
 		}
 		w(`</table>`)
 	}
@@ -826,7 +826,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	// 7. Registro de eventos
 	w(`<h2>7. Registro de eventos</h2><table><tr><th>#</th><th>Data/hora (UTC)</th><th>Evento</th><th>Detalhes</th><th>Hash da entrada</th></tr>`)
 	for _, e := range es {
-		w(`<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, f.ref[e.Hash], h(fmtTime(e.Time)), h(ptKind(e.Kind)), h(summary(e)), h(e.Hash[:min(16, len(e.Hash))])+"…")
+		w(`<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, f.ref[e.Hash], h(fmtTime(e.Time)), h(ptKind(e.Kind)), h(summary(e)), h(e.Hash[:min(16, len(e.Hash))])+"…")
 	}
 	w(`</table>`)
 
@@ -915,7 +915,7 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 			name = "<s>" + name + "</s>"
 			dir += fmt.Sprintf("; <b>retirada pelo examinador em %s</b> (entrada %s, hash <code>%s</code>), mantida aqui porque o registro não apaga o que foi gravado", h(fmtTime(x.Time)), f.ref[x.Hash], h(x.Hash))
 		}
-		w(`<h3>%s</h3><p class="small">Salva em %s (entrada %d do registro, hash <code>%s</code>); caminho %s.</p>
+		w(`<h3>%s</h3><p class="small">Salva em %s (entrada %s do registro, hash <code>%s</code>); caminho %s.</p>
 `, name, h(fmtTime(str(e.Data["saved_at"]))), f.ref[e.Hash], h(e.Hash), dir)
 		if b, ok := e.Data["bottleneck"].(map[string]any); ok {
 			w(`<p class="small"><b>No máximo %s %s</b> percorreram o caminho inteiro: a ligação #%d não leva mais. É um limite superior, não o valor movimentado.</p>`,

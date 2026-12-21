@@ -55,6 +55,9 @@ func TestReport(t *testing.T) {
 			t.Errorf("report lacks %q", want)
 		}
 	}
+	if i := strings.Index(page, "%!"); i >= 0 {
+		t.Error("a format verb does not match its value: " + page[max(0, i-80):i+40])
+	}
 	if strings.Contains(page, "Tarde demais”") {
 		t.Error("a quesito cites a trace saved after it")
 	}
@@ -163,6 +166,9 @@ func TestReportCaseChain(t *testing.T) {
 	page, r, err := Build(context.Background(), dir, Case{}, false, "test") // the second session is still open
 	if err != nil || !r.OK() || r.Entries != 8 {
 		t.Fatalf("chain: %v %+v, %d entries", err, r.Problems, r.Entries)
+	}
+	if i := strings.Index(page, "%!"); i >= 0 {
+		t.Error("a format verb does not match its value: " + page[max(0, i-80):i+40])
 	}
 	if strings.Count(page, "<s>Dup</s>") != 1 || !strings.Contains(page, "retirada pelo examinador") {
 		t.Error("the withdrawn trace must print once, struck")
