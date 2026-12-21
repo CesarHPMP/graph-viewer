@@ -191,10 +191,10 @@ graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --network polygon --tok
   and the app's "Hide fake tokens and possible poisoning" switch hides links
   made only of such transfers.
 - `--internal` follows value moved by contracts (internal transactions).
-- `--network` picks the chain: `ethereum` (default), `bsc`, `polygon`,
-  `arbitrum`, `optimism`, `base`, `avalanche`, `linea`, `scroll`, `zksync`, `celo`,
-  or a chain id. One Etherscan key covers them all, though the free tier
-  may not include every network.
+- `--network` picks the chain: `ethereum` (default), `polygon`, `arbitrum`,
+  `linea`, `celo`, or a chain id. Since November 2025 Etherscan serves
+  `bsc`, `base`, `optimism` and `avalanche` only on a paid plan; with a free
+  key the crawl stops at once with a message saying so.
 
 With any of these, each edge row gets six more columns: `network`,
 `transfer_type` (normal, internal or token), `asset`, `amount` (in the

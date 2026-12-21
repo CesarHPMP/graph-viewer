@@ -169,3 +169,22 @@ func TestBadKey(t *testing.T) {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 }
+
+// A network the free key doesn't cover stops the crawl with one clear error.
+func TestPaidNetwork(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		json.NewEncoder(w).Encode(map[string]any{"status": "0", "message": "NOTOK", "result": "Free API access is not supported for this chain. Please upgrade your api plan for full chain coverage. https://etherscan.io/apis"})
+	}))
+	defer srv.Close()
+	old := APIBase
+	APIBase = srv.URL
+	defer func() { APIBase = old }()
+	dir := t.TempDir()
+	pa, _ := crawl.Parse("t", []string{"--api-key", "k", "--network", "base", "--seed", "0x0000000000000000000000000000000000000001", "--rate-sleep", "0", "--out", filepath.Join(dir, "e.csv"), "--nodes-out", filepath.Join(dir, "n.csv")}, Options)
+	err := Run(context.Background(), ConfigFrom(pa), crawl.Log{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}})
+	if err == nil || !strings.Contains(err.Error(), "paid plan") || calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+}

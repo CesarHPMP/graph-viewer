@@ -146,11 +146,26 @@ func (c *client) get(params url.Values) (map[string]any, error) {
 	if err := json.Unmarshal(body, &data); err != nil {
 		return nil, err
 	}
-	// A refused key fails every call alike: stop the crawl, not one address.
-	if r := fmt.Sprint(data["result"]); data["status"] == "0" && strings.Contains(strings.ToLower(strings.ReplaceAll(r, " ", "")), "apikey") {
-		return nil, fmt.Errorf("etherscan refused the API key: %s", r)
+	// These fail every call alike: stop the crawl, not one address.
+	if r := fmt.Sprint(data["result"]); data["status"] == "0" {
+		flat := strings.ToLower(strings.ReplaceAll(r, " ", ""))
+		for text, why := range refusals {
+			if strings.Contains(flat, text) {
+				return nil, fmt.Errorf("%s: %s", why, r)
+			}
+		}
 	}
 	return data, nil
+}
+
+// refusals are Etherscan answers that no retry can fix, by their text
+// without spaces. Since Nov 2025 BNB Smart Chain, Base, OP and Avalanche
+// need a paid plan.
+var refusals = map[string]string{
+	"apikey":                      "etherscan refused the API key",
+	"freeapiaccessisnotsupported": "etherscan serves this network only on a paid plan (pago no Etherscan)",
+	"unsupportedchainid":          "etherscan doesn't support this network",
+	"freeapilimitreached":         "etherscan's daily limit for free keys on this network is used up",
 }
 
 // code is the address's contract code, "0x" for a plain wallet. A failed
@@ -953,7 +968,7 @@ var Options = []crawl.Opt{
 	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level"},
 	{Name: "--reexpand-hubs", Kind: "flag"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
-	{Name: "--network", Kind: "str", Default: "ethereum", Help: "EVM network to crawl through Etherscan: ethereum, bsc, polygon, arbitrum, optimism, base, avalanche, linea, scroll, zksync, celo, or a chain id (a free API key may not cover every network)"},
+	{Name: "--network", Kind: "str", Default: "ethereum", Help: "EVM network to crawl through Etherscan: ethereum, polygon, arbitrum, linea, celo; bsc, base, optimism and avalanche need a paid Etherscan plan; or a chain id"},
 	{Name: "--tokens", Kind: "list", Help: "Also follow ERC-20 transfers: 'all', or tokens by symbol (USDT USDC DAI WETH, BRZ BRLA BRL1; official contracts only) or contract address"},
 	{Name: "--internal", Kind: "flag", Help: "Also follow internal transfers (value moved by contracts)"},
 	{Name: "--identify-contracts", Kind: "flag", Help: "After the crawl, ask Etherscan for the verified name of every contract found and classify it as SWAP (router, DEX), BRIDGE (funds leave for another chain), MIXER, TOKEN or CONTRACT; adds contract_name and contract_kind to the nodes file"},

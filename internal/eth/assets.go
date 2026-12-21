@@ -34,8 +34,6 @@ var Networks = []Network{
 	{"base", "8453", "ETH"},
 	{"avalanche", "43114", "AVAX"},
 	{"linea", "59144", "ETH"},
-	{"scroll", "534352", "ETH"},
-	{"zksync", "324", "ETH"},
 	{"celo", "42220", "CELO"},
 }
 
