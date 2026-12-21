@@ -36,7 +36,8 @@
 
     // The address in the inspector stays on one line.
     select(key(A('2')));
-    check('address on one line', getComputedStyle(document.querySelector('#details .val')).whiteSpace === 'nowrap');
+    const val = document.querySelector('#details .val');
+    check('address on one line, not cut', getComputedStyle(val).whiteSpace === 'nowrap' && val.scrollWidth <= val.clientWidth && val.title === A('2'), `${val.scrollWidth} > ${val.clientWidth}`);
     // The inspector's everyday actions fit one row; the rest are behind More.
     const tops = [...document.querySelectorAll('#details .acts:not(.dz) > .btn, #details .acts > .menu')].map((b) => rect(b).top);
     check('inspector actions on one row', new Set(tops).size === 1, tops.join());
