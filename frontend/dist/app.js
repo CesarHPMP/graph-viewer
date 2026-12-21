@@ -25,6 +25,7 @@ let linkShown = () => true;
 const isFake = (a) => /NOT THE OFFICIAL/i.test(a.unit) || !!(a.tx && a.tx.poison);
 const day = (t) => new Date(t).toISOString().slice(0, 10);
 const minByUnit = new Map(); // unit -> the amount filter's minimum for links in it
+let filtersOn = 0, railOn = '', railLast = 'filters'; // active filters; the open side panel and the last one
 let hiddenEdges = new Set(), parallel = new Map(), flow = { amt: false, lo: 0, hi: 0, t0: NaN, t1: NaN };
 let pathNodes = null, pathEdges = null, pathFrom = null, pathEnds = [];
 const pathLabels = new Map(); // trace link -> "#3 · 2024-02-15 UTC · 1.2 BTC"
@@ -828,6 +829,7 @@ function applyFilters(again) {
   const dayStart = (t) => Date.parse(day(t));
   const dates = !isNaN(flow.t0) && ((!isNaN(day0) && day0 > dayStart(flow.t0)) || (!isNaN(day1) && day1 < dayStart(flow.t1) + 864e5));
   const noFake = $('noFake').checked;
+  filtersOn = [hiddenTypes.size, notes, leaves, minDeg, anyMin, dates, noFake && !$('noFakeL').hidden, $('walletAll').checked].filter(Boolean).length;
   if (anyMin || dates || noFake) {
     const ok = (a) => !(noFake && isFake(a)) && (isNaN(a.amt) || a.amt >= minOf(a)) && (!dates || isNaN(a.t0) || ((isNaN(day1) || a.t0 < day1) && (isNaN(day0) || a.t1 >= day0)));
     linkShown = ok;
@@ -873,7 +875,7 @@ function applyFilters(again) {
   if (sig !== walletSig && again !== true) { walletSig = sig; groupParallel(); applyFilters(true); return; }
   if (selected && hiddenNodes.has(selected)) { selected = null; closeDetails(); }
   if (flowSet) flowSet = graph.hasNode(flowSet.from) ? flowFrom(flowSet.from, flowSet.timed) : null; // follow the filters
-  setFocus(); stats();
+  setFocus(); stats(); filterChip();
 }
 ['onlyNotes', 'hideLeaves', 'noFake', 'dFrom', 'dTo', 'bundleAuto', 'changes'].forEach((id) => $(id).addEventListener('change', applyFilters));
 $('walletAll').addEventListener('change', () => { flippedClusters.clear(); applyFilters(); });
@@ -1830,6 +1832,7 @@ setTimeout(() => { if (!store.get('help-seen') && !document.querySelector('dialo
 addEventListener('keydown', (e) => {
   if (e.target.matches('input,textarea,select') || document.querySelector('dialog[open]')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); showPanel(railOn || railLast); }
   else if (viewOnly && !(e.ctrlKey || e.metaKey || e.altKey) && /^(n|l|Delete)$/i.test(e.key)) { e.preventDefault(); blocked(); }
   else if (e.ctrlKey || e.metaKey || e.altKey) return;
   else if (e.key === '/') { e.preventDefault(); $('q').focus(); }
@@ -2025,7 +2028,33 @@ addEventListener('dragenter', (e) => { if ([...e.dataTransfer.types].includes('F
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dropping'); } });
 addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; document.body.classList.remove('dropping'); openFiles(e.dataTransfer.files); });
-$('toggleSide').onclick = () => $('side').classList.toggle('open');
+
+// ---------- rail: one side panel at a time ----------
+// An icon opens its panel, the same icon or Ctrl+B folds it.
+function showPanel(p) {
+  railOn = p === railOn ? '' : p;
+  if (railOn) railLast = railOn;
+  $('side').hidden = !railOn;
+  document.querySelectorAll('#rail [data-p], #side>[data-p]').forEach((el) => el.classList.toggle('on', el.dataset.p === railOn));
+  filterChip();
+}
+$('rail').onclick = (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  if (b.dataset.p === 'help') openHelp(); else showPanel(b.dataset.p);
+};
+// Buttons that stand in for another one, or open a panel.
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('[data-click]'); if (!t) return;
+  const [a, b] = t.dataset.click.split(':');
+  if (a === 'rail') showPanel(b); else $(a).click();
+});
+// With the filters folded away, a chip says how many are on.
+function filterChip() {
+  $('filterChip').hidden = !filtersOn || railOn === 'filters';
+  $('filterChip').textContent = `Filters · ${filtersOn}`;
+}
+$('filterChip').onclick = () => showPanel('filters');
+$('traceTool').onclick = () => (selected && $('pathV') ? $('pathV').click() : toast('Select an entity first, then Trace'));
 
 // ---------- export ----------
 function compactJson() {

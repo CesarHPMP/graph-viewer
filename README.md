@@ -79,11 +79,15 @@ account, nothing uploaded anywhere.
   unless you untick that; your own labels on an address don't count. The
   report's 5-K lists them. It counts paths, not money: a shared address may
   hold none of a given victim's funds.
-- **Minimal layout**: the header keeps search, Export and Import; crawls,
-  OSINT, tags, watch and victims converge sit under *Investigate*, and view
-  only, offline, theme and help under *⋯* (which shows "View only" or
-  "Offline" while either is on; Esc closes a menu). Side-panel sections fold, and *+* on the canvas adds entities,
-  links and new graphs.
+- **Minimal layout**: the top bar holds the graph tabs, search, *⋯* and
+  Import. *⋯* has Crawl, OSINT, Export, view only, offline, theme and help
+  (it shows "View only" or "Offline" while either is on; Esc closes a menu).
+  Icons on the left open one panel at a time (Filters, Layout and display,
+  Case, Tags and Watch, Help); click the icon again or press Ctrl+B to fold
+  it, and a "Filters · N" chip says how many filters are on while folded.
+  Crawl, OSINT, Watch and Trace to… also sit on the selected entity. A pill
+  at the bottom of the canvas adds entities, links and new graphs, traces,
+  opens the layouts, fits, zooms and undoes.
 - **Tabs**: every graph you open (or *New graph*, or a finished crawl) gets
   its own tab, and *Add* merges into the open one. Tabs are kept between
   sessions; switching a tab starts its undo history afresh and clears a
@@ -647,7 +651,7 @@ not in the case report.
 
 ## Offline mode
 
-The **Online / Offline** button in the top bar (or `--offline` on any command,
+The **Online / Offline** item under *⋯* (or `--offline` on any command,
 or `GV_OFFLINE=1`) stops the app from contacting anything but this computer
 and the local network, so no address under investigation leaves the machine.
 It is enforced for every request the program makes, not just by the buttons.
@@ -742,7 +746,7 @@ from when. A repeated 8-address Bitcoin crawl took 0.4 s instead of 12 s.
 
 ## View only
 
-Press **Editing** in the top bar to switch to **View only**. The graph then
+Choose **Editing** under *⋯* to switch to **View only**. The graph then
 can't be changed: no adding, editing, labelling or deleting, no undo, no
 crawls, and an imported file replaces the view instead of merging into it.
 Searching, filters, layouts, **Trace to…**, verifying logs and exports all
