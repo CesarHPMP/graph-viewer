@@ -180,8 +180,18 @@ graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --depth 3 --start-date 
 graph-viewer eth --help
 ```
 
+**Where a crawl starts:** at the seed's first receipt, or its first one on or
+after `--start-date`. Each address is then followed from the first payment
+that reached it until `--window-days` after the last one. With `--direction
+backward` it is looked up from `--window-days` before the first payment it
+made towards the seed until the last one. `--anchor-date` puts the seed's
+window at one exact date instead. The log says how many of the seed's own
+payments its window leaves out. A payment that reaches an address after it was
+already expanded, from another at the same depth, doesn't widen its window.
+
 The options and output CSVs (`*_graph.csv`, `*_nodes_out.csv`) are the same
-as the original Python crawlers. Anything written for those files, such as
+as the original Python crawlers, plus a `last_received_at` column for each
+address. Anything written for those files, such as
 resume runs, label CSVs or Maltego imports, keeps working. A few options are
 new in the Go version:
 
@@ -855,7 +865,7 @@ in `frontend/dist/vendor`.
 | `internal/osint` | OSINT on addresses (OFAC, balances, tags, GitHub, Chainabuse) |
 | `internal/pycsv` | CSV and number formatting identical to Python's `csv` module |
 | `internal/mockchain` | Made-up Bitcoin and Ethereum histories served over HTTP for tests |
-| `internal/parity` | Checks the Go crawlers against the Python originals, byte for byte |
+| `internal/parity` | Checks the crawlers against the files in `testdata/golden/`, byte for byte |
 | `cmd/gv-crawl` | Crawlers-only command line |
 
 ### Tests
@@ -863,8 +873,9 @@ in `frontend/dist/vendor`.
 `go test ./...` runs both crawlers over ten scenarios on the made-up chains.
 These cover forward, backward and both directions, transaction seeds, resume,
 labels, hubs, contracts, truncated histories and pagination. The CSVs and log
-output must match `testdata/golden/` exactly. Those golden files come from the
-original Python crawlers (`scripts/parity.py`).
+output must match `testdata/golden/` exactly. After a wanted change,
+`GV_GOLDEN=write go test ./internal/parity` writes those files again: read
+their diff before committing it.
 
 ## References
 

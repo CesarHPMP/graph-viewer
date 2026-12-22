@@ -164,7 +164,7 @@ func TestCrawl(t *testing.T) {
 	if trx == 0 || approvals != 0 || aToB == 0 {
 		t.Fatalf("trx=%d approvals=%d aToB=%d\n%s", trx, approvals, aToB, out.String())
 	}
-	if !strings.Contains(out.String(), "median of seed's own INCOMING") {
+	if !strings.Contains(out.String(), "first and last INCOMING transactions") || !strings.Contains(out.String(), "1 of the seed's 4 payment(s) to follow are outside its window") {
 		t.Fatalf("anchor: %s", out.String())
 	}
 }
@@ -261,4 +261,40 @@ func sorted(t *testing.T, dir, name string) (string, string) {
 		return strings.Join(lines, "\n")
 	}
 	return text(name + ".csv"), text(name + "_n.csv")
+}
+
+// The seed is paid on days 10 and 40 and pays P on days 11 and 41; P pays
+// EARLY on day 20 and LATE on day 300. Backward, from the seed: P pays it on
+// days 10 and 40, EARLY pays P on day 5 and LATE pays P on day 30.
+// Every payment must be followed, whichever is listed first.
+func TestCrawlStart(t *testing.T) {
+	seed, funder, p, early, late := addr(1), addr(2), addr(3), addr(4), addr(5)
+	pay := func(day int64, from, to string) xfer {
+		return xfer{from: from, to: to, ts: 1700000000 + day*86400, usdt: 5_000000}
+	}
+	old := APIBase
+	defer func() { APIBase = old }()
+	for direction, xs := range map[string][]xfer{
+		"forward":  {pay(10, funder, seed), pay(11, seed, p), pay(20, p, early), pay(40, funder, seed), pay(41, seed, p), pay(300, p, late)},
+		"backward": {pay(5, early, p), pay(10, p, seed), pay(30, late, p), pay(40, p, seed)},
+	} {
+		srv := mock(t, xs)
+		APIBase = srv.URL
+		dir := t.TempDir()
+		a, err := crawl.Parse("t", []string{"--seed", seed, "--direction", direction, "--rate-sleep", "0", "--out", filepath.Join(dir, "e.csv"), "--nodes-out", filepath.Join(dir, "n.csv")}, Options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Run(context.Background(), ConfigFrom(a), crawl.Log{Out: io.Discard, Err: io.Discard}); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		found := map[string]bool{}
+		for _, n := range readCSV(t, filepath.Join(dir, "n.csv")) {
+			found[n["address"]] = true
+		}
+		if !found[early] || !found[late] {
+			t.Errorf("%s: followed only %v", direction, found)
+		}
+	}
 }

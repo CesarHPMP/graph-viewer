@@ -1,7 +1,6 @@
 // Package mockchain serves small, made-up Bitcoin (Esplora) and Ethereum
-// (Etherscan V2) histories over HTTP. Tests run the Go crawlers against it,
-// and scripts/parity.sh runs the original Python crawlers against the same
-// server to produce the golden files in testdata/. The data exercises change
+// (Etherscan V2) histories over HTTP. Tests run the crawlers against it
+// and compare the result with testdata/golden. The data exercises change
 // outputs, round trips, hubs, huge and truncated histories, pagination,
 // contracts, coinbase and unconfirmed transactions, and odd values.
 package mockchain

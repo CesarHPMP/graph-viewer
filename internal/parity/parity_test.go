@@ -1,9 +1,8 @@
-// Package parity checks that the Go crawlers write exactly what the original
-// Python crawlers wrote (testdata/golden, made by scripts/parity.py) for the
-// same made-up chains: CSVs and log output, byte for byte, except that Go
-// writes amounts as exact decimals where Python rounded them to a float
-// (0.700123456789012345 for Python's 0.7001234567890123): such cells count
-// as equal when they are the same float.
+// Package parity checks that the crawlers write exactly the files kept in
+// testdata/golden for the made-up chains: CSVs and log output, byte for byte.
+// Up to v0.47.1 those files came from the original Python crawlers; since the
+// start rules changed they come from these ones. After a wanted change, write
+// them again with GV_GOLDEN=write go test ./internal/parity and read the diff.
 package parity
 
 import (
@@ -23,7 +22,7 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/mockchain"
 )
 
-func TestMatchesPython(t *testing.T) {
+func TestGolden(t *testing.T) {
 	td, _ := filepath.Abs("../../testdata")
 	btcSrv := httptest.NewServer(mockchain.NewBTC())
 	defer btcSrv.Close()
@@ -69,40 +68,22 @@ func TestMatchesPython(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, e := range entries {
+				if os.Getenv("GV_GOLDEN") == "write" {
+					b, _ := os.ReadFile(filepath.Join(dir, e.Name()))
+					os.WriteFile(filepath.Join(golden, e.Name()), b, 0o644)
+				}
 				want, _ := os.ReadFile(filepath.Join(golden, e.Name()))
 				got, err := os.ReadFile(filepath.Join(dir, e.Name()))
 				if err != nil {
 					t.Errorf("%s: not written", e.Name())
 					continue
 				}
-				if !bytes.Equal(got, want) && !sameButExact(want, got) {
-					t.Errorf("%s differs from Python:\n%s", e.Name(), firstDiff(want, got))
+				if !bytes.Equal(got, want) {
+					t.Errorf("%s differs from the golden file:\n%s", e.Name(), firstDiff(want, got))
 				}
 			}
 		})
 	}
-}
-
-// sameButExact says two CSVs differ only in cells that hold the same float.
-func sameButExact(want, got []byte) bool {
-	w, g := strings.Split(string(want), "\n"), strings.Split(string(got), "\n")
-	if len(w) != len(g) {
-		return false
-	}
-	for i := range w {
-		a, b := strings.Split(w[i], ","), strings.Split(g[i], ",")
-		if len(a) != len(b) {
-			return false
-		}
-		for j := range a {
-			x, errA := strconv.ParseFloat(a[j], 64)
-			y, errB := strconv.ParseFloat(b[j], 64)
-			if a[j] != b[j] && (errA != nil || errB != nil || x != y) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func firstDiff(want, got []byte) string {
@@ -116,10 +97,8 @@ func firstDiff(want, got []byte) string {
 			b = g[i]
 		}
 		if a != b {
-			return "line " + itoa(i+1) + "\n  python: " + a + "\n  go:     " + b
+			return "line " + strconv.Itoa(i+1) + "\n  golden: " + a + "\n  now:    " + b
 		}
 	}
 	return "(lengths differ)"
 }
-
-func itoa(n int) string { return strconv.Itoa(n) }

@@ -1,6 +1,7 @@
 [seed] fetching transactions for bc1qseed0000000000000000000000000000000 ...
 [seed] fetched 5 transaction(s)
-[anchor] seed received_at = 2023-11-15T01:00:00+00:00  (most recent INCOMING tx on/after --start-date 2023-11-15)
+[anchor] seed received_at = 2023-11-15T01:00:00+00:00 to 2023-11-15T01:00:00+00:00  (first and last INCOMING transactions on/after --start-date 2023-11-15)
+[anchor] 2 of the seed's 2 payment(s) to follow are outside its window and are not followed
 
 [depth 0] bc1qseed0000000000000000000000000000000  received_at=2023-11-15T01:00:00+00:00  window=[2023-11-15T01:00:00+00:00 .. 2023-11-18T01:00:00+00:00]  (1/6 visited)
 

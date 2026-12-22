@@ -55,7 +55,7 @@ The app reads these services. It keeps each raw response as evidence with its SH
 | [gopkg.in/yaml.v3](https://github.com/go-yaml/yaml) | MIT and Apache-2.0 | Reading TagPacks |
 | [Go](https://go.dev) | BSD-3-Clause | The language and standard library |
 
-The crawlers are Go ports of the original Python BTC and ETH crawlers, and parity tests check that they produce the same output.
+The crawlers are Go ports of the original Python BTC and ETH crawlers. Up to v0.47.1 their output was the same; since then a crawl starts at the first receipt instead of the median one.
 
 ## Standards and law
 

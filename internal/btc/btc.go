@@ -27,7 +27,6 @@ import (
 
 const (
 	pageSize = 25 // Blockstream returns max 25 confirmed txs per page
-	day      = crawl.DaySeconds
 )
 
 // APIBase can be changed (for example to a self-hosted Esplora server).
@@ -300,62 +299,6 @@ func set(ps []pair) map[string]bool {
 
 func satToBTC(sat int64) float64 { return float64(sat) / 1e8 }
 
-func determineSeedReceivedAt(seed string, txs []Tx, anchor, start string, log crawl.Log) (int64, string, error) {
-	if anchor != "" {
-		ts, err := crawl.ParseDate(anchor)
-		return ts, "user-specified exact date " + anchor, err
-	}
-	pays := func(t Tx) bool { return set(t.outputs())[seed] }
-	if start != "" {
-		floor, err := crawl.ParseDate(start)
-		if err != nil {
-			return 0, "", err
-		}
-		var incoming, any []int64
-		for _, t := range txs {
-			if ts := t.time(); ts != 0 && ts >= floor {
-				any = append(any, ts)
-				if pays(t) {
-					incoming = append(incoming, ts)
-				}
-			}
-		}
-		if len(incoming) > 0 {
-			return maxOf(incoming), "most recent INCOMING tx on/after --start-date " + start, nil
-		}
-		if len(any) > 0 {
-			return maxOf(any), "no incoming tx on/after --start-date; used most recent tx of any kind", nil
-		}
-		log.Errorf("  [!] no transactions found on/after --start-date %s; falling back to auto-detection", start)
-	}
-	var incoming, all []int64
-	for _, t := range txs {
-		if ts := t.time(); ts != 0 {
-			all = append(all, ts)
-			if pays(t) {
-				incoming = append(incoming, ts)
-			}
-		}
-	}
-	if len(incoming) > 0 {
-		return crawl.MedianInt(incoming), "median of seed's INCOMING tx timestamps", nil
-	}
-	if len(all) > 0 {
-		return crawl.MedianInt(all), "seed had no incoming txs -- used median of all txs", nil
-	}
-	return time.Now().Unix(), "seed had no transactions -- defaulted to now()", nil
-}
-
-func maxOf(v []int64) int64 {
-	m := v[0]
-	for _, x := range v[1:] {
-		if x > m {
-			m = x
-		}
-	}
-	return m
-}
-
 // ---- crawl ----------------------------------------------------------------
 
 type hubResult struct {
@@ -369,7 +312,6 @@ type Node struct {
 	Address            string
 	Role               string
 	MinDepth           int64
-	ReceivedAt         pycsv.Value
 	HubReason          string
 	DistinctSenders    pycsv.Value
 	DistinctRecipients pycsv.Value
@@ -377,21 +319,19 @@ type Node struct {
 }
 
 type queued struct {
-	addr       string
-	depth      int64
-	receivedAt int64
-	txs        []Tx
-	hasTxs     bool // Python: cached_txs is not None (an empty list still counts)
-	ancestors  map[string]bool
-	truncated  bool
-	base       int64 // depth offset of the frontier entry this came from
+	addr      string
+	depth     int64
+	txs       []Tx
+	hasTxs    bool // Python: cached_txs is not None (an empty list still counts)
+	ancestors map[string]bool
+	truncated bool
+	base      int64 // depth offset of the frontier entry this came from
 }
 
 type frontierItem struct {
-	addr       string
-	receivedAt int64
-	role       string
-	base       int64 // depth of this address in the earlier run
+	addr string
+	role string
+	base int64 // depth of this address in the earlier run
 }
 
 type crawler struct {
@@ -404,6 +344,7 @@ type crawler struct {
 	rows        []*pycsv.Row
 	memos       map[string]string // txid -> OP_RETURN data
 	nodes       map[string]*Node
+	reached     crawl.Spans // when the followed money reached each address
 	nodeOrder   []string
 	depthOffset int64
 	unfinished  string // address being expanded when the run was stopped
@@ -425,11 +366,11 @@ func (k *crawler) visit(a string) {
 	}
 }
 
-func (k *crawler) recordNode(addr, role string, depth int64, recv pycsv.Value, hubReason string, dSend, dRecv pycsv.Value, change bool) {
+func (k *crawler) recordNode(addr, role string, depth int64, hubReason string, dSend, dRecv pycsv.Value, change bool) {
 	abs := depth + k.depthOffset
 	n, ok := k.nodes[addr]
 	if !ok {
-		k.nodes[addr] = &Node{addr, role, abs, recv, hubReason, dSend, dRecv, change}
+		k.nodes[addr] = &Node{addr, role, abs, hubReason, dSend, dRecv, change}
 		k.nodeOrder = append(k.nodeOrder, addr)
 		return
 	}
@@ -551,7 +492,8 @@ func (k *crawler) resolveSeedTx(txid string) ([]frontierItem, error) {
 	var f []frontierItem
 	for _, p := range outs {
 		k.log.Printf("  -> output: %s  (%.8f BTC)", p.addr, satToBTC(p.sat))
-		f = append(f, frontierItem{p.addr, ts, "SEED", 0})
+		k.reached.Add(p.addr, ts)
+		f = append(f, frontierItem{p.addr, "SEED", 0})
 	}
 	if len(f) == 0 {
 		k.log.Errorf("  [!] no spendable output addresses found in %s", txid)
@@ -568,6 +510,19 @@ func withAncestor(a map[string]bool, addr string) map[string]bool {
 	}
 	n[addr] = true
 	return n
+}
+
+// next lists the addresses to follow from addr through one transaction.
+func (k *crawler) next(addr string, t Tx) []pair {
+	ins, outs := t.inputs(), t.outputs()
+	var out []pair
+	if k.cfg.Direction != "backward" && set(ins)[addr] {
+		out = append(out, outs...)
+	}
+	if k.cfg.Direction != "forward" && set(outs)[addr] {
+		out = append(out, ins...)
+	}
+	return out
 }
 
 func (k *crawler) run(frontier []frontierItem) (err error) {
@@ -593,8 +548,8 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 			}
 			k.log.Printf("")
 			for _, it := range f {
-				k.recordNode(it.addr, "SEED", 0, it.receivedAt, "", nil, nil, false)
-				queue = append(queue, queued{it.addr, 0, it.receivedAt, nil, false, map[string]bool{it.addr: true}, false, 0})
+				k.recordNode(it.addr, "SEED", 0, "", nil, nil, false)
+				queue = append(queue, queued{it.addr, 0, nil, false, map[string]bool{it.addr: true}, false, 0})
 			}
 		} else {
 			k.log.Printf("[seed] fetching transactions for %s ...", seed)
@@ -607,16 +562,24 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				extra = " [TRUNCATED -- more history exists beyond hub-scan-max-pages]"
 			}
 			k.log.Printf("[seed] fetched %d transaction(s)%s", len(txs), extra)
-			recv, source, err := determineSeedReceivedAt(seed, txs, k.cfg.AnchorDate, k.cfg.StartDate, k.log)
-			if err != nil {
+			var in, out []int64
+			for _, t := range txs {
+				switch ts := t.time(); {
+				case ts == 0:
+				case set(t.inputs())[seed]: // change that comes back is no receipt
+					out = append(out, ts)
+				default:
+					in = append(in, ts)
+				}
+			}
+			if k.reached[seed], err = crawl.SeedSpan(k.cfg.AnchorDate, k.cfg.StartDate, k.cfg.Direction, k.cfg.WindowDays, in, out, k.log); err != nil {
 				return err
 			}
-			k.log.Printf("[anchor] seed received_at = %s  (%s)\n", crawl.ISO(recv), source)
-			k.recordNode(seed, "SEED", 0, recv, "", nil, nil, false)
+			k.recordNode(seed, "SEED", 0, "", nil, nil, false)
 			if txs == nil {
 				txs = []Tx{}
 			}
-			queue = append(queue, queued{seed, 0, recv, txs, true, map[string]bool{seed: true}, truncated, 0})
+			queue = append(queue, queued{seed, 0, txs, true, map[string]bool{seed: true}, truncated, 0})
 		}
 	} else {
 		k.log.Printf("[resume] re-queuing %d frontier address(es) as new depth 0 (depth_offset=%d)\n", len(frontier), k.depthOffset)
@@ -629,7 +592,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				delete(k.visited, f.addr)
 				k.visitedN--
 			}
-			queue = append(queue, queued{f.addr, 0, f.receivedAt, nil, false, map[string]bool{f.addr: true}, false, f.base})
+			queue = append(queue, queued{f.addr, 0, nil, false, map[string]bool{f.addr: true}, false, f.base})
 		}
 	}
 
@@ -644,16 +607,10 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 		}
 		k.visit(addr)
 		current = addr
-		w := k.cfg.WindowDays * day
-		lo, hi := q.receivedAt-w, q.receivedAt+w
-		switch k.cfg.Direction {
-		case "forward":
-			lo = q.receivedAt
-		case "backward":
-			hi = q.receivedAt
-		}
+		recv := k.reached[addr].First
+		lo, hi := k.reached[addr].Window(k.cfg.Direction, k.cfg.WindowDays)
 		k.log.Printf("[depth %d] %s  received_at=%s  window=[%s .. %s]  (%d/%d visited)",
-			depth, addr, crawl.ISO(q.receivedAt), crawl.ISO(lo), crawl.ISO(hi), k.visitedN, k.cfg.MaxAddresses)
+			depth, addr, crawl.ISO(recv), crawl.ISO(lo), crawl.ISO(hi), k.visitedN, k.cfg.MaxAddresses)
 
 		var h hubResult
 		txs := q.txs
@@ -664,14 +621,14 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 			h, txs, _, _, err = k.classifyFast(addr)
 			if errors.Is(err, ErrFetchFailed) {
 				k.log.Errorf("  [!] giving up on %s after repeated failures: %v", addr, err)
-				k.recordNode(addr, "FETCH_FAILED", depth, q.receivedAt, "", nil, nil, false)
+				k.recordNode(addr, "FETCH_FAILED", depth, "", nil, nil, false)
 				continue
 			} else if err != nil {
 				return err
 			}
 		}
 		if h.isHub && (k.nodes[addr] == nil || k.nodes[addr].Role != "SEED") {
-			k.recordNode(addr, "HUB_TERMINAL", depth, q.receivedAt, h.reason, h.dSend, h.dRecv, false)
+			k.recordNode(addr, "HUB_TERMINAL", depth, h.reason, h.dSend, h.dRecv, false)
 			k.log.Printf("  [hub] %s flagged as HUB_TERMINAL (%s)", addr, h.reason)
 			continue
 		} else if k.nodes[addr] == nil {
@@ -679,9 +636,17 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 			if depth > 0 {
 				role = "PATH"
 			}
-			k.recordNode(addr, role, depth, q.receivedAt, "", h.dSend, h.dRecv, false)
+			k.recordNode(addr, role, depth, "", h.dSend, h.dRecv, false)
 		}
 
+		follow := func(ts int64) bool { return ts != 0 && lo <= ts && ts <= hi && depth < int64(k.cfg.Depth) }
+		for _, t := range txs {
+			for _, p := range k.next(addr, t) {
+				if follow(t.time()) && !k.visited[p.addr] {
+					k.reached.Add(p.addr, t.time())
+				}
+			}
+		}
 		for _, t := range txs {
 			ts := t.time()
 			if ts == 0 {
@@ -722,8 +687,8 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				}
 			}
 			var dwell pycsv.Value
-			if q.receivedAt != 0 {
-				dwell = ts - q.receivedAt
+			if recv != 0 {
+				dwell = ts - recv
 			}
 			for _, in := range ins {
 				for _, out := range outs {
@@ -734,14 +699,14 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 						change, reason = true, "round_trip"
 					}
 					r := pycsv.NewRow()
-					vals := []pycsv.Value{txid, ts, dt, in.addr, out.addr, satToBTC(in.sat), satToBTC(out.sat), fee, addr, q.receivedAt, lo, hi, depth + k.depthOffset, inWin, change, reason, false, "", dwell}
+					vals := []pycsv.Value{txid, ts, dt, in.addr, out.addr, satToBTC(in.sat), satToBTC(out.sat), fee, addr, recv, lo, hi, depth + k.depthOffset, inWin, change, reason, false, "", dwell}
 					for i, f := range edgeFields {
 						r.Set(f, vals[i])
 					}
 					k.rows = append(k.rows, r)
 				}
 			}
-			if !inWin || depth >= int64(k.cfg.Depth) {
+			if !follow(ts) {
 				continue
 			}
 			newAnc := withAncestor(q.ancestors, addr)
@@ -769,22 +734,22 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 					hh, otxs, has, trunc, err := k.classifyFast(a)
 					if errors.Is(err, ErrFetchFailed) {
 						k.log.Errorf("  [!] giving up on %s after repeated failures: %v", a, err)
-						k.recordNode(a, "FETCH_FAILED", depth+1, ts, "", nil, nil, change)
+						k.recordNode(a, "FETCH_FAILED", depth+1, "", nil, nil, change)
 						continue
 					} else if err != nil {
 						return err
 					}
 					if hh.isHub {
 						markHub(func(r *pycsv.Row) bool { return r.String("to") == a }, hh.reason)
-						k.recordNode(a, "HUB_TERMINAL", depth+1, ts, hh.reason, hh.dSend, hh.dRecv, change)
+						k.recordNode(a, "HUB_TERMINAL", depth+1, hh.reason, hh.dSend, hh.dRecv, change)
 						continue
 					}
-					k.recordNode(a, "PATH", depth+1, ts, "", hh.dSend, hh.dRecv, change)
+					k.recordNode(a, "PATH", depth+1, "", hh.dSend, hh.dRecv, change)
 					if change {
 						k.log.Printf("  [change] %s flagged as change candidate (%s), not expanding", a, reason)
 						continue
 					}
-					queue = append(queue, queued{a, depth + 1, ts, otxs, has, newAnc, trunc, q.base})
+					queue = append(queue, queued{a, depth + 1, otxs, has, newAnc, trunc, q.base})
 				}
 			}
 			if (k.cfg.Direction == "backward" || k.cfg.Direction == "both") && isRecipient {
@@ -796,18 +761,18 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 					hh, itxs, has, trunc, err := k.classifyFast(a)
 					if errors.Is(err, ErrFetchFailed) {
 						k.log.Errorf("  [!] giving up on %s after repeated failures: %v", a, err)
-						k.recordNode(a, "FETCH_FAILED", depth+1, ts, "", nil, nil, false)
+						k.recordNode(a, "FETCH_FAILED", depth+1, "", nil, nil, false)
 						continue
 					} else if err != nil {
 						return err
 					}
 					if hh.isHub {
 						markHub(func(r *pycsv.Row) bool { return r.String("from") == a }, hh.reason)
-						k.recordNode(a, "HUB_TERMINAL", depth+1, ts, hh.reason, hh.dSend, hh.dRecv, false)
+						k.recordNode(a, "HUB_TERMINAL", depth+1, hh.reason, hh.dSend, hh.dRecv, false)
 						continue
 					}
-					k.recordNode(a, "PATH", depth+1, ts, "", hh.dSend, hh.dRecv, false)
-					queue = append(queue, queued{a, depth + 1, ts, itxs, has, newAnc, trunc, q.base})
+					k.recordNode(a, "PATH", depth+1, "", hh.dSend, hh.dRecv, false)
+					queue = append(queue, queued{a, depth + 1, itxs, has, newAnc, trunc, q.base})
 				}
 			}
 		}
@@ -817,17 +782,6 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 
 // ---- resume ---------------------------------------------------------------
 
-func parseIntV(v string) pycsv.Value {
-	if v == "" || v == "None" {
-		return nil
-	}
-	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-	if err != nil {
-		return nil
-	}
-	return n
-}
-
 func (k *crawler) loadResume() ([]frontierItem, error) {
 	_, nrows, err := pycsv.ReadFile(k.cfg.ResumeFromNodes)
 	if err != nil {
@@ -835,7 +789,8 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 	}
 	for _, r := range nrows {
 		a := r.String("address")
-		depth, _ := parseIntV(r.String("min_depth_seen")).(int64)
+		depth, _ := crawl.ParseInt(r.String("min_depth_seen")).(int64)
+		k.reached.Load(a, r)
 		var change pycsv.Value
 		if s := r.String("change_candidate"); s != "" && s != "None" {
 			change = s == "True" || s == "true" || s == "1"
@@ -843,8 +798,8 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 		if _, seen := k.nodes[a]; !seen {
 			k.nodeOrder = append(k.nodeOrder, a)
 		}
-		k.nodes[a] = &Node{a, r.String("role"), depth, parseIntV(r.String("received_at")), r.String("hub_reason"),
-			parseIntV(r.String("distinct_senders")), parseIntV(r.String("distinct_recipients")), change}
+		k.nodes[a] = &Node{a, r.String("role"), depth, r.String("hub_reason"),
+			crawl.ParseInt(r.String("distinct_senders")), crawl.ParseInt(r.String("distinct_recipients")), change}
 	}
 	_, erows, err := pycsv.ReadFile(k.cfg.ResumeFromEdges)
 	if err != nil {
@@ -852,7 +807,7 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 	}
 	for _, r := range erows {
 		for _, c := range []string{"block_time", "node_received_at", "node_window_low", "node_window_high", "discovered_from_node_depth", "dwell_seconds"} {
-			r.Set(c, parseIntV(r.String(c)))
+			r.Set(c, crawl.ParseInt(r.String(c)))
 		}
 		for _, c := range []string{"in_window", "is_change_candidate", "target_is_hub"} {
 			switch r.String(c) {
@@ -892,8 +847,7 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 	frontier := []frontierItem{}
 	for _, a := range k.nodeOrder {
 		if n := k.nodes[a]; n.MinDepth == deepest {
-			recv, _ := n.ReceivedAt.(int64)
-			frontier = append(frontier, frontierItem{a, recv, n.Role, deepest})
+			frontier = append(frontier, frontierItem{a, n.Role, deepest})
 		}
 	}
 	k.depthOffset = deepest
@@ -919,7 +873,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 			http: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport},
 			pace: crawl.Pace{Sleep: cfg.RateSleep, Floor: cfg.RateSleep, Max: 4}, log: log, ctx: ctx,
 		},
-		visited: map[string]bool{}, hubCache: map[string]hubResult{}, nodes: map[string]*Node{}, exclude: map[string]bool{}, memos: map[string]string{},
+		visited: map[string]bool{}, hubCache: map[string]hubResult{}, nodes: map[string]*Node{}, reached: crawl.Spans{}, exclude: map[string]bool{}, memos: map[string]string{},
 	}
 	for _, a := range cfg.Exclude {
 		k.exclude[a] = true // BTC addresses are case-sensitive
@@ -1027,7 +981,7 @@ func (k *crawler) write(interrupted bool) error {
 	if err := pycsv.WriteFile(cfg.Out, fields, rows); err != nil {
 		return err
 	}
-	nodeFields := []string{"address", "role", "min_depth_seen", "received_at", "hub_reason", "distinct_senders", "distinct_recipients", "change_candidate"}
+	nodeFields := []string{"address", "role", "min_depth_seen", "received_at", "hub_reason", "distinct_senders", "distinct_recipients", "change_candidate", "last_received_at"}
 	if len(labels) > 0 {
 		nodeFields = append(nodeFields, "label", "category")
 	}
@@ -1042,7 +996,8 @@ func (k *crawler) write(interrupted bool) error {
 	for _, a := range k.nodeOrder {
 		n := k.nodes[a]
 		r := pycsv.NewRow()
-		for i, v := range []pycsv.Value{n.Address, n.Role, n.MinDepth, n.ReceivedAt, n.HubReason, n.DistinctSenders, n.DistinctRecipients, n.ChangeCandidate} {
+		first, last := k.reached.Cells(a)
+		for i, v := range []pycsv.Value{n.Address, n.Role, n.MinDepth, first, n.HubReason, n.DistinctSenders, n.DistinctRecipients, n.ChangeCandidate, last} {
 			r.Set(nodeFields[i], v)
 		}
 		if len(labels) > 0 {
@@ -1139,7 +1094,7 @@ var Options = []crawl.Opt{
 	{Name: "--window-days", Kind: "int", Default: 270, Help: "Window size in days"},
 	{Name: "--direction", Kind: "str", Default: "forward", Choices: []string{"forward", "backward", "both"}},
 	{Name: "--anchor-date", Kind: "str", Help: "YYYY-MM-DD: exact override for the seed's received_at"},
-	{Name: "--start-date", Kind: "str", Help: "YYYY-MM-DD: ignore txs before this date when finding the seed's received_at"},
+	{Name: "--start-date", Kind: "str", Help: "YYYY-MM-DD: start at the seed's first incoming tx on/after this date"},
 	{Name: "--no-hub-detection", Kind: "flag"},
 	{Name: "--hub-fanout-threshold", Kind: "int", Default: 50},
 	{Name: "--hub-scan-max-pages", Kind: "int", Default: 40, Help: "Max 25-tx pages fetched per address for hub classification"},
@@ -1257,8 +1212,7 @@ func (k *crawler) unexpandedFrontier(isExpansion func(*pycsv.Row) bool) []fronti
 		if expanded[a] || n.Role == "HUB_TERMINAL" || n.ChangeCandidate == true {
 			continue // change outputs are never expanded, by design
 		}
-		recv, _ := n.ReceivedAt.(int64)
-		frontier = append(frontier, frontierItem{a, recv, n.Role, n.MinDepth})
+		frontier = append(frontier, frontierItem{a, n.Role, n.MinDepth})
 		if k.depthOffset < 0 || n.MinDepth < k.depthOffset {
 			k.depthOffset = n.MinDepth
 		}

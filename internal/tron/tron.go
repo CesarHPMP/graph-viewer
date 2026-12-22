@@ -33,8 +33,6 @@ import (
 // APIBase is TronGrid's endpoint. Tests point it at a mock server.
 var APIBase = "https://api.trongrid.io"
 
-const day = crawl.DaySeconds
-
 // USDT is Tether's official TRC-20 contract.
 const USDT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 
@@ -83,7 +81,7 @@ var Options = []crawl.Opt{
 	{Name: "--window-days", Kind: "int", Default: 270, Help: "Window size in days (default ~9 months)"},
 	{Name: "--direction", Kind: "str", Default: "forward", Choices: []string{"forward", "backward", "both"}},
 	{Name: "--anchor-date", Kind: "str", Help: "YYYY-MM-DD: exact override for the seed's received_at"},
-	{Name: "--start-date", Kind: "str", Help: "YYYY-MM-DD: use the most recent incoming transfer to the seed on/after this date"},
+	{Name: "--start-date", Kind: "str", Help: "YYYY-MM-DD: start at the seed's first incoming transfer on/after this date"},
 	{Name: "--hub-fanout-threshold", Kind: "int", Default: 50, Help: "An address with more distinct senders or recipients than this in its window is a hub and not expanded"},
 	{Name: "--max-pages", Kind: "int", Default: 5, Help: "Pages of 200 transfers to read per address and kind; an address with more is treated as a hub"},
 	{Name: "--tokens", Kind: "list", Help: "TRC-20 tokens to follow: USDT (default), USDC, USDD, contract addresses, 'all', or 'none'"},
@@ -369,7 +367,6 @@ type node struct {
 	addr       string
 	role       string
 	depth      int64
-	receivedAt int64
 	hubReason  string
 	senders    pycsv.Value
 	recipients pycsv.Value
@@ -384,6 +381,7 @@ type crawler struct {
 	visited   map[string]bool
 	exclude   map[string]bool
 	nodes     map[string]*node
+	reached   crawl.Spans // when the followed money reached each address
 	order     []string
 	rows      []*pycsv.Row
 	cache     map[string]fetched
@@ -452,15 +450,9 @@ func (k *crawler) history(addr string, lo, hi int64) ([]Transfer, bool, error) {
 	return uniq, capped, nil
 }
 
-func (k *crawler) window(recv int64) (int64, int64) {
-	w := k.cfg.WindowDays * day
-	switch k.cfg.Direction {
-	case "forward":
-		return recv, recv + w
-	case "backward":
-		return recv - w, recv
-	}
-	return recv - w, recv + w
+// window is where to look for an address's transfers: see crawl.Span.
+func (k *crawler) window(addr string) (int64, int64) {
+	return k.reached[addr].Window(k.cfg.Direction, k.cfg.WindowDays)
 }
 
 // hub decides whether addr is a hub from its transfers in its own window.
@@ -491,16 +483,16 @@ func (k *crawler) hub(addr string, lo, hi int64) (bool, string, pycsv.Value, pyc
 
 // fetchFailed records an address whose lookups failed through every retry:
 // FETCH_FAILED, so it is never read as having no transfers.
-func (k *crawler) fetchFailed(addr string, depth, recv int64, err error) {
+func (k *crawler) fetchFailed(addr string, depth int64, err error) {
 	k.log.Errorf("  [!] giving up on %s after repeated failures: %v", addr, err)
-	k.record(addr, "FETCH_FAILED", depth, recv, "", nil, nil)
+	k.record(addr, "FETCH_FAILED", depth, "", nil, nil)
 	k.nodes[addr].role = "FETCH_FAILED"
 }
 
-func (k *crawler) record(addr, role string, depth, recv int64, reason string, ds, dr pycsv.Value) {
+func (k *crawler) record(addr, role string, depth int64, reason string, ds, dr pycsv.Value) {
 	n, ok := k.nodes[addr]
 	if !ok {
-		k.nodes[addr] = &node{addr, role, depth, recv, reason, ds, dr}
+		k.nodes[addr] = &node{addr, role, depth, reason, ds, dr}
 		k.order = append(k.order, addr)
 		return
 	}
@@ -532,45 +524,50 @@ func row(t Transfer, nodeAddr string, recv, lo, hi int64, depth int64, inWin boo
 	return r
 }
 
-func (k *crawler) seedReceivedAt(seed string) (int64, string, error) {
-	if k.cfg.AnchorDate != "" {
-		ts, err := crawl.ParseDate(k.cfg.AnchorDate)
-		return ts, "user-specified exact date " + k.cfg.AnchorDate, err
-	}
-	var floor int64
-	if k.cfg.StartDate != "" {
-		var err error
-		if floor, err = crawl.ParseDate(k.cfg.StartDate); err != nil {
-			return 0, "", err
+// seedSpan is when the seed was paid. Only transfers from the start date on
+// are read; with an anchor date, none are.
+func (k *crawler) seedSpan(seed string) (crawl.Span, error) {
+	var in, out []int64
+	if k.cfg.AnchorDate == "" {
+		var floor int64
+		if k.cfg.StartDate != "" {
+			var err error
+			if floor, err = crawl.ParseDate(k.cfg.StartDate); err != nil {
+				return crawl.Span{}, err
+			}
+		}
+		list, _, err := k.history(seed, floor, 0)
+		if err != nil {
+			return crawl.Span{}, err
+		}
+		for _, t := range list {
+			switch {
+			case t.TS == 0:
+			case t.From == seed:
+				out = append(out, t.TS)
+			default:
+				in = append(in, t.TS)
+			}
 		}
 	}
-	list, _, err := k.history(seed, floor, 0)
-	if err != nil {
-		return 0, "", err
+	return crawl.SeedSpan(k.cfg.AnchorDate, k.cfg.StartDate, k.cfg.Direction, k.cfg.WindowDays, in, out, k.log)
+}
+
+// next is the address to follow from addr through a transfer, "" for none.
+func (k *crawler) next(addr string, t Transfer) string {
+	switch {
+	case t.From == t.To || t.Kind == "trx" && t.Status != "" && t.Status != "SUCCESS":
+	case k.cfg.Direction != "backward" && t.From == addr:
+		return t.To
+	case k.cfg.Direction != "forward" && t.To == addr:
+		return t.From
 	}
-	var in, any []int64
-	for _, t := range list {
-		any = append(any, t.TS)
-		if t.To == seed {
-			in = append(in, t.TS)
-		}
-	}
-	if k.cfg.StartDate != "" && len(in) > 0 {
-		return in[len(in)-1], "most recent INCOMING transfer on/after --start-date " + k.cfg.StartDate, nil
-	}
-	if len(in) > 0 {
-		return crawl.MedianInt(in), "median of seed's own INCOMING transfer timestamps", nil
-	}
-	if len(any) > 0 {
-		return crawl.MedianInt(any), "seed had no incoming transfers -- used median of all its transfers instead", nil
-	}
-	return time.Now().Unix(), "seed had no transfers at all -- defaulted to now()", nil
+	return ""
 }
 
 type item struct {
 	addr  string
 	depth int64
-	recv  int64
 }
 
 func (k *crawler) run() error {
@@ -586,13 +583,14 @@ func (k *crawler) run() error {
 		}
 		k.visited[q.addr] = true
 		k.current = q.addr
-		lo, hi := k.window(q.recv)
-		// Continuing: an address found after the cap, or whose lookup failed,
-		// hasn't had its hub check yet.
-		if n := k.nodes[q.addr]; q.depth > 0 && (n.role == "FETCH_FAILED" || strings.HasPrefix(n.hubReason, "not checked")) {
+		recv := k.reached[q.addr].First
+		lo, hi := k.window(q.addr)
+		// More payments can have widened its window since it was found, or it was
+		// never checked. The transfers read here are kept for the listing below.
+		if n := k.nodes[q.addr]; q.depth > 0 {
 			isHub, reason, ds, dr, err := k.hub(q.addr, lo, hi)
 			if errors.Is(err, crawl.ErrFetchFailed) {
-				k.fetchFailed(q.addr, q.depth, q.recv, err)
+				k.fetchFailed(q.addr, q.depth, err)
 				continue
 			} else if err != nil {
 				return err
@@ -602,10 +600,10 @@ func (k *crawler) run() error {
 				continue
 			}
 		}
-		k.log.Printf("[depth %d] %s  received_at=%s  window=[%s .. %s]  (%d/%d visited)", q.depth, q.addr, crawl.ISO(q.recv), crawl.ISO(lo), crawl.ISO(hi), len(k.visited), k.cfg.MaxAddresses)
+		k.log.Printf("[depth %d] %s  received_at=%s  window=[%s .. %s]  (%d/%d visited)", q.depth, q.addr, crawl.ISO(recv), crawl.ISO(lo), crawl.ISO(hi), len(k.visited), k.cfg.MaxAddresses)
 		list, capped, err := k.history(q.addr, lo, hi)
 		if errors.Is(err, crawl.ErrFetchFailed) && q.depth > 0 {
-			k.fetchFailed(q.addr, q.depth, q.recv, err)
+			k.fetchFailed(q.addr, q.depth, err)
 			continue
 		} else if err != nil {
 			return err
@@ -613,51 +611,42 @@ func (k *crawler) run() error {
 		if capped {
 			k.log.Errorf("  [!] %s has more than %d pages of transfers in its window; only the first ones are listed", q.addr, k.cfg.MaxPages)
 		}
+		follow := func(ts int64) bool { return ts != 0 && lo <= ts && ts <= hi && q.depth < int64(k.cfg.Depth) }
+		for _, t := range list {
+			if a := k.next(q.addr, t); follow(t.TS) && !k.visited[a] {
+				k.reached.Add(a, t.TS)
+			}
+		}
 		for _, t := range list {
 			inWin := t.TS != 0 && lo <= t.TS && t.TS <= hi
-			r := row(t, q.addr, q.recv, lo, hi, q.depth, inWin)
+			r := row(t, q.addr, recv, lo, hi, q.depth, inWin)
 			k.rows = append(k.rows, r)
-			if !inWin || q.depth >= int64(k.cfg.Depth) || (t.Kind == "trx" && t.Status != "" && t.Status != "SUCCESS") {
+			a := k.next(q.addr, t)
+			if _, known := k.nodes[a]; a == "" || known || k.exclude[a] || !follow(t.TS) {
 				continue
 			}
-			var next []string
-			d := k.cfg.Direction
-			if (d == "forward" || d == "both") && t.From == q.addr {
-				next = append(next, t.To)
+			// Once enough addresses are queued to reach the cap, checking
+			// more of them would only cost calls: list them unchecked.
+			if len(k.visited)+len(queue) >= k.cfg.MaxAddresses {
+				k.record(a, "PATH", q.depth+1, "not checked: --max-addresses reached", nil, nil)
+				continue
 			}
-			if (d == "backward" || d == "both") && t.To == q.addr {
-				next = append(next, t.From)
+			nlo, nhi := k.window(a)
+			isHub, reason, ds, dr, err := k.hub(a, nlo, nhi)
+			if errors.Is(err, crawl.ErrFetchFailed) {
+				k.fetchFailed(a, q.depth+1, err)
+				continue
+			} else if err != nil {
+				return err
 			}
-			for _, a := range next {
-				if a == "" || a == q.addr || k.visited[a] || k.exclude[a] {
-					continue
-				}
-				if _, known := k.nodes[a]; known {
-					continue
-				}
-				// Once enough addresses are queued to reach the cap, checking
-				// more of them would only cost calls: list them unchecked.
-				if len(k.visited)+len(queue) >= k.cfg.MaxAddresses {
-					k.record(a, "PATH", q.depth+1, t.TS, "not checked: --max-addresses reached", nil, nil)
-					continue
-				}
-				nlo, nhi := k.window(t.TS)
-				isHub, reason, ds, dr, err := k.hub(a, nlo, nhi)
-				if errors.Is(err, crawl.ErrFetchFailed) {
-					k.fetchFailed(a, q.depth+1, t.TS, err)
-					continue
-				} else if err != nil {
-					return err
-				}
-				if isHub {
-					r.Set("target_is_hub", true)
-					r.Set("target_hub_reason", reason)
-					k.record(a, "HUB_TERMINAL", q.depth+1, t.TS, reason, ds, dr)
-					continue
-				}
-				k.record(a, "PATH", q.depth+1, t.TS, "", ds, dr)
-				queue = append(queue, item{a, q.depth + 1, t.TS})
+			if isHub {
+				r.Set("target_is_hub", true)
+				r.Set("target_hub_reason", reason)
+				k.record(a, "HUB_TERMINAL", q.depth+1, reason, ds, dr)
+				continue
 			}
+			k.record(a, "PATH", q.depth+1, "", ds, dr)
+			queue = append(queue, item{a, q.depth + 1})
 		}
 	}
 	return nil
@@ -671,13 +660,12 @@ func (k *crawler) start() ([]item, error) {
 	}
 	seed := k.cfg.Seed
 	k.log.Printf("[seed] fetching transfers for %s ...", seed)
-	recv, source, err := k.seedReceivedAt(seed)
-	if err != nil {
+	var err error
+	if k.reached[seed], err = k.seedSpan(seed); err != nil {
 		return nil, err
 	}
-	k.log.Printf("[anchor] seed received_at = %s  (%s)\n", crawl.ISO(recv), source)
-	k.record(seed, "SEED", 0, recv, "", nil, nil)
-	return []item{{seed, 0, recv}}, nil
+	k.record(seed, "SEED", 0, "", nil, nil)
+	return []item{{seed, 0}}, nil
 }
 
 // loadResume reads a previous run's CSVs. The address it was expanding when
@@ -702,15 +690,15 @@ func (k *crawler) loadResume() ([]item, error) {
 	var queue []item
 	for _, r := range nrows {
 		depth, _ := strconv.ParseInt(r.String("min_depth_seen"), 10, 64)
-		recv, _ := strconv.ParseInt(r.String("received_at"), 10, 64)
-		n := &node{r.String("address"), r.String("role"), depth, recv, r.String("hub_reason"), r.Get("distinct_senders"), r.Get("distinct_recipients")}
+		n := &node{r.String("address"), r.String("role"), depth, r.String("hub_reason"), r.Get("distinct_senders"), r.Get("distinct_recipients")}
 		k.nodes[n.addr] = n
+		k.reached.Load(n.addr, r)
 		k.order = append(k.order, n.addr)
 		if r.String("expanded") == "True" && n.addr != unfinished {
 			k.visited[n.addr] = true // expanded, even with no transfers to list
 		}
 		if !k.visited[n.addr] && n.role != "HUB_TERMINAL" {
-			queue = append(queue, item{n.addr, depth, recv})
+			queue = append(queue, item{n.addr, depth})
 		}
 	}
 	k.log.Printf("[resume] %d addresses already expanded, %d to go", len(k.visited), len(queue))
@@ -725,7 +713,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	if cfg.MaxPages < 1 {
 		cfg.MaxPages = 1
 	}
-	k := &crawler{cfg: cfg, log: log, visited: map[string]bool{}, exclude: map[string]bool{}, nodes: map[string]*node{}, cache: map[string]fetched{},
+	k := &crawler{cfg: cfg, log: log, visited: map[string]bool{}, exclude: map[string]bool{}, nodes: map[string]*node{}, reached: crawl.Spans{}, cache: map[string]fetched{},
 		c: &client{http: &http.Client{Timeout: 30 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, pace: crawl.Pace{Sleep: cfg.RateSleep, Floor: cfg.RateSleep, Max: 8}, maxPages: cfg.MaxPages, log: log, ctx: ctx}}
 	for _, a := range cfg.Exclude {
 		k.exclude[strings.TrimSpace(a)] = true
@@ -811,7 +799,7 @@ func (k *crawler) write() error {
 	if err := pycsv.WriteFile(k.cfg.Out, fields, rows); err != nil {
 		return err
 	}
-	nf := []string{"address", "role", "min_depth_seen", "received_at", "is_contract", "hub_reason", "distinct_senders", "distinct_recipients", "expanded"}
+	nf := []string{"address", "role", "min_depth_seen", "received_at", "is_contract", "hub_reason", "distinct_senders", "distinct_recipients", "expanded", "last_received_at"}
 	if len(labels) > 0 {
 		nf = append(nf, "label", "category")
 	}
@@ -832,7 +820,8 @@ func (k *crawler) write() error {
 			isC = ok
 		}
 		expanded := k.visited[a] && a != k.current && n.role != "FETCH_FAILED" // read in full: continuing skips it
-		for i, v := range []pycsv.Value{n.addr, n.role, n.depth, n.receivedAt, isC, n.hubReason, n.senders, n.recipients, expanded} {
+		first, last := k.reached.Cells(a)
+		for i, v := range []pycsv.Value{n.addr, n.role, n.depth, first, isC, n.hubReason, n.senders, n.recipients, expanded, last} {
 			r.Set(nf[i], v)
 		}
 		if len(labels) > 0 {

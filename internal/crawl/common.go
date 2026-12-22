@@ -70,15 +70,13 @@ func ParseDate(s string) (int64, error) {
 	return t.Unix(), nil
 }
 
-// MedianInt is int(statistics.median(values)).
-func MedianInt(values []int64) int64 {
-	s := append([]int64(nil), values...)
-	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
-	n := len(s)
-	if n%2 == 1 {
-		return s[n/2]
+// ParseInt reads an integer cell; an empty or unreadable one is nil.
+func ParseInt(v string) pycsv.Value {
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil {
+		return nil
 	}
-	return int64(math.Trunc((float64(s[n/2-1]) + float64(s[n/2])) / 2))
+	return n
 }
 
 // Label is one entry of an address,label[,category] CSV.

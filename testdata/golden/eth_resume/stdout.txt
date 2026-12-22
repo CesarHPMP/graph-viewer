@@ -6,9 +6,9 @@
 [depth 0] 0xb0b0000000000000000000000000000000000004  received_at=2023-11-15T00:13:20+00:00  window=[2023-11-15T00:13:20+00:00 .. 2024-08-11T00:13:20+00:00]  (5/80 visited)
   [reexpand] 0x4ab0000000000000000000000000000000000007 no longer classifies as a hub -- downgrading to PATH and expanding
 [depth 0] 0x4ab0000000000000000000000000000000000007  received_at=2023-11-15T00:15:00+00:00  window=[2023-11-15T00:15:00+00:00 .. 2024-08-11T00:15:00+00:00]  (6/80 visited)
-[depth 0] 0xdddd000000000000000000000000000000000006  received_at=2023-11-15T00:16:40+00:00  window=[2023-11-15T00:16:40+00:00 .. 2024-08-11T00:16:40+00:00]  (7/80 visited)
+[depth 0] 0xdddd000000000000000000000000000000000006  received_at=2023-11-15T00:16:40+00:00  window=[2023-11-15T00:16:40+00:00 .. 2024-08-11T00:45:00+00:00]  (7/80 visited)
 
-Wrote 1227 edge rows (24 in-window) across 7 discovered addresses -> eth_graph.csv
+Wrote 1227 edge rows (26 in-window) across 7 discovered addresses -> eth_graph.csv
   expanded (PATH/SEED): 6   hub/terminal (not expanded): 1
 Node summary -> eth_nodes_out.csv
 
