@@ -380,8 +380,9 @@ func (r *runner) send(method, u string, body []byte, hdr map[string]string) ([]b
 // errSkipped is a lookup not made, because its source already failed in this run.
 var errSkipped = errors.New("not asked")
 
-// giveUpAfter is how long one lookup may take, retries included.
-var giveUpAfter = 2 * time.Minute
+// giveUpAfter is how long one lookup may take, retries included: long enough
+// for crawl.Fetch's 5-minute pause after three rate limits in a row.
+var giveUpAfter = 6 * time.Minute
 
 // fetch makes a request, retrying failures (see crawl.Fetch). A host that
 // refuses or never answers is not asked again in this run.

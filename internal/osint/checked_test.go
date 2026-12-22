@@ -147,3 +147,23 @@ func TestTxCountFailure(t *testing.T) {
 		t.Errorf("a failed count read as an answer: %v, %+v", err, f.Balance)
 	}
 }
+
+// Three rate limits in a row bring a 5-minute pause: the source answers
+// after it, and is not given up on before.
+func TestRateLimitIsWaitedOut(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls++; calls <= 3 {
+			w.WriteHeader(429)
+		}
+	}))
+	defer srv.Close()
+	oldScale, oldGiveUp := crawl.RetryScale, giveUpAfter
+	defer func() { crawl.RetryScale, giveUpAfter = oldScale, oldGiveUp }()
+	crawl.RetryScale = 0.005 // every wait 200 times shorter
+	giveUpAfter /= 200
+	r := &runner{ctx: context.Background(), hc: srv.Client(), log: crawl.Log{Out: io.Discard, Err: io.Discard}}
+	if _, code, err := r.get(srv.URL, nil); code != 200 || err != nil {
+		t.Errorf("after the pause: HTTP %d, %v", code, err)
+	}
+}

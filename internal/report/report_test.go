@@ -254,7 +254,42 @@ func TestOSINTCoverage(t *testing.T) {
 	if !strings.Contains(m, "no texto: 1 (web 1): https://e/1") || !strings.Contains(m, "não confirmadas (o texto recebido não traz o endereço ou hash): https://e/2") {
 		t.Error("confirmed and possible mentions must be told apart")
 	}
+	old := page("", `{"address":"0xa","flags":["MENTIONED"],"mentions":{"total":3,"counts":{"bitcointalk":3},"items":[{"source":"bitcointalk","url":"https://e/3"}]}}`)
+	if !strings.Contains(old, "3 (bitcointalk 3): https://e/3. Esta consulta não conferiu") || strings.Contains(old, "o texto recebido não traz") {
+		t.Error("a run of an earlier version did not check the text of its mentions")
+	}
 	if p := page("", `{"address":"0xa","flags":["NAMED"],"inconclusive":["stablecoin balance"]}`); !strings.Contains(p, "sem resposta da fonte nesta consulta: Saldo em USDT e USDC (") || strings.Contains(p, "Com resposta") {
 		t.Error("a run of an earlier version: the failed balance must be named, without counts it did not record")
+	}
+}
+
+// Traces and routes saved from a graph with the old Bitcoin amounts say so.
+func TestOldBitcoinAmounts(t *testing.T) {
+	hops := func(label string) []any {
+		return []any{map[string]any{"value": "a", "link": map[string]any{"label": label}}}
+	}
+	flow := func(unit string) map[string]any { return map[string]any{"amount": 2.5, "unit": unit} }
+	for _, c := range []struct {
+		kind string
+		data map[string]any
+		want int
+	}{
+		{"trace saved", map[string]any{"hops": hops("17.3 BTC")}, 1}, // saved before v0.48.0: no marker
+		{"trace saved", map[string]any{"hops": hops("17.3 BTC"), "btc_capped": false}, 1},
+		{"trace saved", map[string]any{"hops": hops("0.03 BTC"), "btc_capped": true}, 0},
+		{"trace saved", map[string]any{"hops": hops("2 ETH")}, 0},
+		{"routes between", map[string]any{"max_flow": flow("BTC")}, 1},
+		{"routes between", map[string]any{"max_flow": flow("BTC"), "btc_capped": true}, 0},
+		{"routes between", map[string]any{"max_flow": flow("ETH")}, 0},
+	} {
+		dir := t.TempDir()
+		l, _ := audit.Create(dir, nil, false)
+		l.Add("start", map[string]any{"session": "viewer"})
+		l.Add(c.kind, c.data)
+		l.Close(nil)
+		page, _, err := Build(context.Background(), dir, Case{}, false, "test")
+		if got := strings.Count(page, "Os valores em Bitcoin acima"); err != nil || got != c.want {
+			t.Errorf("%s %v: %d warnings, want %d (%v)", c.kind, c.data, got, c.want, err)
+		}
 	}
 }

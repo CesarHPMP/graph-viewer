@@ -49,7 +49,8 @@ account, nothing uploaded anywhere.
 - **Bitcoin amounts:** a transaction with several senders doesn't say who paid
   whom, so a link carries the smaller of all its sender put in and all its
   recipient got. That is an upper bound too. Graphs saved before v0.48.0 keep
-  their old amounts: import the crawl's CSV into a new tab to correct them.
+  their old amounts, and say so when opened, beside each "At most" and in the
+  report: import the crawl's CSV into a new tab to correct them.
 - Link width follows the amount. You can hide dust below an amount and filter
   links by date.
 - Bundles big fan-outs behind a "+N" count, and lets you pin entities so
@@ -513,7 +514,7 @@ found". Each address lists the sources that answered (`osint_checked`) and
 those that failed or were not asked (`osint_unchecked`), the Findings panel and
 the report say how many addresses each source answered for, and an empty
 `ofac_sanctioned` means the list was not checked. A site that refuses, or gives
-no answer within 2 minutes of retries, is not asked again in that run.
+no answer within 6 minutes of retries, is not asked again in that run.
 
 Like a crawl, `--audit` records every lookup with its raw response, and the
 app timestamps the run. The chain-of-custody report of an OSINT run lists the

@@ -327,7 +327,9 @@ func loadOSINT(dir string) osintRun {
 			if len(sure) > 0 {
 				leads = append(leads, fmt.Sprintf("Menções públicas, com o endereço ou hash no texto: %d (%s): %s", m.Total, osint.CountList(m.Counts), strings.Join(sure[:min(len(sure), 3)], " ")))
 			}
-			if len(unsure) > 0 {
+			if len(unsure) > 0 && !d.Metadata.PerSource { // earlier versions kept no excerpts
+				leads = append(leads, fmt.Sprintf("Menções públicas informadas pelas fontes: %d (%s): %s. Esta consulta não conferiu se o texto traz o endereço ou hash", m.Total, osint.CountList(m.Counts), strings.Join(unsure[:min(len(unsure), 3)], " ")))
+			} else if len(unsure) > 0 {
 				leads = append(leads, "Possíveis menções, não confirmadas (o texto recebido não traz o endereço ou hash): "+strings.Join(unsure[:min(len(unsure), 3)], " "))
 			}
 		}
@@ -1032,6 +1034,7 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 			w(`<p class="small"><b>No máximo %s %s</b> percorreram o caminho inteiro: a ligação #%d não leva mais. É um limite superior, não o valor movimentado.</p>`,
 				strings.Replace(strconv.FormatFloat(num(b["amount"]), 'f', -1, 64), ".", ",", 1), h(str(b["unit"])), int(num(b["hop"])))
 		}
+		w("%s", oldBitcoin(e.Data))
 		if m, ok := e.Data["shape"].(map[string]any); ok {
 			shapeTable(w, m)
 		}
@@ -1329,6 +1332,7 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 		if m, ok := e.Data["max_flow"].(map[string]any); ok {
 			w(`<p class="small"><b>No máximo %s %s</b> podem ter ido de <code>%s</code> a <code>%s</code> pelas transações do grafo coletado, somando todos os caminhos em ordem temporal. É um limite superior, não o valor movimentado; %d transação(ões) sem data foram admitidas em qualquer momento.</p>`,
 				strings.Replace(strconv.FormatFloat(num(m["amount"]), 'f', -1, 64), ".", ",", 1), h(str(m["unit"])), h(str(e.Data["from"])), h(str(e.Data["to"])), int(num(m["undated_transactions"])))
+			w("%s", oldBitcoin(e.Data))
 		}
 	}
 	if len(routes) > 20 {
@@ -1380,6 +1384,24 @@ var kindsPT = map[string]string{
 	"crawl started": "coleta iniciada", "crawl loaded": "coleta carregada", "labels applied": "rótulos aplicados",
 	"rows pasted": "linhas coladas", "undo": "desfazer", "copied to clipboard": "copiado",
 	"audit log verified": "registro verificado", "routes between": "caminhos entre dois endereços", "trace withdrawn": "trilha retirada",
+}
+
+// oldBitcoin warns about a saved trace or route with Bitcoin amounts whose
+// graph did not cap each link at what its sender put in (before v0.48.0).
+func oldBitcoin(d map[string]any) string {
+	capped, _ := d["btc_capped"].(bool)
+	flow, _ := d["max_flow"].(map[string]any)
+	bitcoin := flow["unit"] == "BTC"
+	hops, _ := d["hops"].([]any)
+	for _, x := range hops {
+		hop, _ := x.(map[string]any)
+		link, _ := hop["link"].(map[string]any)
+		bitcoin = bitcoin || strings.Contains(str(link["label"]), " BTC")
+	}
+	if capped || !bitcoin {
+		return ""
+	}
+	return `<p class="small"><b>Os valores em Bitcoin acima e nas ligações podem estar incorretos:</b> o grafo desta análise foi salvo antes da versão 0.48.0 ou veio de um arquivo que não informa como foram calculados. Em transações com vários remetentes, cada ligação podia mostrar a saída inteira, e não o limite do que o remetente colocou. Importe de novo o CSV da coleta em uma aba nova e refaça a análise antes de usar estes valores.</p>`
 }
 
 // shapeTable prints a saved trace's shape metrics, each with its formula.
