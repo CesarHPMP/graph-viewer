@@ -461,6 +461,9 @@ func (k *crawler) window(addr string) (int64, int64) {
 	return k.reached[addr].Window(k.cfg.Direction, k.cfg.WindowDays)
 }
 
+// overPageLimit is the hub_reason of an address with more transfers than were read.
+const overPageLimit = "history_over_page_limit"
+
 // hub decides whether addr is a hub from its transfers in its own window.
 func (k *crawler) hub(addr string, lo, hi int64) (bool, string, pycsv.Value, pycsv.Value, error) {
 	list, capped, err := k.history(addr, lo, hi)
@@ -480,7 +483,7 @@ func (k *crawler) hub(addr string, lo, hi int64) (bool, string, pycsv.Value, pyc
 	th := k.cfg.HubFanoutThreshold
 	switch {
 	case capped:
-		return true, "history_over_page_limit", ds, dr, nil
+		return true, overPageLimit, ds, dr, nil
 	case len(s) > th || len(r) > th:
 		return true, "high_fanout", ds, dr, nil
 	}
@@ -530,21 +533,28 @@ func row(t Transfer, nodeAddr string, recv, lo, hi int64, depth int64, inWin boo
 	return r
 }
 
-// seedSpan is when the seed was paid. Only transfers from the start date on
-// are read; with an anchor date, none are.
-func (k *crawler) seedSpan(seed string) (crawl.Span, error) {
+// seedSpan is when the seed was paid, and why that may be only part of its
+// history. Only transfers from the start date on are read, if there are any;
+// with an anchor date, none are.
+func (k *crawler) seedSpan(seed string) (span crawl.Span, cut string, err error) {
 	var in, out []int64
 	if k.cfg.AnchorDate == "" {
 		var floor int64
 		if k.cfg.StartDate != "" {
-			var err error
 			if floor, err = crawl.ParseDate(k.cfg.StartDate); err != nil {
-				return crawl.Span{}, err
+				return span, "", err
 			}
 		}
-		list, _, err := k.history(seed, floor, 0)
+		list, capped, err := k.history(seed, floor, 0)
+		if err == nil && len(list) == 0 && floor > 0 { // SeedSpan ignores the date, and says so
+			list, capped, err = k.history(seed, 0, 0)
+		}
 		if err != nil {
-			return crawl.Span{}, err
+			return span, "", err
+		}
+		if capped {
+			cut = overPageLimit
+			k.log.Errorf("  [!] the seed has more than %d pages of transfers: its window is set by the first ones only. Use --start-date, or raise --max-pages", k.cfg.MaxPages)
 		}
 		for _, t := range list {
 			switch {
@@ -556,7 +566,8 @@ func (k *crawler) seedSpan(seed string) (crawl.Span, error) {
 			}
 		}
 	}
-	return crawl.SeedSpan(k.cfg.AnchorDate, k.cfg.StartDate, k.cfg.Direction, k.cfg.WindowDays, in, out, k.log)
+	span, err = crawl.SeedSpan(k.cfg.AnchorDate, k.cfg.StartDate, k.cfg.Direction, k.cfg.WindowDays, in, out, k.log)
+	return span, cut, err
 }
 
 // next is the address to follow from addr through a transfer, "" for none.
@@ -615,6 +626,7 @@ func (k *crawler) run() error {
 			return err
 		}
 		if capped {
+			k.nodes[q.addr].hubReason = overPageLimit
 			k.log.Errorf("  [!] %s has more than %d pages of transfers in its window; only the first ones are listed", q.addr, k.cfg.MaxPages)
 		}
 		follow := func(ts int64) bool { return ts != 0 && lo <= ts && ts <= hi && q.depth < int64(k.cfg.Depth) }
@@ -666,11 +678,12 @@ func (k *crawler) start() ([]item, error) {
 	}
 	seed := k.cfg.Seed
 	k.log.Printf("[seed] fetching transfers for %s ...", seed)
-	var err error
-	if k.reached[seed], err = k.seedSpan(seed); err != nil {
+	span, cut, err := k.seedSpan(seed)
+	if err != nil {
 		return nil, err
 	}
-	k.record(seed, "SEED", 0, "", nil, nil)
+	k.reached[seed] = span
+	k.record(seed, "SEED", 0, cut, nil, nil)
 	return []item{{seed, 0}}, nil
 }
 
@@ -816,7 +829,7 @@ func (k *crawler) write() error {
 		nf = append(nf, "contract_name", "contract_kind")
 	}
 	var nrows []*pycsv.Row
-	hubs, unchecked := 0, 0
+	hubs, done, waiting, failed := 0, 0, 0, 0
 	for _, a := range k.order {
 		n := k.nodes[a]
 		r := pycsv.NewRow()
@@ -846,10 +859,15 @@ func (k *crawler) write() error {
 			r.Set("contract_kind", k.named[a][1])
 		}
 		nrows = append(nrows, r)
-		if n.role == "HUB_TERMINAL" {
+		switch {
+		case n.role == "HUB_TERMINAL":
 			hubs++
-		} else if strings.HasPrefix(n.hubReason, "not checked") {
-			unchecked++
+		case n.role == "FETCH_FAILED":
+			failed++
+		case expanded:
+			done++
+		default:
+			waiting++
 		}
 	}
 	if err := pycsv.WriteFile(k.cfg.NodesOut, nf, nrows); err != nil {
@@ -865,7 +883,8 @@ func (k *crawler) write() error {
 		}
 	}
 	k.log.Printf("Wrote %d edge rows (%d in-window) across %d discovered addresses -> %s", len(k.rows), inWin, len(k.order), k.cfg.Out)
-	k.log.Printf("  expanded: %d   hub/terminal (not expanded): %d   found after the address cap (not checked): %d", len(k.visited), hubs, unchecked)
+	k.log.Printf("  expanded: %d   hub/terminal (not expanded): %d   found but not expanded: %d   could not be read: %d", done, hubs, waiting, failed)
+	crawl.LimitNote(k.log, len(k.visited), k.cfg.MaxAddresses, waiting)
 	k.log.Printf("Node summary -> %s", k.cfg.NodesOut)
 	return nil
 }

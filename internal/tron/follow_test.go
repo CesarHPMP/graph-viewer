@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,7 +34,9 @@ func runCrawl(t *testing.T, dir string, xs []xfer, answer func(path, body string
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	if err := Run(context.Background(), ConfigFrom(a), crawl.Log{Out: &log, Err: &log}); err != nil {
+	err = Run(context.Background(), ConfigFrom(a), crawl.Log{Out: &log, Err: &log})
+	os.WriteFile(filepath.Join(dir, "log.txt"), log.Bytes(), 0o644)
+	if err != nil {
 		return nil, nil, err
 	}
 	roles := map[string]string{}
@@ -82,5 +85,64 @@ func TestFailedTransferDatesNoSeed(t *testing.T) {
 	_, rows, err := runCrawl(t, t.TempDir(), xs, failed, "--seed", S)
 	if err != nil || rows[0]["node_received_at"] != fmt.Sprint(xs[0].ts) {
 		t.Errorf("seed dated %s, want %d (%v)", rows[0]["node_received_at"], xs[0].ts, err)
+	}
+}
+
+func asSent(_, body string) string { return body }
+
+// A seed with more transfers than are read is marked as cut short, whether its
+// dates or its own window ran into the page limit.
+func TestBusySeedIsMarked(t *testing.T) {
+	day := int64(86400)
+	for name, days := range map[string][]int64{"its window": {0, 1, 2}, "its dates only": {0, 1, 400}, "": {0, 1}} {
+		S, xs := addr(1), []xfer{}
+		for _, d := range days {
+			xs = append(xs, xfer{from: addr(2), to: S, ts: 1700000000 + d*day, usdt: 1_000000})
+		}
+		dir := t.TempDir()
+		if _, _, err := runCrawl(t, dir, xs, asSent, "--seed", S, "--max-pages", "1"); err != nil {
+			t.Fatal(err)
+		}
+		n := readCSV(t, filepath.Join(dir, "n.csv"))[0]
+		if want := map[bool]string{true: "history_over_page_limit"}[name != ""]; n["hub_reason"] != want || n["role"] != "SEED" {
+			t.Errorf("over the page limit in %q: %v", name, n)
+		}
+	}
+}
+
+// A start date after the seed's last transfer is ignored, as the log says.
+func TestStartDateAfterLastTransfer(t *testing.T) {
+	xs, S, A, _, _ := testChain()
+	dir := t.TempDir()
+	roles, _, err := runCrawl(t, dir, xs, asSent, "--seed", S, "--start-date", "2030-01-01")
+	log, _ := os.ReadFile(filepath.Join(dir, "log.txt"))
+	if err != nil || roles[A] != "PATH" || !strings.Contains(string(log), "the date is ignored") {
+		t.Errorf("%v %v\n%s", roles, err, log)
+	}
+}
+
+// The summary counts what was read, not what failed or was left at the limit,
+// and says when the limit stopped the crawl.
+func TestSummaryCounts(t *testing.T) {
+	xs, S, A, _, _ := testChain()
+	failA := func(path, body string) string {
+		if strings.Contains(path, A) {
+			return "busy"
+		}
+		return body
+	}
+	for _, c := range []struct {
+		limit, want string
+		answer      func(string, string) string
+	}{
+		{"1", "expanded: 1   hub/terminal (not expanded): 0   found but not expanded: 2   could not be read: 0\n  [!] stopped at --max-addresses 1: 2 ", asSent},
+		{"100", "expanded: 3   hub/terminal (not expanded): 1   found but not expanded: 0   could not be read: 0\nNode", asSent},
+		{"100", "expanded: 1   hub/terminal (not expanded): 1   found but not expanded: 0   could not be read: 1\nNode", failA},
+	} {
+		dir := t.TempDir()
+		_, _, err := runCrawl(t, dir, xs, c.answer, "--seed", S, "--max-addresses", c.limit)
+		if log, _ := os.ReadFile(filepath.Join(dir, "log.txt")); err != nil || !strings.Contains(string(log), c.want) {
+			t.Errorf("limit %s: %v, want %q\n%s", c.limit, err, c.want, log)
+		}
 	}
 }
