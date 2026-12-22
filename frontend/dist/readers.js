@@ -736,5 +736,17 @@
     return n;
   }
 
-  root.MaltegoReader = { isExchange, ownerConflict, attributions, nameFlags, NAME_FLAGS, tagSource, correctConflict, readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, readSimba, maskDoc, parseCsv, parseNumber, roundUp, withoutTxs, guessMapping };
+  // An entity's label after its findings change from was to now, without what an
+  // earlier lookup wrote there (see Summary in osint.go) and no longer holds.
+  const NOTE_FLAGS = [[/^OFAC SANCTIONED: /, 'SANCTIONED'], [/^FROZEN: /, 'FROZEN'], [/^USDT blacklist: /, 'BLACKLIST_HISTORY'],
+    [/^(EIP-7702|possible sweeper): /, 'DELEGATED'], [/^\d+ scam report\(s\)$/, 'SCAM_REPORTS'], [/^mentioned: /, 'MENTIONED']];
+  function currentNotes(notes, was, now) {
+    const gone = (list) => { const left = list(now); return list(was).filter((x) => !left.includes(x)); };
+    const flags = gone((props) => propValue(props, 'osint_flags').split(' '));
+    const names = gone((props) => [...attributions(props).map(([name]) => name), 'conflicting labels: ' + conflictOf(props)]);
+    const stale = (s) => NOTE_FLAGS.some(([re, f]) => re.test(s) && flags.includes(f)) || names.some((n) => s === n || s.startsWith(n + ' ('));
+    return (notes || '').split(' · ').filter((s) => !stale(s)).join(' · ');
+  }
+
+  root.MaltegoReader = { isExchange, ownerConflict, attributions, nameFlags, NAME_FLAGS, tagSource, correctConflict, currentNotes, readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, readSimba, maskDoc, parseCsv, parseNumber, roundUp, withoutTxs, guessMapping };
 })(typeof self !== 'undefined' ? self : globalThis);

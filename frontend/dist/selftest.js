@@ -396,6 +396,21 @@
     osint(cols, `${A('a')},,,0,,,${day(22, 'ofac', 'bitcointalk')},`);
     const p3 = propsOf(A('a'));
     check('clean answers clear earlier findings', !p3.has('osint_flags') && !p3.has('ofac_entity') && !p3.has('bitcointalk_links') && !p3.has('osint_unchecked'), JSON.stringify([...p3]));
+    // The label an earlier answer wrote goes with it; the rest of the label stays.
+    const noteOf = (v) => graph.getNodeAttribute(key(v), 'd').notes;
+    const labelled = 'address,label,osint_flags,ofac_entity,owner_name,osint_checked';
+    graph.getNodeAttribute(key(A('b')), 'd').notes = 'my note';
+    osint(labelled, `${A('a')},Someone,NAMED,,Someone,${day(22, 'ofac', 'cryptolabel')}`, `${A('b')},OFAC SANCTIONED: BAD,SANCTIONED,BAD (SDN 1),,${day(22, 'ofac')}`);
+    const written0 = [noteOf(A('a')), noteOf(A('b'))].join();
+    osint(labelled, `${A('a')},,,,,${day(23, 'ofac', 'cryptolabel')}`, `${A('b')},,,,,${day(23, 'cryptolabel')}`);
+    check('a clean answer clears its label, a missing one does not', written0 === 'Someone,OFAC SANCTIONED: BAD · my note' && noteOf(A('a')) === '' && noteOf(A('b')) === 'OFAC SANCTIONED: BAD · my note', written0 + ' then ' + [noteOf(A('a')), noteOf(A('b'))]);
+    // The same when the saved OFAC list is updated, but not for an older list.
+    const wasSanctions = sanctions;
+    sanctions = { found: new Map(), asOf: '2026-12-21T00:00:00Z', sha256: 'older' }; applyChecks();
+    const kept0 = noteOf(A('b'));
+    sanctions = { found: new Map(), asOf: '2026-12-23T00:00:00Z', sha256: 'newer' }; applyChecks();
+    check('an address a newer OFAC list leaves out is not sanctioned', /^OFAC/.test(kept0) && noteOf(A('b')) === 'my note' && !propsOf(A('b')).has('ofac_entity') && !propsOf(A('b')).has('osint_flags'), kept0 + ' then ' + noteOf(A('b')) + JSON.stringify([...propsOf(A('b'))]));
+    sanctions = wasSanctions; graph.getNodeAttribute(key(A('b')), 'd').notes = '';
     // EXCHANGE goes when the source that said it answers with nothing, and an
     // OSINT label joins the local check's note of an old blacklist.
     graph.getNodeAttribute(key(A('a')), 'd').notes = 'USDT_blacklisted (black_list)';

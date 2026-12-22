@@ -98,7 +98,7 @@ $('oRun').onclick = async (ev) => {
 // R.NAME_FLAGS, which follow from the names left after a merge. The
 // last one is how versions before v0.48.0 wrote all mentions together.
 const OSINT_SOURCES = {
-  ofac: [['ofac_entity', 'ofac_programs'], ['SANCTIONED']],
+  ofac: [['ofac_entity', 'ofac_programs', 'sanctions_list'], ['SANCTIONED']],
   freeze: [['frozen', 'frozen_checked_at'], ['FROZEN']],
   'blacklist history': [['usdt_blacklist_history'], ['BLACKLIST_HISTORY']],
   activator: [['tron_activator', 'tron_activated_at', 'tron_activation_tx'], []],
@@ -164,6 +164,7 @@ function applyOsint(rows) {
     before.push([k, JSON.parse(JSON.stringify(d))]);
     updated++;
     d.props = mergeOsint(d.props, (h) => String(row[col(h)] ?? '').replace(/^'(?=[=+\-@])/, '').replace(/^False$/, '')); // see SafeCell
+    d.notes = R.currentNotes(d.notes, before[before.length - 1][1].props, d.props);
     const flags = row[col('osint_flags')] || '', label = row[col('label')] || '';
     if (/SANCTIONED|FROZEN|BLACKLIST_HISTORY|DELEGATED|SCAM_REPORTS|ABUSE|BLACKLIST_TAG|MIXER|DEFI|MENTIONED|LABEL_CONFLICT|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
     if (/SANCTIONED/.test(flags)) { sanctioned++; if (!/OFAC/.test(d.notes || '')) d.notes = label + (d.notes ? ' · ' + d.notes : ''); }
@@ -465,6 +466,21 @@ function applyChecks() {
     if (!d.notes) d.notes = (ts[0].label || ts[0].category) + (ts[0].category && ts[0].label ? ' (' + ts[0].category + ')' : '');
     n++;
   }
+  // An address a newer list no longer has isn't sanctioned any more. A renamed
+  // entity can't be matched, so it keeps what was found.
+  const delisted = [];
+  graph.forEachNode((k, { d }) => {
+    const value = (h) => (d.props.find((p) => (p[2] || p[0]) === h) || [])[1] || '';
+    const list = value('sanctions_list'), since = (list.match(/ as saved (\S+)/) || [])[1] || osintChecked(d.props).get('ofac');
+    if (!value('ofac_entity') || sanctions.found.has(d.label) || !/^[\w:]{24,}$/.test(d.label)) return;
+    if (!since || !sanctions.asOf || sanctions.asOf.slice(0, 10) < since.slice(0, 10) || list.includes(sanctions.sha256)) return;
+    const was = JSON.parse(JSON.stringify(d));
+    before.push([k, was]);
+    d.props = d.props.filter((p) => !OSINT_SOURCES.ofac[0].includes(p[2] || p[0]))
+      .map((p) => ((p[2] || p[0]) === 'osint_flags' ? [p[0], p[1].split(' ').filter((f) => f !== 'SANCTIONED').join(' '), p[2]] : p)).filter((p) => p[1]);
+    d.notes = R.currentNotes(d.notes, was.props, d.props);
+    delisted.push(d.label);
+  });
   // A listing is a fact about the list, as of the day it was saved.
   for (const [v, ss] of sanctions.found) {
     const k = byValue.get(v); if (!k) continue;
@@ -512,7 +528,7 @@ function applyChecks() {
   const exchanges = [];
   graph.forEachNode((k, a) => { const e = exchangeOf(k); if (e) exchanges.push([a.d.label, e]); });
   step('tags applied', { automatic: true, entities: n, values: [...tagMatches.keys()].slice(0, 500), more_values: Math.max(0, tagMatches.size - 500),
-    sanctioned: [...sanctions.found].slice(0, 500).map(([v, ss]) => [v, ss.map((s) => s.name)]), sanctions_list_saved: sanctions.asOf || '', sanctions_list_sha256: sanctions.sha256 || '',
+    sanctioned: [...sanctions.found].slice(0, 500).map(([v, ss]) => [v, ss.map((s) => s.name)]), no_longer_sanctioned: delisted, sanctions_list_saved: sanctions.asOf || '', sanctions_list_sha256: sanctions.sha256 || '',
     likely_deposits: deposits, exchanges: exchanges.slice(0, 500) });
   if (depositClusters.size) step('deposit clusters', { members: [...depositClusters].slice(0, 500).map(([k, m]) => [graph.getNodeAttribute(k, 'd').label, m.deposits, m.funder]) });
   toast(`Local checks: ${fmt(n)} entities tagged` + (sanctions.found.size ? ` · ${fmt(sanctions.found.size)} SANCTIONED` : '') + sdnOld());
