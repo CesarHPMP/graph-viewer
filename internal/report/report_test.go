@@ -484,3 +484,33 @@ func TestReportNamesSources(t *testing.T) {
 		}
 	}
 }
+
+// The event log prints an edited entity's CPF and CNPJ masked; hashes, amounts
+// and blocks stay as they are.
+func TestEventLogMasksIDs(t *testing.T) {
+	dir := t.TempDir()
+	l, _ := audit.Create(dir, nil, false)
+	l.Add("start", map[string]any{"session": "viewer"})
+	edit := func(name, value string) {
+		l.Add("edit entity", map[string]any{"after": map[string]any{"props": [][]any{{name, value}}}, "before": map[string]any{"props": []any{}}})
+	}
+	edit("Exchange client (CPF/CNPJ completo)", "Ana \"A\" 12345678901")
+	edit("Titulares (CPF/CNPJ completo)", "Bia 1234567890; Loja 12345678000195")
+	edit("Obs", "Caio 987.654.321-00 e 98.765.432/0001-10")
+	edit("block_time", "1700000000")
+	l.Close(nil)
+	page, _, err := Build(context.Background(), dir, Case{}, false, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"***.456.789-**", "***.345.678-**", "**.345.678/****-**", "***.654.321-**", "**.765.432/****-**", "1700000000"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("lacks %q", want)
+		}
+	}
+	for _, full := range []string{"12345678901", "1234567890", "12345678000195", "987.654.321-00", "98.765.432/0001-10"} {
+		if strings.Contains(page, full) {
+			t.Errorf("has %q", full)
+		}
+	}
+}

@@ -1531,6 +1531,28 @@ func ptKind(k string) string {
 	return k
 }
 
+var (
+	writtenID = regexp.MustCompile(`\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b`)
+	idProp    = regexp.MustCompile(`(?i)\["[^"]*(cpf|cnpj)[^"]*","(\\.|[^"\\])*"`)
+	bareID    = regexp.MustCompile(`\b\d{9,14}\b`)
+)
+
+// maskIDs hides the CPF and CNPJ in a step's data, as withMaskedIds does in
+// app.js: written with dots, or bare in a property named CPF or CNPJ.
+func maskIDs(s string) string {
+	mask := func(id string) string {
+		d := strings.NewReplacer(".", "", "-", "", "/", "").Replace(id)
+		if len(d) <= 11 || strings.HasPrefix(d, "000") { // banks drop a CPF's leading zeros, or add more
+			d = fmt.Sprintf("%014s", d)[3:]
+			return "***." + d[3:6] + "." + d[6:9] + "-**"
+		}
+		d = fmt.Sprintf("%014s", d)
+		return "**." + d[2:5] + "." + d[5:8] + "/****-**"
+	}
+	s = writtenID.ReplaceAllStringFunc(s, mask)
+	return idProp.ReplaceAllStringFunc(s, func(p string) string { return bareID.ReplaceAllStringFunc(p, mask) })
+}
+
 func summary(e audit.Entry) string {
 	d := e.Data
 	switch e.Kind {
@@ -1553,7 +1575,7 @@ func summary(e audit.Entry) string {
 	sort.Strings(keys)
 	parts := []string{}
 	for _, k := range keys {
-		v := str(d[k])
+		v := maskIDs(str(d[k]))
 		if len(v) > 160 {
 			v = v[:160] + "…"
 		}
