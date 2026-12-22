@@ -2878,10 +2878,14 @@ async function showCaseLog() {
       step('timestamp requested', { path, entry: r.seq, hash: r.hash, ots: r.ots_file || '', tsa: s.tsa, tsa_time: r.tsr_time || '' }, cid);
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
-  // The case report's exchange section comes from the graph as it is at the click.
+  // The case report's exchange and sanctions sections come from the graph as it is at the click.
   const makeReport = async (path) => {
     const s = stampSettings();
-    if (path === info.case && graph) await GV.app.LogStep(cid, 'exchange contacts', exchangeContacts());
+    if (path === info.case && graph) {
+      const contacts = exchangeContacts(), sanctioned = await sanctionsCheck();
+      await GV.app.LogStep(cid, 'exchange contacts', contacts);
+      await GV.app.LogStep(cid, 'sanctions check', sanctioned);
+    }
     return GV.app.MakeReport(path, { Number: s.caseNo, Examiner: s.examiner, Org: s.org, Notes: '' }, !offline);
   };
   const report = async (path, id) => {

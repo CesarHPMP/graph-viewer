@@ -229,6 +229,21 @@
     check('exchange contacts are in the case log when the report is written',
       contacts.join(' ') === 'binance,true,true,2,0xin,2024-01-01T10:00:00.000Z,5,ETH binance,true,false,1,0xout,2024-01-02,1,ETH binance (provável depósito),false,true,1,0xelse,2024-01-03,9,ETH', contacts.join(' '));
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    // The graph is checked against the saved OFAC list again for its report: an
+    // entity that already carries the match logs nothing on import.
+    App.MakeReport = () => Promise.reject(new Error('selftest'));
+    const sanctionsStep = async (answer) => {
+      App.LocalMatch = answer;
+      $('exportBtn').click(); await wait(400); $('clR').click(); await wait(400);
+      document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+      return (((await GV.app.CaseSteps(caseId(), ['sanctions check'])) || []).pop() || { data: {} }).data;
+    };
+    const listed = await sanctionsStep(async (vals) => ({ sanctions: { [vals.find((v) => v === A('e'))]: [{ name: 'BAD', programs: ['X'], sdn_uid: '1' }] }, sanctions_as_of: '2026-12-20T00:00:00Z', sanctions_sha256: 'f0' }));
+    check('sanctions matches are in the case log when the report is written',
+      listed.addresses === 4 && listed.listed[A('e')][0].name === 'BAD' && listed.list_saved === '2026-12-20T00:00:00Z' && listed.list_sha256 === 'f0' && !listed.error, JSON.stringify(listed));
+    const failed = await sanctionsStep(() => Promise.reject(new Error('no list')));
+    check('a failed sanctions check is logged as failed', /no list/.test(failed.error), JSON.stringify(failed));
+    App.LocalMatch = real.LocalMatch; App.MakeReport = real.MakeReport;
     // Several senders of one Bitcoin transaction: the exchange got the output, not
     // the sum of what each can have sent. An older graph doesn't hold that total.
     csv('tx_hash,from,to,from_value_btc,to_value_btc,fee_btc,node_address\n' + ['s1', 's2', 's3'].map((x) => `t1,${x},ex,10,5,25,ex\n`).join('')

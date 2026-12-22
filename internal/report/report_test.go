@@ -223,6 +223,43 @@ func TestReportBCBLists(t *testing.T) {
 	}
 }
 
+// The sanctions list section: listed addresses, "none" only when a list was
+// checked, and "not checked" when none was saved or the check failed.
+func TestReportSanctions(t *testing.T) {
+	section := func(d map[string]any) string {
+		es := []audit.Entry{{Kind: "sanctions check", Data: map[string]any{"addresses": 1.0, "error": "older check"}, Hash: "a"}, {Kind: "sanctions check", Data: d, Hash: "b"}}
+		var b strings.Builder
+		findings(func(f string, a ...any) { fmt.Fprintf(&b, f, a...) }, es, facts{ref: map[string]string{"b": "2.3"}}, audit.Report{}, nil, "")
+		return b.String()
+	}
+	saved := map[string]any{"addresses": 7.0, "list_saved": "2026-12-20T10:00:00Z", "list_sha256": "c0ffee"}
+	none := section(saved)
+	saved["listed"] = map[string]any{"0xbad": []any{map[string]any{"name": "EVIL <CO>", "programs": []any{"CYBER2", "DPRK3"}, "sdn_uid": "42"}}}
+	const noMatch, notChecked = "Nenhum dos", "Não verificado"
+	for _, c := range []struct {
+		page string
+		want []string
+		not  []string
+	}{
+		{section(saved), []string{"5-N.", "0xbad", "EVIL &lt;CO&gt; (programas CYBER2, DPRK3; registro SDN 42)", "20/12/2026 10:00:00", "c0ffee", "entrada 2.3"}, []string{noMatch, notChecked, "older check", "%!"}},
+		{none, []string{noMatch + " 7", "c0ffee"}, []string{notChecked, "%!"}},
+		{section(map[string]any{"addresses": 7.0, "list_saved": ""}), []string{notChecked, "nenhuma cópia da lista"}, []string{noMatch, "%!"}},
+		{section(map[string]any{"addresses": 7.0, "error": "bad <xml>"}), []string{notChecked, "bad &lt;xml&gt;"}, []string{noMatch, "%!"}},
+		{section(map[string]any{"addresses": 0.0}), nil, []string{"5-N."}},
+	} {
+		for _, s := range c.want {
+			if !strings.Contains(c.page, s) {
+				t.Errorf("lacks %q: %s", s, c.page)
+			}
+		}
+		for _, s := range c.not {
+			if strings.Contains(c.page, s) {
+				t.Errorf("has %q: %s", s, c.page)
+			}
+		}
+	}
+}
+
 // A case report has the findings of every OSINT run added to its graph, and
 // names a run whose files are gone or no longer match what the case log holds.
 func TestCaseReportOSINT(t *testing.T) {

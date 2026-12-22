@@ -945,7 +945,7 @@ func osintSection(w func(string, ...any), runs []osintRun, ref map[string]string
 	}
 }
 
-// findings writes sections 5-B to 5-K: what the examiner concluded, traced,
+// findings writes sections 5-B to 5-N: what the examiner concluded, traced,
 // attached and asked, from the case log.
 func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report, hopChecks map[string]string, direction string) {
 	// 5-B. The examiner's verdicts on findings, from the case log.
@@ -1298,6 +1298,17 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 	if len(routes) > 20 {
 		w(`<p class="small">E mais %d análises anteriores no registro (seção 7).</p>`, len(routes)-20)
 	}
+
+	// 5-N. The graph's addresses on the saved OFAC list, checked before each report.
+	var sanctions *audit.Entry
+	for i := range es {
+		if es[i].Kind == "sanctions check" {
+			sanctions = &es[i]
+		}
+	}
+	if sanctions != nil {
+		sanctionsSection(w, sanctions.Data, f.ref[sanctions.Hash])
+	}
 }
 
 func viewOnly(es []audit.Entry) string {
@@ -1343,7 +1354,7 @@ var kindsPT = map[string]string{
 	"export": "exportação", "attachment": "anexo", "view only": "somente leitura", "trace path": "caminho traçado",
 	"crawl started": "coleta iniciada", "crawl loaded": "coleta carregada", "labels applied": "rótulos aplicados",
 	"rows pasted": "linhas coladas", "undo": "desfazer", "copied to clipboard": "copiado",
-	"audit log verified": "registro verificado", "routes between": "caminhos entre dois endereços", "trace withdrawn": "trilha retirada", "exchange contacts": "contatos com exchanges",
+	"audit log verified": "registro verificado", "routes between": "caminhos entre dois endereços", "trace withdrawn": "trilha retirada", "exchange contacts": "contatos com exchanges", "sanctions check": "verificação da lista da OFAC",
 }
 
 // oldBitcoin warns about a saved trace, route or exchange contact with Bitcoin amounts whose
@@ -1584,6 +1595,45 @@ func exchangeSection(w func(string, ...any), e audit.Entry, ref string) {
 	}
 	w("%s", oldBitcoin(e.Data))
 	w(`<p class="small"><b>Dados a solicitar à exchange, por endereço:</b> titular da conta (nome, CPF ou CNPJ) e dados cadastrais e de KYC; endereços de depósito atribuídos à conta; histórico de depósitos e saques, com hashes, valores e datas; contas bancárias e chaves PIX vinculadas; registros de acesso (IP, porta lógica, data e hora com fuso) e dispositivos usados.</p>`)
+}
+
+// sanctionsSection prints a "sanctions check" step: the graph's addresses on
+// the saved OFAC list, or that they were not checked.
+func sanctionsSection(w func(string, ...any), d map[string]any, ref string) {
+	n := int(num(d["addresses"]))
+	if n == 0 {
+		return
+	}
+	w(`<h2>5-N. Lista de sanções da OFAC</h2>`)
+	problem := str(d["error"])
+	if problem == "" && str(d["list_saved"]) == "" {
+		problem = "nenhuma cópia da lista estava salva neste computador"
+	}
+	if problem != "" {
+		w(`<p><b>Não verificado</b> (entrada %s do registro): %s. Não indica ausência de registro.</p>`, ref, h(problem))
+		return
+	}
+	w(`<p class="small">Comparação exata dos %d endereços e hashes de transação do grafo (Bitcoin, Ethereum e redes compatíveis, Tron), como estava ao gerar o relatório (entrada %s do registro), com os endereços da lista SDN da OFAC (Tesouro dos EUA). Cópia da lista salva em %s (UTC), SHA-256 <code>%s</code>. A lista é atualizada: confira a versão vigente. Ela traz só os endereços que a OFAC conhece, e não constar dela não afasta ligação com pessoa sancionada.</p>`,
+		n, ref, h(fmtTime(str(d["list_saved"]))), h(str(d["list_sha256"])))
+	var listed map[string][]osint.Sanction
+	logged, _ := json.Marshal(d["listed"])
+	if err := json.Unmarshal(logged, &listed); err != nil {
+		w(`<p class="bad">As correspondências registradas não puderam ser lidas: %s.</p>`, h(err.Error()))
+		return
+	}
+	if len(listed) == 0 {
+		w(`<p>Nenhum dos %d consta da lista.</p>`, n)
+		return
+	}
+	w(`<table><tr><th>Endereço</th><th>Consta como</th></tr>`)
+	for _, a := range slices.Sorted(maps.Keys(listed)) {
+		var names []string
+		for _, s := range listed[a] {
+			names = append(names, fmt.Sprintf("%s (programas %s; registro SDN %s)", s.Name, strings.Join(s.Programs, ", "), s.UID))
+		}
+		w(`<tr><td class="hash">%s</td><td>%s</td></tr>`, h(a), list(names))
+	}
+	w(`</table>`)
 }
 
 // bcbSection prints a "bcb lists" step: each CNPJ root's listings, or

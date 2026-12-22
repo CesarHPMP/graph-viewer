@@ -462,6 +462,12 @@ A Bitcoin amount is never more than the address got, or put in, in that
 transaction; a graph saved before this was kept shows none when the
 transaction has several counterparties, until its CSV is imported again.
 
+**Sanctions in the case report.** The app also checks the graph's addresses
+against the saved OFAC list again before writing the report. Section 5-N lists
+the matches with the list's date and SHA-256, or says that none matched or that
+the check could not be made. A case log from an older version has no section 5-N
+until the app writes its report again.
+
 Public tags are only as good as their source: each tag says where it came
 from and when, so check it before relying on it.
 
