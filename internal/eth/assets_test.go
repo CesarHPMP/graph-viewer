@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
 )
 
 // A seed receives 1 ETH, then sends 500 real USDT to A and 900 fake "USDT"
@@ -113,6 +116,49 @@ func TestTokens(t *testing.T) {
 	}
 	if _, err := ParseTokens("USDT", Network{"x", "999", "X"}); err == nil {
 		t.Fatal("unknown network's USDT accepted by symbol")
+	}
+}
+
+// Two identical token transfers of one transaction are two transfers, with the
+// same ids whichever side lists them. One to itself, listed twice, is one.
+func TestIdenticalTransfers(t *testing.T) {
+	const seed, a = "0x0000000000000000000000000000000000000001", "0x00000000000000000000000000000000000000aa"
+	pay := func(hash, to string) map[string]any {
+		return map[string]any{"hash": hash, "blockNumber": "2", "timeStamp": "1700086400", "from": seed, "to": to, "value": "100000000", "tokenDecimal": "6", "tokenSymbol": "USDT", "contractAddress": officialTokens["1"]["USDT"]}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		res := []any{}
+		switch q := r.URL.Query(); {
+		case q.Get("action") == "eth_getCode":
+			json.NewEncoder(w).Encode(map[string]any{"result": "0x"})
+			return
+		case q.Get("action") == "tokentx" && q.Get("address") == seed:
+			res = append(res, pay("0x01", a), pay("0x01", a), pay("0x02", seed), pay("0x02", seed))
+		case q.Get("action") == "tokentx" && q.Get("address") == a:
+			res = append(res, pay("0x01", a), pay("0x01", a))
+		}
+		json.NewEncoder(w).Encode(map[string]any{"status": map[bool]string{true: "1", false: "0"}[len(res) > 0], "message": "No transactions found", "result": res})
+	}))
+	defer srv.Close()
+	old := APIBase
+	APIBase = srv.URL
+	defer func() { APIBase = old }()
+	dir := t.TempDir()
+	pa, _ := crawl.Parse("t", []string{"--api-key", "k", "--seed", seed, "--rate-sleep", "0", "--out", filepath.Join(dir, "e.csv"), "--nodes-out", filepath.Join(dir, "n.csv"), "--tokens", "USDT", officialTokens["1"]["USDT"]}, Options)
+	if err := Run(context.Background(), ConfigFrom(pa), crawl.Log{Out: io.Discard, Err: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	_, rows, _ := pycsv.ReadFile(filepath.Join(dir, "e.csv"))
+	ids := map[string]map[string]bool{}
+	for _, r := range rows {
+		k := r.String("node_address") + " " + r.String("tx_hash")
+		if ids[k] == nil {
+			ids[k] = map[string]bool{}
+		}
+		ids[k][r.String("transfer_id")] = true
+	}
+	if len(ids[seed+" 0x01"]) != 2 || !maps.Equal(ids[seed+" 0x01"], ids[a+" 0x01"]) || len(ids[seed+" 0x02"]) != 1 {
+		t.Errorf("transfer ids: %v", ids)
 	}
 }
 

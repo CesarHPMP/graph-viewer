@@ -251,7 +251,8 @@ graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --network polygon --tok
 
 With any of these, each edge row gets six more columns: `network`,
 `transfer_type` (normal, internal or token), `asset`, `amount` (in the
-asset's own units), `token_contract` and `transfer_id`. `value_eth` is left
+asset's own units), `token_contract` and `transfer_id` (identical transfers of one transaction end in
+#2, #3…). `value_eth` is left
 empty on token rows. Without them, the output is exactly the Python
 crawler's. In the app these are under the Ethereum chain, with USDT, USDC
 and internal transfers on by default.

@@ -185,8 +185,13 @@ func (k *crawler) history(addr string) ([]Tx, bool, error) {
 	}
 	more := func(kind, action string, extra url.Values) error {
 		got, cut, err := k.c.list(action, addr, extra)
+		repeats := map[string]int{}
 		for _, t := range got {
 			t["_type"] = kind
+			id := transferID(t)
+			if repeats[id]++; repeats[id] > 1 && !strings.EqualFold(t.s("from"), t.s("to")) { // one to itself can be listed once per side
+				t["_repeat"] = strconv.Itoa(repeats[id])
+			}
 		}
 		txs, truncated = append(txs, got...), truncated || cut
 		return err
@@ -244,6 +249,26 @@ func markPoisoning(addr string, txs []Tx) {
 
 var extraFields = []string{"network", "transfer_type", "asset", "amount", "token_contract", "transfer_id", "poisoning"}
 
+// transferID tells a transfer from the others of its transaction. Etherscan
+// gives token transfers no log index, so identical ones are numbered: #2, #3…
+func transferID(t Tx) string {
+	id := t.s("hash") + ":" + t.s("_type")
+	if t.s("_type") == "normal" {
+		return id
+	}
+	id += ":" + strings.ToLower(t.s("from")) + ":" + strings.ToLower(t.s("to")) + ":" + t.s("value")
+	if t.s("_type") == "token" {
+		id += ":" + strings.ToLower(t.s("contractAddress"))
+	}
+	if ti := t.s("traceId"); ti != "" {
+		id += ":" + ti
+	}
+	if n := t.s("_repeat"); n != "" {
+		id += "#" + n
+	}
+	return id
+}
+
 // addExtra fills the extra columns of an edge row for extended crawls.
 func addExtra(r *pycsv.Row, t Tx, net Network) {
 	kind := t.s("_type")
@@ -257,17 +282,7 @@ func addExtra(r *pycsv.Row, t Tx, net Network) {
 		amount = tokenAmount(t.s("value"), t.s("tokenDecimal"))
 		r.Set("value_eth", nil)
 	}
-	id := t.s("hash") + ":" + kind
-	if kind != "normal" {
-		id += ":" + strings.ToLower(t.s("from")) + ":" + strings.ToLower(t.s("to")) + ":" + t.s("value")
-		if contract != "" {
-			id += ":" + contract
-		}
-		if ti := t.s("traceId"); ti != "" {
-			id += ":" + ti
-		}
-	}
-	for i, v := range []pycsv.Value{net.Name, kind, asset, amount, contract, id, t.s("_poison") != ""} {
+	for i, v := range []pycsv.Value{net.Name, kind, asset, amount, contract, transferID(t), t.s("_poison") != ""} {
 		r.Set(extraFields[i], v)
 	}
 }

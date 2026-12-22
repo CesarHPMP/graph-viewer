@@ -537,7 +537,7 @@
 
   // files: [{name, text, rows?, map?, decimalComma?}] -> { nodes, edges, labels:[[value,label,cat]], txLabels:[[hash,label]] }
   function readCsvs(files) {
-    const nodes = new Map(), edges = new Map(), labels = [], txLabels = [], extra = [], failed = new Set();
+    const nodes = new Map(), edges = new Map(), labels = [], txLabels = [], extra = [], failed = new Set(), moved = new Set();
     const node = (id, type) => { let n = nodes.get(id); if (!n) { n = { id, label: id, type: type || 'Address', props: [], notes: '', bookmark: -1 }; nodes.set(id, n); } return n; };
     for (const file of files) {
       const rows = file.rows || parseCsv(file.text); if (rows.length < 1) continue;
@@ -562,6 +562,7 @@
         const row = rows[r], s = (row[m.from] || '').trim(), t = (row[m.to] || '').trim();
         if (!s || !t) continue;
         if (failedTx(row, H)) { failed.add(row[m.hash]); continue; }
+        moved.add(row[m.hash]);
         const a = node(s, m.fromType), b = node(t, m.toType);
         if (fl >= 0 && row[fl] && !a.csvLabel) a.csvLabel = row[fl];
         if (tl >= 0 && row[tl] && !b.csvLabel) b.csvLabel = row[tl];
@@ -611,7 +612,7 @@
       if (n.cluster && !n.props.some((p) => p[0] === 'cluster_id')) n.props.push(['cluster_id', n.cluster, 'cluster_id']);
       delete n.csvLabel; delete n.cluster;
     }
-    return { nodes: [...nodes.values()], edges: [...edges.values()].map(linkOut), labels, txLabels, types: {}, format: 'CSV', btcCapped: true, noFailed: true, failed: failed.size };
+    return { nodes: [...nodes.values()], edges: [...edges.values()].map(linkOut), labels, txLabels, types: {}, format: 'CSV', btcCapped: true, noFailed: true, failed: [...failed].filter((h) => !moved.has(h)).length };
   }
 
   // Adds one transaction [count, value, date, coinjoin] to a link being built. In

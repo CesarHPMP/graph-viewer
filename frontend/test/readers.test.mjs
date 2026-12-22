@@ -111,4 +111,13 @@ test('failed transactions are left out of links, amounts and counts', () => {
   const tron = read('tx_hash,from,to,transfer_type,asset,amount,status\nt1,A,B,trx,TRX,5,OUT_OF_ENERGY\nt2,A,B,trx,TRX,1,SUCCESS\nt3,A,B,token,USDT,2,Transfer\n');
   assert.deepEqual(tron.edges.map((e) => e.label), ['1 TRX', '2 USDT']); // was 6 TRX
   assert.equal(tron.failed, 1);
+  // An inner call that failed, in a transaction whose token transfer went through.
+  const inner = read('tx_hash,from,to,transfer_type,asset,amount,is_error\n0x1,A,B,internal,ETH,5,1\n0x1,A,B,token,USDT,2,\n');
+  assert.deepEqual([inner.edges.map((e) => e.label), inner.failed], [['2 USDT'], 0]);
+});
+
+test('identical transfers of one transaction count each, once per transfer', () => {
+  const head = 'tx_hash,from,to,transfer_type,asset,amount,transfer_id\n', row = (id) => `t1,A,B,token,USDT,100,${id}\n`;
+  const { edges } = R.readCsvs([{ name: 'crawl.csv', text: head + row('x') + row('x#2') + row('x') + row('x#2') }]); // read from A and from B
+  assert.deepEqual([edges[0].label, edges[0].tx.rows.t1[0]], ['200 USDT', 2]);
 });

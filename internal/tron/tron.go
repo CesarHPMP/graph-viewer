@@ -236,13 +236,18 @@ type Transfer struct {
 	Contract string
 	Status   string
 	Poisoned bool // looks like address poisoning (crawl.Poisoned)
+	Repeat   int  // identical transfers before it in the same transaction
 }
 
 // failed says that a TRX transfer moved no money.
 func (t Transfer) failed() bool { return t.Kind == "trx" && t.Status != "" && t.Status != "SUCCESS" }
 
 func (t Transfer) id() string {
-	return t.Hash + ":" + t.Kind + ":" + t.From + ":" + t.To + ":" + t.Raw + ":" + t.Contract
+	id := t.Hash + ":" + t.Kind + ":" + t.From + ":" + t.To + ":" + t.Raw + ":" + t.Contract
+	if t.Repeat > 0 { // TronGrid gives no event index
+		id += "#" + strconv.Itoa(t.Repeat+1)
+	}
+	return id
 }
 
 // pages reads a TronGrid list, following fingerprints. capped is true when
@@ -341,6 +346,7 @@ func (c *client) tokens(addr, contract string, lo, hi int64) ([]Transfer, bool, 
 		q.Set("contract_address", contract)
 	}
 	var out []Transfer
+	repeats := map[string]int{}
 	capped, err := c.pages("/v1/accounts/"+addr+"/transactions/trc20", q, func(m map[string]any) {
 		if ty := str(m["type"]); ty != "" && ty != "Transfer" {
 			return // approvals move no money
@@ -350,8 +356,13 @@ func (c *client) tokens(addr, contract string, lo, hi int64) ([]Transfer, bool, 
 		con := str(ti["address"])
 		bt, _ := m["block_timestamp"].(float64)
 		raw := str(m["value"])
-		out = append(out, Transfer{Hash: str(m["transaction_id"]), TS: int64(bt) / 1000, From: str(m["from"]), To: str(m["to"]),
-			Kind: "token", Asset: asset(str(ti["symbol"]), con), Amount: scale(raw, int(dec)), Raw: raw, Contract: con, Status: str(m["type"])})
+		t := Transfer{Hash: str(m["transaction_id"]), TS: int64(bt) / 1000, From: str(m["from"]), To: str(m["to"]),
+			Kind: "token", Asset: asset(str(ti["symbol"]), con), Amount: scale(raw, int(dec)), Raw: raw, Contract: con, Status: str(m["type"])}
+		if id := t.id(); t.From != t.To { // one to itself can be listed once per side
+			t.Repeat = repeats[id]
+			repeats[id]++
+		}
+		out = append(out, t)
 	})
 	return out, capped, err
 }

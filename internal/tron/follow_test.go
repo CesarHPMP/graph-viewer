@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,5 +145,33 @@ func TestSummaryCounts(t *testing.T) {
 		if log, _ := os.ReadFile(filepath.Join(dir, "log.txt")); err != nil || !strings.Contains(string(log), c.want) {
 			t.Errorf("limit %s: %v, want %q\n%s", c.limit, err, c.want, log)
 		}
+	}
+}
+
+// Two identical transfers of one transaction are two transfers, listed from
+// either side, as TronGrid lists them. One to itself, listed twice, is one.
+func TestIdenticalTransfers(t *testing.T) {
+	S, A := addr(1), addr(3)
+	item := func(hash, to string) string {
+		return fmt.Sprintf(`{"transaction_id":%q,"block_timestamp":1700000000000,"from":%q,"to":%q,"type":"Transfer","value":"5000000","token_info":{"symbol":"USDT","address":%q,"decimals":6}}`, hash, S, to, USDT)
+	}
+	twice := func(path, body string) string {
+		if !strings.HasSuffix(path, "/trc20") {
+			return body
+		}
+		list := []string{item("t1", A), item("t1", A)}
+		if strings.Contains(path, S) {
+			list = append(list, item("t2", S), item("t2", S))
+		}
+		return `{"success":true,"data":[` + strings.Join(list, ",") + `],"meta":{}}`
+	}
+	_, rows, err := runCrawl(t, t.TempDir(), nil, twice, "--seed", S, "--tokens", "USDT", USDT)
+	ids := map[string][]string{}
+	for _, r := range rows {
+		k := r["node_address"] + r["tx_hash"]
+		ids[k] = append(ids[k], r["transfer_id"])
+	}
+	if err != nil || len(ids[S+"t1"]) != 2 || !slices.Equal(ids[S+"t1"], ids[A+"t1"]) || len(ids[S+"t2"]) != 1 {
+		t.Errorf("transfer ids: %v (%v)", ids, err)
 	}
 }

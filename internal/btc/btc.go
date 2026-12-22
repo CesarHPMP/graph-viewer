@@ -220,6 +220,16 @@ func (t Tx) inputs() []pair {
 	return out
 }
 
+// mined says that a transaction pays newly created coins, so nobody sent them.
+func (t Tx) mined() bool {
+	vin, _ := t["vin"].([]any)
+	if len(vin) != 1 {
+		return false
+	}
+	in, _ := vin[0].(map[string]any)
+	return in["is_coinbase"] == true
+}
+
 func (t Tx) outputs() []pair {
 	var out []pair
 	vout, _ := t["vout"].([]any)
@@ -697,6 +707,15 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 		}
 
 		k.expanded[addr] = true
+		mined := 0
+		for _, t := range txs {
+			if t.mined() {
+				mined++
+			}
+		}
+		if mined > 0 {
+			k.log.Printf("  [mined] %d transaction(s) paid %s newly mined coins: nobody sent them, so they have no link in the results", mined, addr)
+		}
 		follow := func(ts int64) bool { return ts != 0 && lo <= ts && ts <= hi && depth < int64(k.cfg.Depth) }
 		for _, t := range txs {
 			for _, p := range k.next(addr, t) {
