@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"html"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -454,7 +455,7 @@ func touchpoints(tables []table, es []audit.Entry) [][]string {
 		if t.role != "edges" {
 			continue
 		}
-		for _, r := range t.rows {
+		for i, r := range t.rows {
 			for _, side := range []string{"from", "to"} {
 				a, tx := t.get(r, side), t.get(r, "tx_hash")
 				if exchange[a] == "" || seen[tx+a] || t.get(r, "poisoning") == "True" {
@@ -466,24 +467,71 @@ func touchpoints(tables []table, es []audit.Entry) [][]string {
 				if ts, err := time.Parse(time.DateTime, utc); err == nil {
 					brt = ts.In(brasilia).Format(time.DateTime)
 				}
-				out = append(out, []string{exchange[a], a, tx, utc, brt, amountOf(t, r, side)})
+				out = append(out, []string{exchange[a], a, tx, utc, brt, amountOf(t, i, side)})
 			}
 		}
 	}
 	return out
 }
 
-// amountOf is an edges row's amount with its unit, whatever the chain.
-func amountOf(t table, r []string, side string) string {
+// amountOf is the amount of row i of an edges table with its unit, whatever
+// the chain. For Bitcoin it is all that the address on that side of the row
+// put into or got from the transaction.
+func amountOf(t table, i int, side string) string {
+	r := t.rows[i]
 	switch {
 	case t.get(r, "amount") != "":
 		return t.get(r, "amount") + " " + t.get(r, "asset")
 	case t.get(r, "value_eth") != "":
 		return t.get(r, "value_eth") + " ETH"
 	case t.get(r, side+"_value_btc") != "":
-		return t.get(r, side+"_value_btc") + " BTC"
+		return bitcoinAmount(t, i, side) + " BTC"
 	}
 	return ""
+}
+
+// bitcoinAmount adds up the inputs from, or the outputs to, one address in a
+// transaction. The crawler writes a row per input and output, inputs first, and
+// the fee tells how many outputs there are (see bitcoinAmounts in readers.js).
+// Rows that don't add up give the row's own amount.
+func bitcoinAmount(t table, i int, side string) string {
+	same := func(j int) bool {
+		return j >= 0 && j < len(t.rows) && t.get(t.rows[j], "tx_hash") == t.get(t.rows[i], "tx_hash") && t.get(t.rows[j], "node_address") == t.get(t.rows[i], "node_address")
+	}
+	first, end := i, i+1
+	for same(first - 1) {
+		first--
+	}
+	for same(end) {
+		end++
+	}
+	rows := t.rows[first:end]
+	sat := func(r []string, col string) float64 {
+		v, _ := strconv.ParseFloat(t.get(r, col), 64)
+		return math.Round(v * 1e8)
+	}
+	for outputs := 1; outputs <= len(rows); outputs++ {
+		if len(rows)%outputs != 0 {
+			continue
+		}
+		var spent, got, total float64
+		for j, r := range rows {
+			input, output := j%outputs == 0, j < outputs // the rows that show each one first
+			if input {
+				spent += sat(r, "from_value_btc")
+			}
+			if output {
+				got += sat(r, "to_value_btc")
+			}
+			if t.get(r, side) == t.get(t.rows[i], side) && (side == "from" && input || side == "to" && output) {
+				total += sat(r, side+"_value_btc")
+			}
+		}
+		if spent-got == sat(rows[0], "fee_btc") {
+			return strconv.FormatFloat(total/1e8, 'f', -1, 64)
+		}
+	}
+	return t.get(t.rows[i], side+"_value_btc")
 }
 
 // taggedValues collects the addresses tags matched in the viewer, as logged.

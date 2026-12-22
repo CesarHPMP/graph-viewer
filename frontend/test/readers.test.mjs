@@ -18,3 +18,36 @@ test('a link\'s total value is rounded like its label', () => {
   const [e] = R.readCsvs([{ name: 'a.csv', rows, map: R.guessMapping(rows[0], 'a.csv') }]).edges;
   assert.equal(e.props.find((p) => p[0] === 'Total value')[1], e.label); // was 2.46502860710987 ETH
 });
+
+// A Bitcoin crawl's rows for one transaction: one per input and output, each
+// with their whole amounts, repeated for every address expanded.
+const btcRows = (tx, inputs, outputs, expanded = ['n1']) => {
+  const total = (ps) => ps.reduce((sum, p) => sum + p[1], 0);
+  const fee = +(total(inputs) - total(outputs)).toFixed(8);
+  return expanded.flatMap((node) => inputs.flatMap(([from, a]) => outputs.map(([to, b]) => [tx, from, to, a, b, fee, node].join())));
+};
+const btcAmount = (rows, from, to) => {
+  const table = R.parseCsv('tx_hash,from,to,from_value_btc,to_value_btc,fee_btc,node_address\n' + rows.join('\n'));
+  return +R.readCsvs([{ name: 'btc.csv', rows: table }]).edges.find((e) => e.s === from && e.t === to).label.replace(' BTC', '');
+};
+
+test('a Bitcoin link carries at most what its sender put in, all inputs added up', () => {
+  const rows = btcRows('t1', [['A', 0.01], ['A', 0.02], ['B', 17]], [['X', 17.02]], ['A', 'X']);
+  assert.equal(btcAmount(rows, 'A', 'X'), 0.03); // was 17.02; the first input alone is 0.01
+  assert.equal(btcAmount(rows, 'B', 'X'), 17);
+});
+
+test('a Bitcoin link adds up every output to its recipient', () => {
+  const rows = btcRows('t1', [['A', 5]], [['X', 1], ['X', 2], ['A', 1.9]]);
+  assert.equal(btcAmount(rows, 'A', 'X'), 3); // was 1
+});
+
+test('equal inputs and equal outputs are told apart by the fee', () => {
+  assert.equal(btcAmount(btcRows('t1', [['A', 0.5], ['A', 0.5]], [['X', 0.1], ['A', 0.89]]), 'A', 'X'), 0.1);
+  assert.equal(btcAmount(btcRows('t1', [['A', 1]], [['X', 0.4], ['X', 0.4]]), 'A', 'X'), 0.8); // was 0.4
+  assert.equal(btcAmount(btcRows('t1', [['A', 0.3], ['A', 0.3], ['B', 1]], [['X', 1.5]]), 'A', 'X'), 0.6); // was 1.5
+});
+
+test('Bitcoin rows that do not add up keep the amount of the output', () => {
+  assert.equal(btcAmount(btcRows('t1', [['A', 1], ['B', 1]], [['X', 1.9]]).slice(1), 'B', 'X'), 1.9);
+});

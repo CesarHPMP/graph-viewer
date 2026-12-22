@@ -211,3 +211,19 @@ func TestReportBCBLists(t *testing.T) {
 		t.Error("a failed lookup must be inconclusive, never not listed")
 	}
 }
+
+// A Bitcoin transaction has a row per input and output, so what an exchange
+// put in or got is the sum of its rows, not the first one.
+func TestBitcoinAmount(t *testing.T) {
+	tb := table{role: "edges", col: map[string]int{"tx_hash": 0, "from": 1, "to": 2, "from_value_btc": 3, "to_value_btc": 4, "fee_btc": 5, "node_address": 6}}
+	for _, node := range []string{"n1", "n2"} { // the crawl expanded two addresses of the transaction
+		for _, in := range [][2]string{{"ex", "0.5"}, {"ex", "0.5"}, {"b", "1"}} {
+			for _, out := range [][2]string{{"x", "0.7"}, {"x", "0.7"}, {"y", "0.59"}} {
+				tb.rows = append(tb.rows, []string{"t1", in[0], out[0], in[1], out[1], "0.01", node})
+			}
+		}
+	}
+	if spent, got := amountOf(tb, 4, "from"), amountOf(tb, 13, "to"); spent != "1 BTC" || got != "1.4 BTC" { // were 0.5 and 0.7
+		t.Errorf("spent %s, got %s", spent, got)
+	}
+}

@@ -46,6 +46,10 @@ account, nothing uploaded anywhere.
 - **Focus** on an entity greys out everything that isn't upstream or
   downstream of it, by default only through links in time order, as Trace to
   follows them. Esc clears it.
+- **Bitcoin amounts:** a transaction with several senders doesn't say who paid
+  whom, so a link carries the smaller of all its sender put in and all its
+  recipient got. That is an upper bound too. Graphs saved before v0.48.0 keep
+  their old amounts: import the crawl's CSV into a new tab to correct them.
 - Link width follows the amount. You can hide dust below an amount and filter
   links by date.
 - Bundles big fan-outs behind a "+N" count, and lets you pin entities so

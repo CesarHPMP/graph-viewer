@@ -491,6 +491,39 @@
     return parseFloat(n) || 0;
   }
 
+  // The Bitcoin crawler writes a row per input and output of a transaction, each
+  // with that input's and that output's whole amount. What can have gone from
+  // one address to another is the smaller of all the sender put in and all the
+  // recipient got. The fee on every row tells how many outputs there are, which
+  // equal amounts and repeated rows alone can't. Returns [tx, from, to] joined
+  // by \u0000 -> amount, without the transactions whose rows don't add up.
+  function bitcoinAmounts(rows, H, decimalComma) {
+    const [tx, from, to, input, output, fee, node] = ['tx_hash', 'from', 'to', 'from_value_btc', 'to_value_btc', 'fee_btc', 'node_address'].map((h) => H.indexOf(h));
+    const amounts = new Map(), txs = new Map();
+    if (Math.min(tx, from, to, input, output, fee, node) < 0) return amounts;
+    const sat = (v) => Math.round(parseNumber(v, decimalComma) * 1e8);
+    // Each address the crawl expanded repeats the transaction: read it once.
+    rows.forEach((row, r) => {
+      const t = txs.get(row[tx]) || { node: row[node], next: r, rows: [] };
+      txs.set(row[tx], t);
+      if (t.node === row[node] && t.next === r) { t.rows.push(row); t.next++; }
+    });
+    for (const [hash, t] of txs) {
+      const spent = new Map(), got = new Map(), n = t.rows.length;
+      let allSpent = 0, allGot = 0;
+      for (const row of t.rows) {
+        const a = sat(row[input]), b = sat(row[output]);
+        spent.set(row[from], (spent.get(row[from]) || 0) + a); allSpent += a;
+        got.set(row[to], (got.get(row[to]) || 0) + b); allGot += b;
+      }
+      let outputs = 1;
+      while (outputs <= n && (n % outputs || Math.abs(allSpent / outputs - allGot * outputs / n - sat(t.rows[0][fee])) >= 0.5)) outputs++;
+      if (outputs > n) continue;
+      for (const row of t.rows) amounts.set([hash, row[from], row[to]].join('\u0000'), Math.min(spent.get(row[from]) / outputs, got.get(row[to]) * outputs / n) / 1e8);
+    }
+    return amounts;
+  }
+
   // files: [{name, text, rows?, map?, decimalComma?}] -> { nodes, edges, labels:[[value,label,cat]], txLabels:[[hash,label]] }
   function readCsvs(files) {
     const nodes = new Map(), edges = new Map(), labels = [], txLabels = [], extra = [];
@@ -513,6 +546,7 @@
       const fl = H.indexOf('from_label'), tl = H.indexOf('to_label'), fc = H.indexOf('from_cluster'), tc = H.indexOf('to_cluster');
       const acol = m.asset >= 0 ? m.asset : -1, idcol = H.indexOf('transfer_id'), ncol = H.indexOf('network');
       const opcol = H.indexOf('op_return'), pmcol = H.indexOf('postmix_merge'), pocol = H.indexOf('poisoning'), cjcol = H.indexOf('coinjoin'), chcol = H.indexOf('likely_change'), chwhy = H.indexOf('likely_change_reason');
+      const btc = H[vcol] === 'to_value_btc' ? bitcoinAmounts(rows, H, file.decimalComma) : new Map();
       for (let r = 1; r < rows.length; r++) {
         const row = rows[r], s = (row[m.from] || '').trim(), t = (row[m.to] || '').trim();
         if (!s || !t) continue;
@@ -528,7 +562,7 @@
         if (!e) { e = { s, t, network, n: 0, v: 0, tx: new Map(), seen: new Set(), first: '', last: '' }; edges.set(k, e); }
         const uid = idcol >= 0 && row[idcol] ? row[idcol] : hcol !== undefined ? row[hcol] : '';
         if (uid) { if (e.seen.has(uid)) continue; e.seen.add(uid); }
-        const v = vcol !== undefined ? parseNumber(row[vcol], file.decimalComma) : 0;
+        const v = btc.get([uid, s, t].join('\u0000')) ?? (vcol !== undefined ? parseNumber(row[vcol], file.decimalComma) : 0);
         const d = tcol !== undefined ? row[tcol] || '' : '';
         const cj = cjcol >= 0 && /^true$/i.test(row[cjcol] || '') ? 1 : 0;
         addTx(e, hcol !== undefined ? row[hcol] : '', [1, v, d, cj]);
