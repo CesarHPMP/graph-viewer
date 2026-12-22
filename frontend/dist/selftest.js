@@ -253,11 +253,35 @@
     // OSINT: a source that did not answer is named, with how far it got.
     csv(`from,to\n${A('a')},${A('b')}\n`, 'osint.csv'); await wait(300);
     const osint = (header, ...rows) => applyOsint(R.parseCsv([header, ...rows].join('\n')));
-    osint('address,osint_checked,osint_unchecked,osint_errors', `${A('a')},cryptolabel,ofac,ofac: HTTP 500`, `${A('b')},,"ofac, cryptolabel",cryptolabel: HTTP 429: Daily limit`);
+    osint('address,osint_checked,osint_unchecked,osint_errors', `${A('a')},cryptolabel 2026-12-20T00:00:00Z,ofac,ofac: HTTP 500`, `${A('b')},,"ofac, cryptolabel",cryptolabel: HTTP 429: Daily limit`);
     showPanel('findings');
     check('findings name what was not checked', !$('fGaps').hidden && /ofac: 0 of 2 answered \(HTTP 500\)/.test($('fGaps').textContent)
       && /cryptolabel: 1 of 2 answered \(HTTP 429: Daily limit\)/.test($('fGaps').textContent), $('fGaps').textContent);
     showPanel('');
+    // A second run where a source did not answer keeps what it found before,
+    // with its date and flag; a source that answered replaces its results.
+    const propsOf = (v) => new Map(graph.getNodeAttribute(key(v), 'd').props.map((p) => [p[2] || p[0], p[1]]));
+    const cols = 'address,osint_flags,ofac_entity,bitcointalk_mentions,bitcointalk_links,owner_name,osint_checked,osint_unchecked';
+    const day = (d, ...sources) => `"${sources.map((x) => `${x} 2026-12-${d}T00:00:00Z`).join('\n')}"`;
+    osint(cols, `${A('a')},SANCTIONED MENTIONED NAMED,BAD (SDN 1),3,https://bitcointalk.org/x,Someone,${day(20, 'ofac', 'bitcointalk', 'cryptolabel')},`);
+    osint(cols, `${A('a')},,,,,,${day(21, 'hackernews', 'cryptolabel')},bitcointalk`);
+    const p2 = propsOf(A('a'));
+    select(key(A('a')));
+    check('property names stay in their column', [...document.querySelectorAll('#details dt')].every((d) => d.scrollWidth <= d.clientWidth));
+    check('a failed or skipped source keeps earlier findings', p2.get('osint_flags') === 'SANCTIONED MENTIONED' && p2.get('ofac_entity') === 'BAD (SDN 1)' && p2.get('bitcointalk_links')
+      && /ofac 2026-12-20/.test(p2.get('osint_checked')) && p2.get('osint_unchecked') === 'bitcointalk', JSON.stringify([...p2]));
+    check('a source that answered replaces its findings', !p2.has('owner_name') && /cryptolabel 2026-12-21/.test(p2.get('osint_checked')));
+    osint(cols, `${A('a')},,,0,,,${day(22, 'ofac', 'bitcointalk')},`);
+    const p3 = propsOf(A('a'));
+    check('clean answers clear earlier findings', !p3.has('osint_flags') && !p3.has('ofac_entity') && !p3.has('bitcointalk_links') && !p3.has('osint_unchecked'), JSON.stringify([...p3]));
+    // OSINT names the mention sites, and unticking them leaves them out.
+    openOsint(null); $('oMent').checked = false;
+    let sent = [];
+    App.StartCrawl = (kind, args) => { sent = args; return Promise.resolve(); };
+    $('oRun').click(); await wait(500);
+    App.StartCrawl = real.StartCrawl; crawlEnd({ stopped: true }); $('oMent').checked = true;
+    check('mentions can be left out', /BitcoinTalk.*Hacker News/.test($('dOsint').textContent) && sent.includes('mentions'), sent.join(' '));
+    $('dOsint').close();
 
     // Findings: grey-out ends when the panel closes or on Esc.
     showPanel('findings'); $('fDim').checked = true; $('fDim').oninput();

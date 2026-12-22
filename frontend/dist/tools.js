@@ -51,6 +51,7 @@ $('oRun').onclick = async (ev) => {
     if (!$('oOfac').checked) skip.push('ofac');
     if (!$('oBal').checked) skip.push('balance');
     if (!$('oNames').checked) skip.push('cryptolabel', 'tags');
+    if (!$('oMent').checked) skip.push('mentions');
     if (!$('oLib').checked) skip.push('library');
     if (offline) { for (const x of ['balance', 'cryptolabel', 'tags', 'mentions', 'github', 'chainabuse']) if (!skip.includes(x)) skip.push(x); }
     if (skip.length) A.push('--skip', ...skip);
@@ -81,17 +82,58 @@ $('oRun').onclick = async (ev) => {
     await GV.app.StartCrawl('osint', A, keys.join('\n'));
   } catch (e) { log('\n' + (e.message || e) + '\n'); setRun(false); proc = null; crawlEnd = null; logTarget = 'cLog'; }
 };
+// Each OSINT source, the columns it fills and the flags they can raise. The
+// last one is how versions before v0.48.0 wrote all mentions together.
+const OSINT_SOURCES = {
+  ofac: [['ofac_entity', 'ofac_programs'], ['SANCTIONED']],
+  freeze: [['frozen', 'frozen_checked_at'], ['FROZEN']],
+  'blacklist history': [['usdt_blacklist_history'], ['BLACKLIST_HISTORY']],
+  activator: [['tron_activator', 'tron_activated_at', 'tron_activation_tx'], []],
+  'contract code': [['delegated_to', 'delegated_checked_at', 'delegate_unverified', 'possible_sweeper', 'is_contract'], ['DELEGATED', 'CONTRACT']],
+  balance: [['balance', 'tx_count'], ['HIGH_BALANCE', 'EMPTIED']],
+  'stablecoin balance': [['usdt_balance', 'usdc_balance'], ['HIGH_BALANCE']],
+  'etherscan tags': [['etherscan_tag'], ['EXCHANGE', 'NAMED']],
+  cryptolabel: [['owner_name', 'owner_category', 'owner_label'], ['EXCHANGE', 'NAMED']],
+  github: [['github_mentions', 'github_urls'], ['GITHUB_MENTIONS']],
+  chainabuse: [['chainabuse_reports', 'chainabuse_categories'], ['SCAM_REPORTS']],
+  bitcointalk: [['bitcointalk_mentions', 'bitcointalk_links'], ['MENTIONED']],
+  hackernews: [['hackernews_mentions', 'hackernews_links'], ['MENTIONED']],
+  reddit: [['reddit_mentions', 'reddit_links'], ['MENTIONED']],
+  web: [['web_mentions', 'web_links'], ['MENTIONED']],
+  library: [['tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod'], ['ABUSE', 'MIXER', 'DEFI', 'EXCHANGE', 'NAMED']],
+  'earlier mentions': [['mentions', 'mention_sources', 'mention_links'], ['MENTIONED']],
+};
+// An entity's OSINT properties after a run. found reads a column of the run's
+// row. A source's results are replaced only where it answered or found
+// something; the rest stay, with their flags and the date they were found.
+function mergeOsint(props, found) {
+  const old = new Map(props.map((p) => [p[2] || p[0], p])), was = (h) => (old.get(h) || [])[1] || '';
+  const answered = osintChecked([['osint_checked', found('osint_checked')]]), dates = new Map([...osintChecked(props), ...answered]);
+  const flags = new Set(found('osint_flags').split(' ')), results = [];
+  const answers = (source) => (source === 'earlier mentions' ? answered.has('bitcointalk') && answered.has('hackernews') : answered.has(source));
+  for (const [source, [cols, raises]] of Object.entries(OSINT_SOURCES)) {
+    if (answers(source) || cols.some(found)) {
+      for (const h of cols) if (found(h)) results.push([h === 'balance' ? `balance (${found('balance_unit')})` : h, found(h), h]);
+      continue;
+    }
+    const kept = cols.filter((h) => old.has(h));
+    if (!kept.length) continue;
+    results.push(...kept.map((h) => old.get(h)));
+    if (!dates.has(source)) dates.set(source, 'unknown'); // found before dates were kept
+    // A count of 0, or links alone (possible mentions), raises no flag.
+    if (kept.some((h) => !h.endsWith('_links') && +was(h) !== 0)) was('osint_flags').split(' ').filter((f) => raises.includes(f)).forEach((f) => flags.add(f));
+  }
+  const missing = new Set([was('osint_unchecked'), found('osint_unchecked')].join(', ').split(', ').filter((s) => s && !answered.has(s)));
+  const summary = [['osint_flags', [...flags].join(' ').trim()], ['osint_checked', [...dates].map((d) => d.join(' ')).join('\n')],
+    ['osint_unchecked', [...missing].join(', ')], ['osint_errors', found('osint_errors')]];
+  const mine = new Set([...summary.map(([h]) => h), ...Object.values(OSINT_SOURCES).flatMap(([cols]) => cols)]);
+  return [...props.filter((p) => !mine.has(p[2] || p[0])), ...summary.filter(([, v]) => v).map(([h, v]) => [h, v, h]), ...results];
+}
 function applyOsint(rows) {
   if (rows.length < 2) return { updated: 0, flagged: 0, sanctioned: 0 };
   const H = rows[0], col = (h) => H.indexOf(h);
   const byValue = new Map();
   graph.forEachNode((k, a) => byValue.set(a.d.label.toLowerCase(), k));
-  const keep = [
-    'osint_flags', 'ofac_entity', 'ofac_programs', 'frozen', 'frozen_checked_at', 'usdt_blacklist_history', 'tron_activator', 'tron_activated_at', 'tron_activation_tx', 'delegated_to', 'delegated_checked_at', 'delegate_unverified', 'possible_sweeper', 'balance', 'balance_unit', 'usdt_balance', 'usdc_balance', 'tx_count', 'is_contract',
-    'etherscan_tag', 'owner_name', 'owner_category', 'owner_label', 'github_mentions', 'github_urls',
-    'chainabuse_reports', 'chainabuse_categories', 'mentions', 'mention_sources', 'mention_links',
-    'tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod', 'osint_checked', 'osint_unchecked', 'osint_errors',
-  ];
   let updated = 0, flagged = 0, sanctioned = 0;
   const before = [];
   for (let r = 1; r < rows.length; r++) {
@@ -100,13 +142,7 @@ function applyOsint(rows) {
     const d = graph.getNodeAttribute(k, 'd');
     before.push([k, JSON.parse(JSON.stringify(d))]);
     updated++;
-    const props = d.props.filter((p) => !keep.includes(p[2] || p[0]));
-    for (const h of keep) {
-      const v = String(row[col(h)] ?? '').replace(/^'(?=[=+\-@])/, ''); // see SafeCell
-      if (v === '' || v === 'False' || h === 'balance_unit') continue;
-      props.push([h === 'balance' ? 'balance (' + (row[col('balance_unit')] || '') + ')' : h, v, h]);
-    }
-    d.props = props;
+    d.props = mergeOsint(d.props, (h) => String(row[col(h)] ?? '').replace(/^'(?=[=+\-@])/, '').replace(/^False$/, '')); // see SafeCell
     const flags = row[col('osint_flags')] || '', label = row[col('label')] || '';
     if (/SANCTIONED|FROZEN|BLACKLIST_HISTORY|DELEGATED|SCAM_REPORTS|ABUSE|MIXER|DEFI|MENTIONED|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
     if (/SANCTIONED/.test(flags)) { sanctioned++; if (!/OFAC/.test(d.notes || '')) d.notes = label + (d.notes ? ' · ' + d.notes : ''); }

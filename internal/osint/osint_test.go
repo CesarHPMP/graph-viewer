@@ -41,7 +41,7 @@ func TestRun(t *testing.T) {
 			w.Write([]byte(`{"entity":{"name":"Binance","readableCategory":"Exchange"},"labels":[{"readableType":"Hot Wallet"}]}`))
 		case p == "/ninja/posts":
 			if r.URL.Query().Get("content") == "1BadBtc" {
-				w.Write([]byte(`{"result":"success","data":{"total_results":3,"posts":[{"post_id":9,"topic_id":7,"author":"victim","title":"<b>Scam</b> campaign","date":"2024-01-01"}]}}`))
+				w.Write([]byte(`{"result":"success","data":{"total_results":3,"posts":[{"post_id":9,"topic_id":7,"author":"victim","title":"<b>Scam</b> campaign","date":"2024-01-01","content":"send to <b>1BadBtc</b> now"}]}}`))
 			} else {
 				w.Write([]byte(`{"result":"success","data":{"total_results":0,"posts":[]}}`))
 			}
@@ -83,7 +83,7 @@ func TestRun(t *testing.T) {
 		got[f.Address] = f
 	}
 	if f := got["1BadBtc"]; len(f.Sanctions) != 1 || f.Sanctions[0].Name != "BAD ACTOR" || strings.Join(f.Flags, " ") != "SANCTIONED MENTIONED EMPTIED" ||
-		f.Mentions.Total != 3 || f.Mentions.Items[0].URL != "https://bitcointalk.org/index.php?topic=7.msg9#msg9" || f.Mentions.Items[0].Title != "Scam campaign" {
+		f.Mentions.Total != 1 || f.Mentions.Reported["bitcointalk"] != 3 || f.Mentions.Items[0].Excerpt != "send to 1BadBtc now" || f.Mentions.Items[0].URL != "https://bitcointalk.org/index.php?topic=7.msg9#msg9" || f.Mentions.Items[0].Title != "Scam campaign" {
 		t.Fatalf("btc: %+v", f)
 	}
 	if f := got["0xabcdef0000000000000000000000000000000001"]; len(f.Sanctions) != 1 || len(f.LocalTags) != 1 || f.LocalTags[0].Abuse != "scam" ||

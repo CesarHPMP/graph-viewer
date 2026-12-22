@@ -315,15 +315,21 @@ func loadOSINT(dir string) osintRun {
 		if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
 			leads = append(leads, fmt.Sprintf("Chainabuse: %d denúncia(s) %s", f.Chainabuse.Count, strings.Join(f.Chainabuse.Categories, ", ")))
 		}
-		if m := f.Mentions; m != nil && m.Total > 0 {
-			var l []string
-			for i, it := range m.Items {
-				if i == 3 {
-					break
+		if m := f.Mentions; m != nil {
+			var sure, unsure []string
+			for _, it := range m.Items {
+				if it.Excerpt != "" {
+					sure = append(sure, it.URL)
+				} else {
+					unsure = append(unsure, it.URL)
 				}
-				l = append(l, it.URL)
 			}
-			leads = append(leads, fmt.Sprintf("Menções públicas: %d (%s): %s", m.Total, osint.CountList(m.Counts), strings.Join(l, " ")))
+			if len(sure) > 0 {
+				leads = append(leads, fmt.Sprintf("Menções públicas, com o endereço ou hash no texto: %d (%s): %s", m.Total, osint.CountList(m.Counts), strings.Join(sure[:min(len(sure), 3)], " ")))
+			}
+			if len(unsure) > 0 {
+				leads = append(leads, "Possíveis menções, não confirmadas (o texto recebido não traz o endereço ou hash): "+strings.Join(unsure[:min(len(unsure), 3)], " "))
+			}
 		}
 		if f.GitHub != nil && f.GitHub.Total > 0 {
 			leads = append(leads, fmt.Sprintf("GitHub: citado em %d arquivo(s) de código público", f.GitHub.Total))

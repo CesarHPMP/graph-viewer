@@ -1033,9 +1033,10 @@ func (f *Finding) Summary() string {
 	return strings.Join(p, " · ")
 }
 
-var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "tron_activator", "tron_activated_at", "tron_activation_tx", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "usdc_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_checked", "osint_unchecked", "osint_errors"}
+var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "tron_activator", "tron_activated_at", "tron_activation_tx", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "usdc_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "bitcointalk_mentions", "bitcointalk_links", "hackernews_mentions", "hackernews_links", "reddit_mentions", "reddit_links", "web_mentions", "web_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_checked", "osint_unchecked", "osint_errors"}
 
 func (r *runner) write(items []*Finding) error {
+	now := time.Now().UTC().Format(time.RFC3339)
 	var rows []*pycsv.Row
 	flagged := 0
 	for _, f := range items {
@@ -1130,18 +1131,11 @@ func (r *runner) write(items []*Finding) error {
 			set("chainabuse_reports", "")
 			set("chainabuse_categories", "")
 		}
-		if m := f.Mentions; m != nil {
-			set("mentions", int64(m.Total))
-			set("mention_sources", CountList(m.Counts))
-			var l []string
-			for _, it := range m.Items {
-				l = append(l, it.URL+" ("+it.Title+")")
+		for _, s := range mentionNames {
+			if slices.Contains(f.Checked, s) {
+				set(s+"_mentions", int64(f.Mentions.Counts[s]))
+				set(s+"_links", f.Mentions.Links(s))
 			}
-			set("mention_links", strings.Join(l, "\n"))
-		} else {
-			set("mentions", "")
-			set("mention_sources", "")
-			set("mention_links", "")
 		}
 		var tl, tc, ta, ts, tp, tf, tm []string
 		for _, t := range f.LocalTags {
@@ -1156,7 +1150,11 @@ func (r *runner) write(items []*Finding) error {
 		for k, v := range map[string][]string{"tag_label": tl, "tag_category": tc, "tag_abuse": ta, "tag_source": ts, "tag_pack": tp, "tag_confidence": tf, "tag_lastmod": tm} {
 			set(k, strings.Join(v, "\n"))
 		}
-		set("osint_checked", strings.Join(f.Checked, ", "))
+		var checked []string // each source and when it answered, one per line
+		for _, s := range f.Checked {
+			checked = append(checked, s+" "+now)
+		}
+		set("osint_checked", strings.Join(checked, "\n"))
 		set("osint_unchecked", strings.Join(f.Unchecked, ", "))
 		set("osint_errors", strings.Join(f.Errors, "; "))
 		rows = append(rows, row)
@@ -1172,7 +1170,7 @@ func (r *runner) write(items []*Finding) error {
 	}
 	data, err := json.MarshalIndent(map[string]any{
 		"metadata": map[string]any{
-			"run_at": time.Now().UTC().Format(time.RFC3339), "address_count": len(items), "sources": sources, "per_source": true, // checked and inconclusive are complete
+			"run_at": now, "address_count": len(items), "sources": sources, "per_source": true, // checked and inconclusive are complete
 			"nodes_input": r.cfg.Nodes, "tag_packs": r.libPacks(), "ofac_as_of": r.ofacAsOf,
 		},
 		"results": items,

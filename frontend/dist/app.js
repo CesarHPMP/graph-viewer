@@ -2210,7 +2210,8 @@ $('cmdList').onmousemove = (e) => { const b = e.target.closest('[data-i]'); if (
 $('dCmd').onclick = (e) => { if (e.target === $('dCmd')) $('dCmd').close(); }; // click outside
 
 // ---------- findings: OSINT results, filtered ----------
-const findSource = { ofac_entity: 'OFAC', tag_label: 'Tags', chainabuse_reports: 'Chainabuse', github_mentions: 'GitHub', mentions: 'Mentions',
+const findSource = { ofac_entity: 'OFAC', tag_label: 'Tags', chainabuse_reports: 'Chainabuse', github_mentions: 'GitHub', mention_links: 'Mentions',
+  bitcointalk_links: 'Mentions', hackernews_links: 'Mentions', reddit_links: 'Mentions', web_links: 'Mentions',
   etherscan_tag: 'Etherscan', owner_name: 'Owner', frozen: 'Frozen lists', usdt_blacklist_history: 'Frozen lists', delegated_to: 'Delegation' };
 function findings() {
   const out = [];
@@ -2222,15 +2223,19 @@ function findings() {
   });
   return out;
 }
+// When each source last answered for an entity: "ofac 2026-12-22T10:00:00Z", one per line.
+const osintChecked = (props) => new Map(((props.find((p) => (p[2] || p[0]) === 'osint_checked') || [])[1] || '').split('\n').filter(Boolean)
+  .map((l) => [l.slice(0, l.lastIndexOf(' ')), l.slice(l.lastIndexOf(' ') + 1)]));
 // How many addresses each OSINT source answered for, where some got no
 // answer: "cryptolabel: 120 of 300 answered (HTTP 429: …)".
 function unanswered() {
   const sources = new Map();
   graph.forEachNode((k, a) => {
     const p = new Map(a.d.props.map((x) => [x[2] || x[0], x[1]])), errors = (p.get('osint_errors') || '').split('; ');
-    for (const [col, i] of [['osint_checked', 0], ['osint_unchecked', 1]]) for (const s of (p.get(col) || '').split(', ').filter(Boolean)) {
+    const missing = (p.get('osint_unchecked') || '').split(', ').filter(Boolean);
+    for (const s of new Set([...osintChecked(a.d.props).keys(), ...missing])) {
       const c = sources.get(s) || [0, 0, ''];
-      c[i]++; c[2] = c[2] || (errors.find((e) => e.startsWith(s + ': ')) || '').slice(s.length + 2);
+      c[missing.includes(s) ? 1 : 0]++; c[2] = c[2] || (errors.find((e) => e.startsWith(s + ': ')) || '').slice(s.length + 2);
       sources.set(s, c);
     }
   });
@@ -2250,7 +2255,7 @@ function renderFindings() {
     && (!q || [f.a.d.label, f.a.d.notes, ...f.flags, f.errors].join(' ').toLowerCase().includes(q)));
   findSet = $('fDim').checked ? new Set(shown.map((f) => f.k)) : null;
   const gaps = graph ? unanswered() : [];
-  $('fGaps').innerHTML = gaps.length ? `<summary><h2>Not fully checked</h2></summary>No answer doesn't mean nothing was found.<ul>${gaps.map((g) => `<li>${esc(g)}</li>`).join('')}</ul>` : '';
+  $('fGaps').innerHTML = gaps.length ? `<summary><h2>Not fully checked: ${fmt(gaps.length)}</h2></summary>No answer doesn't mean nothing was found.<ul>${gaps.map((g) => `<li>${esc(g)}</li>`).join('')}</ul>` : '';
   $('fGaps').hidden = !gaps.length;
   $('fList').innerHTML = !all.length ? '<p class="small">No OSINT results yet: run OSINT from ⋯ or on an entity.</p>'
     : shown.slice(0, 300).map((f) => `<button class="nb" data-k="${esc(f.k)}"><span class="dot" style="background:${f.a.color}"></span>`

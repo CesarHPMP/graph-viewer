@@ -250,6 +250,10 @@ func TestOSINTCoverage(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
+	m := page(`,"per_source":true`, `{"address":"0xa","flags":["MENTIONED"],"mentions":{"total":1,"counts":{"web":1},"items":[{"source":"web","url":"https://e/1","excerpt":"0xa"},{"source":"web","url":"https://e/2"}]}}`)
+	if !strings.Contains(m, "no texto: 1 (web 1): https://e/1") || !strings.Contains(m, "não confirmadas (o texto recebido não traz o endereço ou hash): https://e/2") {
+		t.Error("confirmed and possible mentions must be told apart")
+	}
 	if p := page("", `{"address":"0xa","flags":["NAMED"],"inconclusive":["stablecoin balance"]}`); !strings.Contains(p, "sem resposta da fonte nesta consulta: Saldo em USDT e USDC (") || strings.Contains(p, "Com resposta") {
 		t.Error("a run of an earlier version: the failed balance must be named, without counts it did not record")
 	}

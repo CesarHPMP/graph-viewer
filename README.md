@@ -494,7 +494,7 @@ about Bitcoin, Ethereum and Tron addresses:
 | Etherscan name tags | The public name tag shown on the address page (best effort: Etherscan often refuses automated page requests) | nothing |
 | CryptoLabel | Known owners (exchanges, services) | nothing (1,000 a day) |
 | GitHub | The address in public code (`--github-token`; about 10 searches a minute) | token |
-| Mentions | Where the address or transaction hash appears: BitcoinTalk (ninjastic.space archive) and Hacker News free; Reddit with a free app (`--reddit-id`, `--reddit-secret`); the whole web with a Brave Search or Tavily key (`--web-search-key`, `--web-search`). `--txs EDGES.csv` adds a crawl's transaction hashes. Flag: `MENTIONED` | nothing for BitcoinTalk and Hacker News |
+| Mentions | Where the address or transaction hash appears: BitcoinTalk (ninjastic.space archive) and Hacker News free (a checkbox in the app); Reddit with a free app (`--reddit-id`, `--reddit-secret`); the whole web with a Brave Search or Tavily key (`--web-search-key`, `--web-search`). `--txs EDGES.csv` adds a crawl's transaction hashes. Only a post or page whose returned text holds the address counts, and an excerpt is kept; the others are listed as possible mentions, not confirmed. Flag: `MENTIONED` | nothing for BitcoinTalk and Hacker News |
 | Chainabuse | Scam reports (`--chainabuse-key`; the free key allows 10 calls a month, so `--chainabuse-limit` picks sanctioned and seed addresses first) | key |
 
 Each address gets flags: `SANCTIONED`, `FROZEN`, `BLACKLIST_HISTORY`, `DELEGATED`, `SCAM_REPORTS`, `EXCHANGE`, `NAMED`,
@@ -503,6 +503,10 @@ Each address gets flags: `SANCTIONED`, `FROZEN`, `BLACKLIST_HISTORY`, `DELEGATED
 address, which the viewer adds to the entities as properties and a label such
 as "OFAC SANCTIONED: …") and `osint.json`. In the app, findings can be undone
 like any edit, and a search for a flag finds the entities that have it.
+
+Running OSINT again replaces a source's results only when that source answers.
+Otherwise the earlier ones stay, with their flags, and `osint_checked` shows
+when each source last answered.
 
 A source that fails, refuses or runs out of lookups never reads as "nothing
 found". Each address lists the sources that answered (`osint_checked`) and

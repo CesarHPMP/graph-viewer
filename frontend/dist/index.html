@@ -96,7 +96,7 @@ input[type=range]{width:100%;accent-color:var(--ink)}
 .acts.dz{margin-top:18px;padding-top:12px;border-top:1px solid var(--line)}
 dl{margin:0;display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr);gap:0;font-size:13px}
 dt,dd{padding:6px 0;border-bottom:1px solid var(--line);margin:0}
-dt{color:var(--mute);padding-right:10px}
+dt{overflow-wrap:anywhere;color:var(--mute);padding-right:10px}
 dd{overflow-wrap:anywhere;white-space:pre-wrap}
 .nb{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;text-align:left;padding:6px 6px;border-radius:6px;font-size:13px}
 .nb:hover{background:var(--hover)}
@@ -279,7 +279,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <label class="check" id="widthAmtL" hidden><input type="checkbox" id="widthAmt" checked> Thicker links for bigger amounts</label>
       <label class="fl">Link values<select id="edgeLabelMode"><option value="select">On the selected entity</option><option value="always">Always</option><option value="off">Never</option></select></label></details></div>
       <div data-p="findings"><h2>Findings</h2>
-        <details id="fGaps" class="small" open hidden></details>
+        <details id="fGaps" class="small" hidden></details>
         <div id="fChips" class="chips"></div>
         <select id="fSrc" aria-label="Source"></select>
         <input id="fText" type="search" placeholder="Filter findings…" aria-label="Filter findings">
@@ -454,6 +454,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
     <label class="cb"><input type="checkbox" id="oOfac" checked> OFAC sanctions list (downloaded from the US Treasury; reveals nothing about the case)</label>
     <label class="cb"><input type="checkbox" id="oBal" checked> Balances and activity (Blockstream or mempool.space, Etherscan with a key, TronGrid)</label>
     <label class="cb"><input type="checkbox" id="oNames" checked> Owner names: CryptoLabel's free database, and Etherscan name tags for Ethereum</label>
+    <label class="cb"><input type="checkbox" id="oMent" checked> Public mentions: BitcoinTalk (via ninjastic.space) and Hacker News (via hn.algolia.com)</label>
     <div class="grid2">
       <label class="fl">Etherscan API key (Ethereum balances)<input id="oEth" type="password" autocomplete="off" placeholder="optional"></label>
       <label class="fl">TronGrid API key<input id="oTron" type="password" autocomplete="off" placeholder="optional, faster"></label>
