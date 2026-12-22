@@ -17,7 +17,7 @@ func TestLookup(t *testing.T) {
 		calls++
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/bitcoin/known"):
-			w.Write([]byte(`{"entity":{"name":"Binance","category":"exchange","readableCategory":"Exchange"},"labels":[{"readableType":"Exchange Cold Wallet"}]}`))
+			w.Write([]byte(`{"entity":{"name":"Binance","category":"exchange","readableCategory":"Exchange"},"labels":[{"readableType":"Blackmail","readableCategory":"Crime"},{"readableType":"Exchange Cold Wallet"}]}`))
 		case strings.HasSuffix(r.URL.Path, "/bitcoin/limit"):
 			w.WriteHeader(429)
 			w.Write([]byte(`{"code":"ANONYMOUS_DAILY_LIMIT_EXCEEDED","message":"Daily limit reached"}`))
@@ -31,7 +31,7 @@ func TestLookup(t *testing.T) {
 	defer func() { APIBase = old }()
 	var out, errb bytes.Buffer
 	got, answered, err := Lookup(context.Background(), "bitcoin", []string{"unknown", "known", "limit", "never"}, 10, nil, crawl.Log{Out: &out, Err: &errb})
-	if len(got) != 1 || got["known"].Name != "Binance" || got["known"].Category != "Exchange" || got["known"].Label != "Exchange Cold Wallet" {
+	if len(got) != 1 || got["known"].Name != "Binance" || got["known"].Category != "Exchange" || got["known"].Label != "Blackmail (Crime), Exchange Cold Wallet" {
 		t.Fatalf("got %v", got)
 	}
 	if answered != 2 || err == nil {

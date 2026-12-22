@@ -209,7 +209,17 @@ function setViewOnly(on, locked, later) {
 let restoring = ''; // the case-log kind while a saved graph is put back
 // Each step goes to the log of the case it belongs to: one tab is one case.
 // A step logged after an await names the case it started in: another tab may be open by then.
-function step(kind, data, id = caseId()) { if (GV.native) GV.app.LogStep(id, kind, data || {}).catch(() => {}); }
+// Resolves to whether the step was written: only then may a message say so.
+function step(kind, data, id = caseId()) {
+  if (!GV.native) return Promise.resolve(false);
+  return GV.app.LogStep(id, kind, data || {}).then(() => true, () => false); // the app reports the error itself
+}
+// A step the case log did not take is missing from the report, so the warning stays until closed.
+GV.on('caselog:error', (why) => {
+  if (!$('logFail')) document.body.insertAdjacentHTML('beforeend', '<div class="pkgbar bad" id="logFail" role="alert"><span></span><button class="x" aria-label="Close">×</button></div>');
+  $('logFail').firstChild.textContent = `NOT in the case log, so the report will lack it: ${why}. Fix the cause (a full disk?), then repeat the step.`;
+  $('logFail').lastChild.onclick = () => $('logFail').remove();
+});
 // Steps about files read for an import wait for it, so they go to the case the files load into.
 let fileSteps = [];
 const logFileSteps = () => fileSteps.splice(0).forEach(([k, d]) => step(k, d));
@@ -1221,14 +1231,15 @@ function deleteEdge(e) {
   pushUndo('Delete link', () => { if (!graph.hasEdge(e) && graph.hasNode(s) && graph.hasNode(t)) graph.addEdgeWithKey(e, s, t, a); });
   selectedEdge = null; closeDetails(); restyle(); scheduleSave();
 }
-function editNode(k, nd) {
+// by names what edited it, when the examiner did not type it.
+function editNode(k, nd, by) {
   if (blocked('edit')) return;
   const old = JSON.parse(JSON.stringify(graph.getNodeAttribute(k, 'd')));
   graph.setNodeAttribute(k, 'd', nd);
   const before = {}, after = {};
   for (const f of ['label', 'type', 'notes']) if ((old[f] || '') !== (nd[f] || '')) { before[f] = old[f] || ''; after[f] = nd[f] || ''; }
   if (JSON.stringify(old.props) !== JSON.stringify(nd.props)) { before.props = old.props; after.props = nd.props; }
-  if (Object.keys(after).length) step('edit entity', { entity: old.label, before, after });
+  if (Object.keys(after).length) step('edit entity', { entity: old.label, before, after, by });
   pushUndo('Edit entity', () => graph.hasNode(k) && graph.setNodeAttribute(k, 'd', old));
   restyle(); scheduleSave();
 }
@@ -2553,6 +2564,7 @@ async function readyFor(id) {
 function closeTab(i) {
   idbSet(undefined, 'tab:' + tabs[i].id).catch(() => {});
   delete runs[tabs[i].id]; store.set('runs', JSON.stringify(runs)); // its log stays on disk
+  delete caseNos[tabs[i].id]; store.set('caseNos', JSON.stringify(caseNos));
   if (tabs.length === 1) { tabs = [{ id: tabId() }]; showTab(null, 'tab closed'); scheduleSave(); return; }
   tabs.splice(i, 1);
   if (i < tabIdx) tabIdx--;
@@ -2576,8 +2588,9 @@ $('tabs').onclick = (ev) => {
 // ---------- crawler ----------
 let desktop = null, proc = null;
 const store = { get: (k, d) => { try { return localStorage.getItem('gv.' + k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('gv.' + k, v); } catch {} } };
-// The last crawl loaded into each case, for Continue.
+// The last crawl loaded into each case, for Continue, and each case's number.
 let runs = {}; try { runs = JSON.parse(store.get('runs', '{}')); } catch {}
+let caseNos = {}; try { caseNos = JSON.parse(store.get('caseNos', '{}')); } catch {}
 const lastRun = () => runs[caseId()];
 // Theme: the system's, or dark or light as picked; the choice is remembered.
 function setTheme(t) {
@@ -2651,6 +2664,9 @@ function updateCmd() {
   $('cAnalyzeRow').style.display = chain === 'btc' ? '' : 'none';
   $('cIdentRow').style.display = chain === 'btc' ? 'none' : '';
   $('cResumeRow').style.display = lastRun()?.chain === chain ? '' : 'none';
+  const resume = $('cResume').checked && lastRun()?.chain === chain; // the same case, so the same tab
+  $('cAddRow').style.display = graph && graph.order && !resume ? '' : 'none';
+  $('cLabelsRow').style.display = resume || $('cAdd').checked ? '' : 'none'; // a new tab has no labels to pass
   const args = crawlArgs(null).map((a) => (a === '__KEY__' ? (chain === 'tron' ? '"$TRONGRID_KEY"' : blockscoutOn() ? '"$BLOCKSCOUT_KEY"' : '"$ETHERSCAN_KEY"') : shq(a)));
   $('cCmd').textContent = 'graph-viewer ' + chain + ' ' + args.join(' ');
 }
@@ -2668,7 +2684,6 @@ function openCrawler(chain, seed) {
   $('cIdent').checked = store.get('identContracts', '1') === '1';
   $('cRemember').checked = !!store.get('ethKey', '');
   $('cTronRemember').checked = !!store.get('tronKey', '');
-  $('cAddRow').style.display = graph && graph.order ? '' : 'none';
   updateCmd();
   $('dCrawl').showModal();
 }
@@ -2708,7 +2723,6 @@ if (GV.native) {
   });
 }
 async function runCrawler() {
-  const cid = caseId();
   const chain = $('cChain').value;
   const resume = $('cResume').checked && lastRun()?.chain === chain;
   const seed = $('cSeed').value.trim();
@@ -2740,6 +2754,9 @@ async function runCrawler() {
   store.set('lookupLabels', $('cLookup').checked ? '1' : '0');
   store.set('identContracts', $('cIdent').checked ? '1' : '0');
   $('cLog').textContent = '';
+  // A crawl for a tab of its own opens it now, so that its log, labels and results never touch this case.
+  if (!resume && !$('cAdd').checked && graph && graph.order) merge({ nodes: [], edges: [] }, 'New graph', 'replace');
+  const cid = caseId();
   const setRun = (on) => { $('cRun').textContent = on ? 'Stop' : 'Run crawler'; $('cRun').classList.toggle('danger', on); };
   try {
     const dir = await GV.app.NewRunDir(chain);
@@ -2764,12 +2781,11 @@ async function runCrawler() {
       run.count = files[1] ? files[1].rows.length - 1 : 0;
       const g = R.readCsvs(files);
       if (!g.nodes.length) { log('The crawl found no transactions in the time window.\n'); return; }
-      const add = $('cAdd').checked;
       $('dCrawl').close();
       if (!await readyFor(cid)) return;
       loadedFrom.folders.push(dir);
       fileSteps.push(['crawl loaded', { chain, run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', stopped: !!d.stopped }]);
-      merge(g, chain.toUpperCase() + ' crawl', add && graph && graph.order ? 'add' : 'replace');
+      merge(g, chain.toUpperCase() + ' crawl', 'add');
       runs[caseId()] = run; store.set('runs', JSON.stringify(runs));
     };
     await GV.app.StartCrawl(chain, args, key);
@@ -2784,9 +2800,9 @@ $('crawl2').onclick = () => openCrawler(null, null);
 
 // Audit section of the Export dialog: this session's case log and the last
 // crawl's audit log, each with its final hash and a check.
-// Timestamp and report settings, kept between sessions.
-function stampSettings() {
-  return { ots: store.get('stampOts', '1') === '1', tsa: store.get('tsaUrl', ''), caseNo: store.get('caseNo', ''), examiner: store.get('examiner', ''), org: store.get('org', '') };
+// Timestamp and report settings, kept between sessions. The case number is the tab's own.
+function stampSettings(id = caseId()) {
+  return { ots: store.get('stampOts', '1') === '1', tsa: store.get('tsaUrl', ''), caseNo: caseNos[id] || '', examiner: store.get('examiner', ''), org: store.get('org', '') };
 }
 
 async function showCaseLog() {
@@ -2795,7 +2811,7 @@ async function showCaseLog() {
   $('expList').prepend(box);
   const run = lastRun();
   let info; try { info = await GV.app.CaseLog(cid); } catch (e) { box.textContent = 'Case log unavailable: ' + (e.message || e); return; }
-  const ts = stampSettings();
+  const ts = stampSettings(cid);
   const row = (title, sub, path, hash, id) => `<div class="exp"><div style="min-width:0;flex:1"><b>${title}</b><p class="small">${sub}</p>
       <p class="small hash" title="Final hash: write it in your case notes; it pins the log as it is now">${esc(hash)}</p>
       <p class="small path">${esc(path)}</p><p class="small" id="${id}V"></p></div>
@@ -2842,7 +2858,7 @@ async function showCaseLog() {
   const save = () => {
     store.set('stampOts', $('sOts').checked ? '1' : '');
     store.set('tsaUrl', $('sTsa').value.trim());
-    store.set('caseNo', $('sCase').value.trim());
+    caseNos[cid] = $('sCase').value.trim(); store.set('caseNos', JSON.stringify(caseNos));
     store.set('examiner', $('sExam').value.trim());
     store.set('org', $('sOrg').value.trim());
   };
@@ -2863,7 +2879,7 @@ async function showCaseLog() {
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
   const stamp = async (path, id) => {
-    save(); const s = stampSettings();
+    save(); const s = stampSettings(cid);
     if (offline) { say(id, 'bad', 'Offline: timestamps need the internet. Go online, then press Timestamp.'); return; }
     if (!s.ots && !s.tsa) { say(id, 'bad', 'Choose OpenTimestamps or a timestamp authority in the settings above.'); return; }
     say(id, '', 'Getting timestamps…');
@@ -2880,7 +2896,7 @@ async function showCaseLog() {
   };
   // The case report's exchange and sanctions sections come from the graph as it is at the click.
   const makeReport = async (path) => {
-    const s = stampSettings();
+    const s = stampSettings(cid);
     if (path === info.case && graph) {
       const contacts = exchangeContacts(), sanctioned = await sanctionsCheck();
       await GV.app.LogStep(cid, 'exchange contacts', contacts);
@@ -2929,7 +2945,7 @@ async function showCaseLog() {
   // The graph and its picture as they are at the click, before anything is awaited.
   const view = () => ({ name: meta.label, graph: JSON.stringify(compactJson()), image: (async () => GV.toB64(await snapshotPng()))().catch(() => '') });
   const pack = async (id, v) => {
-    save(); const s = stampSettings();
+    const s = stampSettings(cid);
     say(id, '', 'Packaging' + (s.ots || s.tsa ? ' and timestamping' : '') + '…');
     try {
       const r = await GV.app.MakePackage({
@@ -2944,13 +2960,13 @@ async function showCaseLog() {
       $('pkShow').hidden = false; $('pkShow').onclick = () => GV.app.ShowInFolder(r.path);
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
-  $('pkMake').onclick = async () => { busy(true); await pack('pk', view()); busy(false); };
+  $('pkMake').onclick = async () => { save(); busy(true); await pack('pk', view()); busy(false); };
   // The package's own log is timestamped and lists the SHA-256 of every file
   // in it, the report and the case log included, so one timestamp covers all.
   // A log with problems stops after the report; a second click packages it anyway.
   $('fiGo').onclick = async () => {
     const b = $('fiGo'), anyway = b.dataset.armed, v = view();
-    save(); const s = stampSettings();
+    save(); const s = stampSettings(cid);
     busy(true); b.dataset.armed = ''; say('fi', '', 'Writing the report…');
     try {
       const r = await makeReport(info.case);

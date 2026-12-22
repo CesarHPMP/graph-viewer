@@ -112,7 +112,8 @@ account, nothing uploaded anywhere.
   its own tab, and *Add* merges into the open one. Tabs are kept between
   sessions; switching a tab starts its undo history afresh and clears a
   comparison, trace or focus left open on it. Closing a tab asks
-  for a second click.
+  for a second click. A tab is one case and keeps its own case number; a crawl
+  whose results aren't added to the open tab works, and is logged, in a new one.
 - Build graphs by hand: add entities and links, label them and undo.
 - Exports to CSV, JSON, GraphML or a PNG image of the current view.
 - **Forensic audit trail**: every crawl and every step in the viewer is
@@ -434,7 +435,8 @@ graph-viewer tags list               # every pack with its SHA-256
   and date.
 - **Your own tags:** label entities, then **Save your labels as a tag file**
   with the title, your name, the evidence, a category, a confidence and any
-  abuse type. The file is a normal TagPack, so a colleague can import it or
+  abuse type. Only labels you typed are ticked; tick a source's label yourself
+  if you have checked it. The file is a normal TagPack, so a colleague can import it or
   you can contribute it to GraphSense.
 - **Provenance:** downloads are pinned to a GraphSense commit, and
   `graph-viewer tags list` shows each file's SHA-256. Downloads, imports, saved
@@ -443,7 +445,9 @@ graph-viewer tags list               # every pack with its SHA-256
   to turn it off). Matches add the flags ABUSE (scams, hacks, sanctions),
   MIXER, DEFI, EXCHANGE or NAMED, and `tag_*` columns. EXCHANGE follows the
   tag's category, or its name when it has none, and never an abuse tag or a
-  name like "Upbit Hacker". GraphSense's copy of Tether's USDT blacklist is of
+  name like "Upbit Hacker". When a source calls an address both an exchange
+  and a crime, it gets LABEL_CONFLICT and every label instead of EXCHANGE.
+  GraphSense's copy of Tether's USDT blacklist is of
   February 2023, so it adds BLACKLIST_TAG and the list's date, not ABUSE: the
   freeze and blacklist history checks tell the current state.
 
@@ -526,7 +530,7 @@ about Bitcoin, Ethereum and Tron addresses:
 | Mentions | Where the address or transaction hash appears: BitcoinTalk (ninjastic.space archive) and Hacker News free (a checkbox in the app); Reddit with a free app (`--reddit-id`, `--reddit-secret`); the whole web with a Brave Search or Tavily key (`--web-search-key`, `--web-search`). `--txs EDGES.csv` adds a crawl's transaction hashes. Only a post or page whose returned text holds the address counts, and an excerpt is kept; the others are listed as possible mentions, not confirmed. Flag: `MENTIONED` | nothing for BitcoinTalk and Hacker News |
 | Chainabuse | Scam reports (`--chainabuse-key`; the free key allows 10 calls a month, so `--chainabuse-limit` picks sanctioned and seed addresses first) | key |
 
-Each address gets flags: `SANCTIONED`, `FROZEN`, `BLACKLIST_HISTORY`, `DELEGATED`, `SCAM_REPORTS`, `ABUSE`, `BLACKLIST_TAG`, `EXCHANGE`, `NAMED`,
+Each address gets flags: `SANCTIONED`, `FROZEN`, `BLACKLIST_HISTORY`, `DELEGATED`, `SCAM_REPORTS`, `ABUSE`, `BLACKLIST_TAG`, `LABEL_CONFLICT`, `EXCHANGE`, `NAMED`,
 `GITHUB_MENTIONS` and `HIGH_BALANCE` mark it as worth a look; `EMPTIED`,
 `CONTRACT` and `HUB` are context. Results go to `osint.csv` (one row per
 address, which the viewer adds to the entities as properties and a label such
@@ -598,7 +602,8 @@ crawl's audit log, with a **Verify** button for each.
 **How it is protected.** Each line holds the SHA-256 of the line before it,
 and its own hash covers that. Editing, removing, adding or reordering any
 line breaks the chain from there on. Lines are written to disk one by one as
-they happen.
+they happen. If a step can't be written, the app says so in a warning that stays
+until you close it.
 
 ```bash
 graph-viewer verify ~/.graph-viewer/runs/eth-2026-12-17T23-51-26

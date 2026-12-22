@@ -38,11 +38,16 @@ type App struct {
 	cmu     sync.Mutex
 	clogs   map[string]*audit.Log // each case's segment for this session, started on first use
 	session string                // this session's start, naming its segments
+
+	logFailed func(why string) // tells the page that a step is not in the case log
 }
 
 func NewApp() *App { return &App{} }
 
-func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	a.logFailed = func(why string) { runtime.EventsEmit(ctx, "caselog:error", why) }
+}
 
 func (a *App) shutdown(context.Context) {
 	a.StopCrawl()

@@ -82,8 +82,14 @@ func methodology(f facts, version string) string {
 		}
 	}
 	shown := b.String()
+	source := "Este registro não contém consultas a servidores."
+	if len(f.hosts) > 0 {
+		source = "Os servidores da seção 4, cujas respostas brutas ficam guardadas como evidência com seu SHA-256."
+	} else if len(f.runs) > 0 {
+		source = "Cada coleta ou consulta feita pelo aplicativo tem registro próprio, com os servidores consultados, as respostas brutas e seu SHA-256."
+	}
 	b.WriteString(`<li><b>Ausência de rótulo.</b> Um endereço sem rótulo não significa que não haja uma exchange ou outro serviço por trás dele.</li>
-<li><b>Fontes de dados.</b> Os servidores da seção 4, cujas respostas brutas ficam guardadas como evidência com seu SHA-256.</li>
+<li><b>Fontes de dados.</b> ` + source + `</li>
 <li><b>Ferramenta.</b> Graph Viewer ` + html.EscapeString(version) + `, código aberto em github.com/CesarHPMP/graph-viewer.</li>
 <li><b>Reprodução.</b> Qualquer pessoa pode refazer a verificação com os comandos da seção 9.</li></ul>`)
 	refs := ""

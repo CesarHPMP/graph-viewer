@@ -61,8 +61,41 @@ test('an exchange is told by the category, or by a name that is not of an attack
 });
 
 test('attributions: every source, without blacklists, and no exchange from an abuse tag', () => {
-  const props = [['tag_label', 'binance hack\nUSDT_blacklisted as of 2023-02-22\nkraken wallet 2'], ['tag_category', '\nblack_list\nexchange'], ['tag_abuse', 'service_hack\n\n'],
+  const props = [['tag_label', 'binance hack\nUSDT_blacklisted as of 2023-02-22\nkraken wallet 2'], ['tag_category', '\nblack_list\nexchange'], ['tag_abuse', 'service_hack\n\n'], ['tag_pack', '\n\nP'], ['tag_source', '\n\nhttps://t'],
     ['owner_name', 'Mercado Bitcoin'], ['owner_category', 'Exchange'], ['etherscan_tag', 'Binance: Hot Wallet 14']];
-  assert.deepEqual(R.attributions(props), [['binance hack', ''], ['kraken wallet 2', 'kraken'], ['Mercado Bitcoin', 'Mercado Bitcoin'], ['Binance: Hot Wallet 14', 'Binance']]);
+  assert.deepEqual(R.attributions(props), [['binance hack', '', 'TagPack'], ['kraken wallet 2', 'kraken', 'TagPack P https://t'], ['Mercado Bitcoin', 'Mercado Bitcoin', 'CryptoLabel'], ['Binance: Hot Wallet 14', 'Binance', 'Etherscan']]);
   assert.deepEqual(R.attributions([['tag_category', 'black_list']]), []);
+});
+
+// The same cases as TestOwnerConflict in internal/osint.
+test('an owner labelled both an exchange and a crime is a conflict', () => {
+  for (const [name, category, label, want] of JSON.parse(readFileSync(new URL('../../testdata/owner-conflicts.json', import.meta.url)))) {
+    assert.equal(!!R.ownerConflict(name, category, label), want, `${name} / ${category} / ${label}`);
+  }
+});
+
+const owner = (label) => [['owner_name', 'Binance', 'owner_name'], ['owner_category', 'Exchange', 'owner_category'], ['owner_label', label, 'owner_label']];
+
+test('a source that contradicts itself names no exchange; another source still can', () => {
+  assert.deepEqual(R.attributions(owner('Blackmail')), []);
+  assert.deepEqual(R.nameFlags(owner('Blackmail')), ['LABEL_CONFLICT']);
+  assert.deepEqual(R.nameFlags([...owner('Blackmail'), ['etherscan_tag', 'Binance 14']]), ['LABEL_CONFLICT', 'EXCHANGE']);
+  assert.deepEqual(R.nameFlags(owner('Exchange Cold Wallet')), ['EXCHANGE']);
+});
+
+test('a graph saved with the exchange name and flag opens with the conflict', () => {
+  const open = (label, notes) => R.readJson({ n: [['bc1a', 'Address', 0, 0, [...owner(label), ['osint_flags', 'EXCHANGE MENTIONED', 'osint_flags']], notes]], e: [] }).nodes[0];
+  const flags = (n) => n.props.find((p) => p[0] === 'osint_flags')[1];
+  const bad = open('Blackmail', 'Binance · mentioned: bitcointalk 3');
+  assert.equal(flags(bad), 'MENTIONED LABEL_CONFLICT');
+  assert.equal(bad.notes, 'conflicting labels: Binance (Exchange) / Blackmail · mentioned: bitcointalk 3');
+  assert.equal(open('Blackmail', 'my own label').notes, 'my own label');
+  const good = open('Exchange Cold Wallet', 'Binance');
+  assert.deepEqual([flags(good), good.notes], ['EXCHANGE MENTIONED', 'Binance']);
+});
+
+test('a crawl CSV names the conflict, not the exchange', () => {
+  const rows = R.parseCsv('address,role,entity_name,entity_category,entity_label\nbc1a,PATH,Binance,Exchange,Blackmail\nbc1b,PATH,Kraken,Exchange,Exchange Cold Wallet\n');
+  const { nodes } = R.readCsvs([{ name: 'n.csv', rows, map: R.guessMapping(rows[0], 'n.csv') }]);
+  assert.deepEqual(nodes.map((n) => n.notes), ['conflicting labels: Binance (Exchange) / Blackmail', 'Kraken (Exchange Cold Wallet)']);
 });

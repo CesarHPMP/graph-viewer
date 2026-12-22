@@ -971,6 +971,22 @@ func isExchange(category, name string) bool {
 	return exchangeRe.MatchString(name) && !attackRe.MatchString(name)
 }
 
+// crimeRe finds a crime label among CryptoLabel's. Its category says so
+// ("Blackmail (Crime)"); results of v0.53.0 and earlier kept only the first label's name.
+var crimeRe = regexp.MustCompile(`(?i)crime|blackmail|extortion|ransom|scam|fraud|phish|hack|theft|heist|stolen|exploit|darknet|launder|terror|ponzi|abuse|malware`)
+
+// OwnerConflict describes CryptoLabel's answer when it calls an address both
+// an exchange and a crime: such an address is reported as neither. It is ""
+// otherwise. ownerConflict in readers.js is the same rule;
+// testdata/owner-conflicts.json checks both.
+func (f *Finding) OwnerConflict() string {
+	o := f.Owner
+	if o == nil || !isExchange(o.Category, o.Name) || !crimeRe.MatchString(o.Label) {
+		return ""
+	}
+	return o.Name + " (" + cmp.Or(o.Category, "name only") + ") / " + o.Label
+}
+
 func (r *runner) flag(f *Finding) {
 	add := func(s string) { f.Flags = append(f.Flags, s) }
 	if len(f.Sanctions) > 0 {
@@ -1004,7 +1020,9 @@ func (r *runner) flag(f *Finding) {
 		named = true
 		exchange = exchange || t.Abuse == "" && isExchange(t.Category, t.Label)
 	}
-	if o := f.Owner; o != nil {
+	if f.OwnerConflict() != "" {
+		add("LABEL_CONFLICT")
+	} else if o := f.Owner; o != nil {
 		named = true
 		exchange = exchange || isExchange(o.Category, o.Name+" "+o.Label)
 	}
@@ -1041,7 +1059,7 @@ func (r *runner) flag(f *Finding) {
 func (f *Finding) Notable() bool {
 	for _, fl := range f.Flags {
 		switch fl {
-		case "SANCTIONED", "FROZEN", "BLACKLIST_HISTORY", "DELEGATED", "SCAM_REPORTS", "ABUSE", "BLACKLIST_TAG", "MIXER", "DEFI", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "MENTIONED", "HIGH_BALANCE":
+		case "SANCTIONED", "FROZEN", "BLACKLIST_HISTORY", "DELEGATED", "SCAM_REPORTS", "ABUSE", "BLACKLIST_TAG", "MIXER", "DEFI", "LABEL_CONFLICT", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "MENTIONED", "HIGH_BALANCE":
 			return true
 		}
 	}
@@ -1076,11 +1094,15 @@ func (f *Finding) Summary() string {
 	if len(f.LocalTags) > 0 {
 		p = append(p, tags.Summary(f.LocalTags))
 	}
+	conflict := f.OwnerConflict()
+	if conflict != "" {
+		p = append(p, "conflicting labels: "+conflict)
+	}
 	if len(f.LocalTags) == 0 || f.LocalTags[0].Category == "black_list" { // a blacklist names nobody
 		switch o := f.Owner; {
 		case f.Tag != "":
 			p = append(p, f.Tag)
-		case o != nil && o.Name+o.Label != "":
+		case conflict == "" && o != nil && o.Name+o.Label != "":
 			p = append(p, cmp.Or(o.Name, o.Label))
 		}
 	}

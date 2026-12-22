@@ -3,6 +3,8 @@ package casepkg
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -101,4 +103,36 @@ func TestBuildOpenTamper(t *testing.T) {
 	if o.OK || len(o.Problems) == 0 || !strings.Contains(strings.Join(o.Problems, " "), "graph.json") {
 		t.Fatalf("change not caught: %+v", o.Problems)
 	}
+}
+
+// Two dots in a name are no path trick: the file is unpacked and the package
+// verifies. A real one is still never written outside the folder.
+func TestOpenDotsInNames(t *testing.T) {
+	tmp := t.TempDir()
+	data := []byte("a,b\n")
+	res, err := Build(context.Background(), filepath.Join(tmp, "out"), Input{Name: "c", Graph: []byte("{}"), Version: "test",
+		Imported: []Imported{{Name: "extrato..final.csv", SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), Data: data}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := Open(context.Background(), res.Path, filepath.Join(tmp, "open"), false)
+	if err != nil || !o.OK {
+		t.Fatalf("an honest package failed: %v %v", err, o.Problems)
+	}
+	trick := filepath.Join(tmp, "trick.zip")
+	f, _ := os.Create(trick)
+	zw := zip.NewWriter(f)
+	for _, name := range []string{Marker, "../../evil.txt", "case/../../../evil.txt", "/evil.txt"} {
+		w, _ := zw.Create("p/" + name)
+		w.Write([]byte("x"))
+	}
+	zw.Close()
+	f.Close()
+	Open(context.Background(), trick, filepath.Join(tmp, "in", "side"), false)
+	filepath.WalkDir(tmp, func(p string, _ os.DirEntry, _ error) error {
+		if rel, _ := filepath.Rel(filepath.Join(tmp, "in", "side"), p); filepath.Base(p) == "evil.txt" && !filepath.IsLocal(rel) {
+			t.Error("written outside the folder: " + p)
+		}
+		return nil
+	})
 }

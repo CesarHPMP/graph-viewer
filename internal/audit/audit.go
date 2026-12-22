@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -135,6 +136,15 @@ func (l *Log) add(kind string, data map[string]any) (string, error) {
 	e := Entry{Seq: l.seq + 1, Time: time.Now().UTC().Format(time.RFC3339Nano), Kind: kind, Data: data, Prev: l.prev}
 	body, err := marshal(e)
 	if err != nil {
+		return "", err
+	}
+	// Hash what reading the entry back gives: text that is not valid UTF-8, such
+	// as an old file name, is written in one way and, once read, in another.
+	e = Entry{}
+	if err := json.Unmarshal(body, &e); err != nil {
+		return "", err
+	}
+	if body, err = marshal(e); err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(body)
@@ -392,7 +402,8 @@ type Report struct {
 	Closed    bool      `json:"closed"`
 	Responses int       `json:"responses"`
 	Evidence  int       `json:"evidence_checked"`
-	Files     int       `json:"files_checked"`
+	Files     int       `json:"files_checked"`   // files that match their hash
+	Unmatched int       `json:"files_unmatched"` // input files gone or changed since: notes, not problems
 	Problems  []Problem `json:"problems"`
 	Notes     []string  `json:"notes"`
 	// Timestamps are the proofs kept next to the log (see Check).
@@ -461,18 +472,16 @@ func Verify(dir string) (Report, error) {
 		if e.Prev != prev {
 			bad("does not follow the entry before it (prev hash differs)")
 		}
+		// The hash covers the exact bytes of the line without its "hash" field,
+		// the last one. Writing the parsed entry again could give other bytes.
 		claimed := e.Hash
-		e.Hash = ""
-		body, _ := marshal(e)
-		sum := sha256.Sum256(body)
+		body, ok := bytes.CutSuffix(raw, []byte(`,"hash":"`+claimed+`"}`))
+		if !ok {
+			bad("line is not in the form it was written in")
+		}
+		sum := sha256.Sum256(append(slices.Clone(body), '}'))
 		if got := hex.EncodeToString(sum[:]); got != claimed {
 			bad("entry was changed: its contents hash to %s, it says %s", got[:12], crawl.Short(claimed))
-		}
-		// Recomputing from the parsed entry only proves the fields; the exact
-		// bytes must also be the ones that were hashed.
-		e.Hash = claimed
-		if again, _ := marshal(e); !bytes.Equal(again, raw) {
-			bad("line is not in the form it was written in")
 		}
 		prev = claimed
 		r.Entries++
@@ -511,8 +520,12 @@ func Verify(dir string) (Report, error) {
 					path = moved
 				}
 			}
-			r.Files++
 			got, _, err := HashFile(path)
+			if got == want {
+				r.Files++
+			} else if e.Kind != "output" {
+				r.Unmatched++
+			}
 			switch {
 			case err != nil && e.Kind == "output":
 				bad("output file %s: %v", path, err)

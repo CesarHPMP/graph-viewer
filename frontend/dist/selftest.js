@@ -185,10 +185,14 @@
     check('tag checks stay in their case', !leaked && (await kinds(s.from, 'tags applied')) === 1, leaked);
     let pkg;
     App.MakePackage = (r) => { pkg = r; return Promise.reject(new Error('selftest')); };
-    s = await slow('MakeReport', { path: '/r', sha256: 'x' }, async () => { $('exportBtn').click(); await wait(200); $('fiGo').click(); });
+    s = await slow('MakeReport', { path: '/r', sha256: 'x' }, async () => { $('exportBtn').click(); await wait(200); $('sCase').value = 'IP 1/2026'; $('fiGo').click(); });
     App.MakePackage = real.MakePackage;
     check('finish case packages the case it was clicked in', pkg && pkg.case === s.from && pkg.graph.includes(A('a')) && !pkg.graph.includes(A('b'))
       && (await kinds(s.from, 'case finished')) === 1 && (await kinds(s.to, 'case finished')) === 0, pkg && pkg.case);
+    // Each tab has its own case number: in its report, its package and the next session.
+    const numberIn = async (id) => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); await go(id); $('exportBtn').click(); await wait(300); return $('sCase').value; };
+    const numbers = [s.args[1].Number, pkg.name, JSON.parse(store.get('caseNos', '{}'))[s.from], await numberIn(s.to), await numberIn(s.from)].join();
+    check('a case number stays in its tab', numbers === 'IP 1/2026,IP 1/2026,IP 1/2026,,IP 1/2026', numbers);
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
     // Imported files are picked again for the package: only the case's own go in.
     s.from = await open('a');
@@ -267,13 +271,28 @@
     check('a crawl leaves the open tab alone', caseId() === s.to && !key(A('d')));
     await go(s.from);
     check('crawl loads into the case it started in', !!key(A('d')) && !!key(A('d')) && (await kinds(s.from, 'crawl loaded')) === 1 && (await kinds(s.to, 'crawl loaded')) === 0);
-    // One that opens a new tab waits for the dialog in use, and what is typed there stays.
-    openCrawler('btc', '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'); $('cAdd').checked = false; runCrawler(); await wait(300); $('dCrawl').close();
-    $('exportBtn').click(); await wait(300); $('qF').answer.value = 'typed';
+    // One for a tab of its own opens it at once: its log, labels and results
+    // are that case's, and this case's labels stay here. Only Continue can't leave its case.
+    const texts = [];
+    App.WriteTextFile = (path, text) => { texts.push(text); return Promise.resolve(); };
+    const before = await kinds(s.from, 'crawl started');
+    graph.getNodeAttribute(key(A('a')), 'd').notes = 'suspect of this case';
+    $('cResume').checked = false;
+    openCrawler('btc', '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'); $('cAdd').checked = false; $('cAdd').dispatchEvent(new Event('change', { bubbles: true }));
+    check('no labels offered to a crawl with its own tab', rect($('cLabelsRow')).height === 0 && rect($('cAddRow')).height > 0);
+    runCrawler(); await wait(300); $('dCrawl').close();
+    const own = caseId();
+    $('addEnt').click(); $('entValue').value = 'typed';
     crawlEnd({ have: true, edges: 'e', nodes: 'n' }); await wait(500);
-    check('a crawl waits for the dialog in use', caseId() === s.from && $('dExport').open && $('qF').answer.value === 'typed');
-    $('dExport').close(); await wait(500);
-    check('the crawl is loaded once the dialog closes', caseId() !== s.from && !!key(A('d')));
+    check('a crawl waits for the dialog in use', !key(A('d')) && $('dEntity').open && $('entValue').value === 'typed');
+    $('dEntity').close(); await wait(500);
+    check('the crawl is loaded once the dialog closes', own !== s.from && caseId() === own && !!key(A('d')));
+    check('a crawl with its own tab leaves nothing in the case it was started from', (await kinds(s.from, 'crawl started')) === before && (await kinds(own, 'crawl started')) === 1
+      && (await kinds(own, 'crawl loaded')) === 1 && !texts.join().includes('suspect'), texts.join());
+    openCrawler('btc'); $('cResume').checked = true; $('cAdd').checked = false; const count = tabs.length;
+    runCrawler(); await wait(300);
+    check('Continue stays in its case', tabs.length === count && caseId() === own && (await kinds(own, 'crawl started')) === 2);
+    crawlEnd({ stopped: true }); $('dCrawl').close(); $('cResume').checked = false; $('cAdd').checked = true;
     Object.assign(App, real);
 
     // Every route: only links in time order towards B (X is reached after its
@@ -367,6 +386,50 @@
       && / · Binance$/.test(graph.getNodeAttribute(key(A('a')), 'd').notes), graph.getNodeAttribute(key(A('a')), 'd').notes);
     osint(names, `${A('a')},,,,,,${day(24, 'cryptolabel')}`);
     check('EXCHANGE goes with its evidence', propsOf(A('a')).get('osint_flags') === 'NAMED' && exchangeOf(key(A('a'))) === '', propsOf(A('a')).get('osint_flags'));
+    // One source that says both exchange and crime names neither: no EXCHANGE
+    // flag, nothing to ask an exchange for, never a service to leave out.
+    csv(`from,to,value_eth,timestamp,tx_hash\n${A('a')},${A('b')},1,2024-01-01T00:00:00Z,0x1\n`, 'conflict.csv'); await wait(300);
+    graph.getNodeAttribute(key(A('a')), 'd').notes = 'Binance'; // an earlier version's label
+    osint('address,label,osint_flags,owner_name,owner_category,owner_label,osint_checked', `${A('a')},x,LABEL_CONFLICT,Binance,Exchange,Blackmail (Crime),${day(20, 'cryptolabel')}`);
+    const both = 'conflicting labels: Binance (Exchange) / Blackmail (Crime)', shownAs = graph.getNodeAttribute(key(A('a')), 'd').notes;
+    check('an exchange also labelled a crime is a conflict', propsOf(A('a')).get('osint_flags') === 'LABEL_CONFLICT' && shownAs === both
+      && !exchangeContacts().rows.length && !serviceTag(key(A('a'))), shownAs + ' ' + JSON.stringify(exchangeContacts().rows));
+    osint('address,label,osint_flags,owner_name,owner_category,owner_label,osint_checked', `${A('b')},Kraken,EXCHANGE,Kraken,Exchange,Exchange Cold Wallet,${day(20, 'cryptolabel')}`);
+    check('an exchange contact names its source', exchangeContacts().rows.map((r) => r.exchange + r.source).join() === 'krakenCryptoLabel', JSON.stringify(exchangeContacts().rows));
+    // Only labels the examiner typed are offered as theirs.
+    const c1 = addEntity({ value: A('c'), type: 'Address', notes: 'my finding' }), typed = JSON.parse(JSON.stringify(graph.getNodeAttribute(key(A('a')), 'd')));
+    const ticked = async () => { closeDetails(); selected = null; await openTags(); const t = [...$('tMine').querySelectorAll('input')].map((i) => +i.checked + ' ' + i.closest('label').querySelector('span').textContent); $('dTags').close(); return t.sort().join(); };
+    await wait(200);
+    const mineBefore = await ticked();
+    check('labels from sources are not ticked as yours', mineBefore === `0 Kraken,0 ${both},1 my finding`, mineBefore);
+    editNode(key(A('a')), { ...typed, notes: 'extortion wallet' }); editNode(key(A('b')), { ...graph.getNodeAttribute(key(A('b')), 'd'), notes: 'A. (masked)' }, 'exchange reply'); await wait(200);
+    const mineAfter = await ticked();
+    check('a label you typed over a source is yours', !!c1 && mineAfter === '0 A. (masked),1 extortion wallet,1 my finding', mineAfter);
+    // The printed report: at the width of an A4 page every table fits, with whole hashes.
+    await GV.app.LogStep(caseId(), 'file opened', { name: 'n'.repeat(300), sha256: 'a'.repeat(64) });
+    const written = await GV.app.MakeReport((await GV.app.CaseLog(caseId())).case, { Number: '', Examiner: '', Org: '', Notes: '' }, false);
+    const sheet = document.createElement('iframe'); sheet.style.cssText = 'position:fixed;left:0;top:0;width:700px;height:900px';
+    sheet.srcdoc = await GV.app.ReadTextFile(written.path); document.body.appendChild(sheet); await wait(500);
+    const pageDoc = sheet.contentDocument, wide = [...pageDoc.querySelectorAll('table')].map((t) => Math.round(rect(t).right)), earlier = (await GV.app.CaseSteps(caseId(), ['edit entity'])).pop().hash;
+    check('the report fits the printed page', wide.length > 3 && Math.max(...wide) <= 700, wide.join());
+    check('the report prints whole entry hashes', [...pageDoc.querySelectorAll('td.hash')].some((td) => td.textContent === earlier));
+    sheet.remove();
+    // A step the case log refuses is said so, and stays said.
+    App.LogStep = () => { window.runtime.EventsEmit('caselog:error', 'quesito (disk full)'); return Promise.reject(new Error('disk full')); };
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    $('exportBtn').click(); await wait(400);
+    Object.assign($('qF').question, { value: 'Q' }); $('qF').answer.value = 'typed'; $('qF').requestSubmit(); await wait(300);
+    check('a quesito not logged is not called logged', /NOT logged/.test($('toast').textContent) && $('qF').answer.value === 'typed', $('toast').textContent);
+    $('dExport').close(); select(key(A('a')));
+    $('findWhat').value = 'x'; $('findWhy').value = 'y'; await judgeFinding(key(A('a')), 'confirmed');
+    check('a finding not logged is not called logged', /NOT in the case log/.test($('toast').textContent), $('toast').textContent);
+    await recordSeizure(key(A('a')), { asset: 'ETH', amount: '5', date: '2024-01-02' });
+    check('a seizure not logged is not called recorded', /NOT recorded/.test($('toast').textContent) && !propsOf(A('a')).has('Seizure'), $('toast').textContent);
+    App.LogStep = real.LogStep;
+    check('the warning stays until closed', /quesito \(disk full\)/.test($('logFail')?.textContent));
+    $('logFail').lastChild.click();
+    check('and can be closed', !$('logFail'));
+    await GV.app.WatchRemove(caseId(), A('a'));
     // OSINT names the mention sites, and unticking them leaves them out.
     openOsint(null); $('oMent').checked = false;
     let sent = [];

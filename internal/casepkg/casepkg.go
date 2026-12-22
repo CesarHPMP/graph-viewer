@@ -345,7 +345,7 @@ func Open(ctx context.Context, path, into string, online bool) (Opened, error) {
 			continue
 		}
 		rel := filepath.FromSlash(strings.TrimPrefix(f.Name, prefix))
-		if rel == "" || strings.Contains(rel, "..") || filepath.IsAbs(rel) {
+		if !filepath.IsLocal(rel) {
 			continue // never write outside the folder
 		}
 		t := filepath.Join(dir, rel)

@@ -129,8 +129,8 @@ func (a *App) WatchCheck(ethKey, tronKey, apiBase string) (WatchChecked, error) 
 			alerts = watch.Send(ctx, s.Notify, title, body, nil)
 			out.Alerts = append(out.Alerts, alerts...)
 		}
-		if l, err := a.caseLog(c); err == nil {
-			l.Add("watch checked", map[string]any{"run_folder": res.RunDir, "audit_final_hash": res.AuditHash, "checked": res.Checked, "moved": res.Changes, "alerts": alerts})
+		if c != "" {
+			a.LogStep(c, "watch checked", map[string]any{"run_folder": res.RunDir, "audit_final_hash": res.AuditHash, "checked": res.Checked, "moved": res.Changes, "alerts": alerts})
 		}
 	}
 	out.RunDir = strings.Join(dirs, ", ")

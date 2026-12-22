@@ -587,6 +587,8 @@
         const H = header.map(lc), en = H.indexOf('entity_name'), el = H.indexOf('entity_label'), ec = H.indexOf('entity_category');
         const owner = (en >= 0 && rows[r][en]) || (el >= 0 && rows[r][el]) || '';
         // (the entity keeps its address as its value; the owner is its label)
+        const conflict = en >= 0 && el >= 0 && ownerConflict(rows[r][en] || '', ec >= 0 ? rows[r][ec] : '', rows[r][el] || '');
+        if (conflict && !n.csvLabel) n.csvLabel = 'conflicting labels: ' + conflict;
         if (owner && !n.csvLabel) n.csvLabel = owner + (el >= 0 && rows[r][el] && rows[r][el] !== owner ? ' (' + rows[r][el] + ')' : '');
         // --identify-contracts: name swaps, bridges and mixers.
         const ck = H.indexOf('contract_kind'), cn = H.indexOf('contract_name');
@@ -658,7 +660,7 @@
   // compact JSON written by this app's sample builder, or a plain {nodes, edges} JSON
   function readJson(obj) {
     if (obj.n && obj.e) {
-      const nodes = obj.n.map((a, i) => ({ id: String(i), label: a[0], type: a[1], x: a[2] ?? undefined, y: a[3] ?? undefined, props: a[4] || [], notes: a[5] || '', bookmark: a[6] ?? -1 }));
+      const nodes = obj.n.map((a, i) => ({ id: String(i), label: a[0], type: a[1], x: a[2] ?? undefined, y: a[3] ?? undefined, props: a[4] || [], notes: a[5] || '', bookmark: a[6] ?? -1 })).map(correctConflict);
       const edges = obj.e.map(a => ({ s: String(a[0]), t: String(a[1]), label: a[2] || '', props: a[3] || [], tx: a[4] || undefined }));
       return { nodes, edges, types: obj.types || {}, format: obj.format || 'JSON', btcCapped: obj.btcCapped };
     }
@@ -678,22 +680,49 @@
   const ATTACK = /hack|phish|scam|fake|exploit|compromised|heist|theft|stolen/i;
   const isExchange = (category, name) => (category ? /exchange/i.test(category) : EXCHANGE.test(name) && !ATTACK.test(name));
 
-  // Who the sources say an entity is, from its properties: [name, exchange] for
-  // each library tag, the CryptoLabel owner and the Etherscan tag, exchange being
-  // '' when it is none. A blacklist names nobody, and an abuse tag no exchange.
+  // CryptoLabel's answer when it calls an address both an exchange and a crime:
+  // such an address is reported as neither. '' otherwise. OwnerConflict in
+  // osint.go is the same rule; testdata/owner-conflicts.json checks both.
+  const CRIME = /crime|blackmail|extortion|ransom|scam|fraud|phish|hack|theft|heist|stolen|exploit|darknet|launder|terror|ponzi|abuse|malware/i;
+  const ownerConflict = (name, category, label) => (isExchange(category, name) && CRIME.test(label) ? `${name} (${category || 'name only'}) / ${label}` : '');
+  const propValue = (props, key) => (props.find((p) => (p[2] || p[0]) === key) || [])[1] || '';
+  const conflictOf = (props, of = 'owner') => ownerConflict(...['name', 'category', 'label'].map((f) => propValue(props, `${of}_${f}`)));
+
+  // Who the sources say an entity is, from its properties: [name, exchange, source]
+  // for each library tag, the CryptoLabel owner and the Etherscan tag, exchange
+  // being '' when it is none. A blacklist and a source that contradicts itself
+  // name nobody, and an abuse tag no exchange.
   function attributions(props) {
-    const value = (key) => (props.find((p) => (p[2] || p[0]) === key) || [])[1] || '';
+    const value = (key) => propValue(props, key);
     const exchange = (category, label) => (isExchange(category, label) ? label.split(/:?\s/)[0] : ''); // "Binance: Hot Wallet 14" -> "Binance"
-    const [labels, categories, abuse] = ['tag_label', 'tag_category', 'tag_abuse'].map((k) => value(k).split('\n'));
+    const [labels, categories, abuse, packs, sources] = ['tag_label', 'tag_category', 'tag_abuse', 'tag_pack', 'tag_source'].map((k) => value(k).split('\n'));
     const tags = (labels.length > categories.length ? labels : categories)
-      .map((_, i) => ({ label: labels[i] || '', category: categories[i] || '', abuse: abuse[i] })).filter((t) => t.category !== 'black_list');
-    const owner = value('owner_name') || value('owner_label'), page = value('etherscan_tag');
+      .map((_, i) => ({ label: labels[i] || '', category: categories[i] || '', abuse: abuse[i], pack: packs[i], source: sources[i] })).filter((t) => t.category !== 'black_list');
+    const owner = conflictOf(props) ? '' : value('owner_name') || value('owner_label'), page = value('etherscan_tag');
     return [
-      ...tags.map((t) => [t.label || t.category, t.abuse ? '' : exchange(t.category, t.label)]),
-      [owner, isExchange(value('owner_category'), owner + ' ' + value('owner_label')) ? owner : ''],
-      [page, exchange('', page)],
+      ...tags.map((t) => [t.label || t.category, t.abuse ? '' : exchange(t.category, t.label), tagSource(t)]),
+      [owner, isExchange(value('owner_category'), owner + ' ' + value('owner_label')) ? owner : '', 'CryptoLabel'],
+      [page, exchange('', page), 'Etherscan'],
     ].filter(([name]) => name);
   }
+  const tagSource = (t) => ['TagPack', t.pack, t.source].filter(Boolean).join(' ');
+  function nameFlags(props) {
+    const names = attributions(props), flags = conflictOf(props) ? ['LABEL_CONFLICT'] : [];
+    if (names.length) flags.push(names.some(([, exchange]) => exchange) ? 'EXCHANGE' : 'NAMED');
+    return flags;
+  }
+  const NAME_FLAGS = ['LABEL_CONFLICT', 'EXCHANGE', 'NAMED'];
+  // Graphs saved by v0.53.0 and earlier may name and flag as an exchange an address
+  // whose source contradicts itself: corrects both on the entity.
+  function correctConflict(n) {
+    for (const of of ['owner', 'entity']) {
+      const conflict = conflictOf(n.props, of), name = propValue(n.props, of + '_name');
+      if (conflict) n.notes = n.notes.split(' · ').map((s) => (s === name || s.startsWith(name + ' (') ? 'conflicting labels: ' + conflict : s)).join(' · ');
+    }
+    const flags = n.props.find((p) => (p[2] || p[0]) === 'osint_flags');
+    if (flags && conflictOf(n.props)) flags[1] = [...flags[1].split(' ').filter((f) => f && !NAME_FLAGS.includes(f)), ...nameFlags(n.props)].join(' ');
+    return n;
+  }
 
-  root.MaltegoReader = { isExchange, attributions, readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, readSimba, maskDoc, parseCsv, parseNumber, roundUp, withoutTxs, guessMapping };
+  root.MaltegoReader = { isExchange, ownerConflict, attributions, nameFlags, NAME_FLAGS, tagSource, correctConflict, readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, readSimba, maskDoc, parseCsv, parseNumber, roundUp, withoutTxs, guessMapping };
 })(typeof self !== 'undefined' ? self : globalThis);

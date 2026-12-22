@@ -1,0 +1,10 @@
+[
+  ["Binance", "Exchange", "Blackmail (Crime), High Volume (Flow), Service Wallet (Centralized Exchange)", true],
+  ["Binance", "Exchange", "High Volume (Flow), Blackmail (Crime)", true],
+  ["Binance", "exchange", "Blackmail", true],
+  ["Binance", "", "Scam", true],
+  ["Binance", "Exchange", "Exchange Cold Wallet (Centralized Exchange), High Volume (Flow)", false],
+  ["Binance", "Exchange", "", false],
+  ["Tornado Cash", "Mixer", "Money Laundering (Crime)", false],
+  ["", "", "Blackmail (Crime)", false]
+]

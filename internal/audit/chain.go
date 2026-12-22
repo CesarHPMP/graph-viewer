@@ -83,6 +83,7 @@ func CheckCase(ctx context.Context, dir string, online bool) (Report, []Entry, e
 		all.Responses += r.Responses
 		all.Evidence += r.Evidence
 		all.Files += r.Files
+		all.Unmatched += r.Unmatched
 		all.Head, all.Closed = r.Head, r.Closed
 		es = append(es, e...)
 		prevName, prevHead = name, r.Head

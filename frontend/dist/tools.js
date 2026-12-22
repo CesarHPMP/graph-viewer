@@ -95,7 +95,7 @@ $('oRun').onclick = async (ev) => {
   } catch (e) { log('\n' + (e.message || e) + '\n'); setRun(false); proc = null; crawlEnd = null; logTarget = 'cLog'; }
 };
 // Each OSINT source, the columns it fills and the flags they can raise, but for
-// EXCHANGE and NAMED, which follow from the names left after a merge. The
+// R.NAME_FLAGS, which follow from the names left after a merge. The
 // last one is how versions before v0.48.0 wrote all mentions together.
 const OSINT_SOURCES = {
   ofac: [['ofac_entity', 'ofac_programs'], ['SANCTIONED']],
@@ -142,9 +142,8 @@ function mergeOsint(props, found) {
     // A count of 0, or links alone (possible mentions), raises no flag.
     if (kept.some((h) => !h.endsWith('_links') && +was(h) !== 0)) was('osint_flags').split(' ').filter((f) => raises.includes(f)).forEach((f) => flags.add(f));
   }
-  const names = R.attributions(results);
-  ['EXCHANGE', 'NAMED'].forEach((f) => flags.delete(f));
-  if (names.length) flags.add(names.some(([, exchange]) => exchange) ? 'EXCHANGE' : 'NAMED');
+  R.NAME_FLAGS.forEach((f) => flags.delete(f));
+  R.nameFlags(results).forEach((f) => flags.add(f));
   const missing = new Set([was('osint_unchecked').replace(/network [^,]*/g, ''), found('osint_unchecked')].join(', ').split(', ').filter((s) => s && !answered.has(s)));
   const summary = [['osint_flags', [...flags].join(' ').trim()], ['osint_checked', [...dates].map((d) => d.join(' ')).join('\n')],
     ['osint_unchecked', [...missing].join(', ')], ['osint_errors', found('osint_errors')]];
@@ -166,9 +165,10 @@ function applyOsint(rows) {
     updated++;
     d.props = mergeOsint(d.props, (h) => String(row[col(h)] ?? '').replace(/^'(?=[=+\-@])/, '').replace(/^False$/, '')); // see SafeCell
     const flags = row[col('osint_flags')] || '', label = row[col('label')] || '';
-    if (/SANCTIONED|FROZEN|BLACKLIST_HISTORY|DELEGATED|SCAM_REPORTS|ABUSE|BLACKLIST_TAG|MIXER|DEFI|MENTIONED|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
+    if (/SANCTIONED|FROZEN|BLACKLIST_HISTORY|DELEGATED|SCAM_REPORTS|ABUSE|BLACKLIST_TAG|MIXER|DEFI|MENTIONED|LABEL_CONFLICT|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
     if (/SANCTIONED/.test(flags)) { sanctioned++; if (!/OFAC/.test(d.notes || '')) d.notes = label + (d.notes ? ' · ' + d.notes : ''); }
     else if (label && (!d.notes || /\(black_list\)$/.test(d.notes))) d.notes = label; // the local check's note of a blacklist names nobody
+    R.correctConflict(d); // a label from an earlier run
   }
   searchIndex = null;
   pushUndo('OSINT findings', () => { for (const [k, d] of before) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
@@ -179,14 +179,16 @@ function applyOsint(rows) {
 // Who an address belongs to, from the local library of TagPacks. Matching
 // happens in the desktop app; nothing is sent anywhere.
 let tagMatches = new Map(), depositGuesses = new Map(), depositClusters = new Map(), sanctions = { found: new Map() };
-// The exchange an entity belongs to, from library tags or OSINT names.
-function exchangeOf(k) {
+// The exchange an entity belongs to and who says so, from library tags or OSINT names.
+function exchangeNamed(k) {
   const d = graph.getNodeAttribute(k, 'd');
   const ts = tagMatches.get(d.label) || [];
   const t = ts.find((x) => !x.abuse && R.isExchange(x.category, x.label));
-  if (t) return (t.actor || t.label.split(/:?\s/)[0]).toLowerCase();
-  return (R.attributions(d.props).map(([, exchange]) => exchange).find(Boolean) || '').toLowerCase();
+  if (t) return [(t.actor || t.label.split(/:?\s/)[0]).toLowerCase(), R.tagSource(t)];
+  const [, exchange, source] = R.attributions(d.props).find(([, x]) => x) || ['', '', ''];
+  return [exchange.toLowerCase(), source];
 }
+const exchangeOf = (k) => exchangeNamed(k)[0];
 // Likely deposit addresses: every outgoing link goes to one exchange, and
 // funds came in from outside it. A rule of thumb, not proof.
 function findDeposits() {
@@ -219,7 +221,7 @@ function exchangeContacts() {
       if (!who.has(k) || (guesses.has(k) && k === s)) continue; // a likely deposit pays only its exchange, which has the row
       for (const [hash, [, amount, date, , put, got]] of txs) {
         const known = hash[0] !== '\u0000', id = [k, k === t, known ? hash : e + hash, a.unit].join('\u0000');
-        const row = found.get(id) || { exchange: who.get(k), address: nodeLabel(k), received: k === t, other: nodeLabel(other), others: 0, tx: known ? hash : '', date: '', amount: null, unit: a.unit };
+        const row = found.get(id) || { exchange: who.get(k), source: exchangeNamed(k)[1], address: nodeLabel(k), received: k === t, other: nodeLabel(other), others: 0, tx: known ? hash : '', date: '', amount: null, unit: a.unit };
         const at = parseTime(date);
         if (!isNaN(at)) row.date = new Date(at).toISOString().replace('T00:00:00.000Z', ''); // midnight is a date without a time
         if (valued) row.amount = +(row.amount + amount).toPrecision(15);
@@ -354,14 +356,19 @@ async function localChecks() {
   unchecked.delete(cid);
   applyChecks();
 }
-function tagMineList() {
-  const rows = [];
+// Labels typed by the examiner, as the case log has them: "entity label".
+async function typedLabels() {
+  const es = (await GV.app.CaseSteps(caseId(), ['add entity', 'edit entity']).catch(() => [])) || [];
+  return new Set(es.filter((e) => !e.data.by).map(({ data: d }) => (d.after ? [d.after.label || d.entity, d.after.notes] : [d.value, d.notes]).join('\n')));
+}
+async function tagMineList() {
+  const rows = [], typed = await typedLabels();
   graph.forEachNode((k, a) => { if (chainOf(a.d.label) && a.d.notes) rows.push([k, a.d]); });
   $('tMineScope').textContent = rows.length
-    ? `Entities with a label (${fmt(rows.length)}). Untick any that are not your own finding.`
+    ? `Entities with a label (${fmt(rows.length)}). Only labels you typed are ticked: tick another only if it is your own finding.`
     : 'Give entities a label first (open an entity, type a label), then save them here.';
   $('tMine').style.display = rows.length ? '' : 'none';
-  const mineRow = ([k, d]) => `<label><input type="checkbox" data-k="${esc(k)}" ${!selected || selected === k ? 'checked' : ''}>`
+  const mineRow = ([k, d]) => `<label><input type="checkbox" data-k="${esc(k)}" ${typed.has(d.label + '\n' + d.notes) && (!selected || selected === k) ? 'checked' : ''}>`
     + `<code>${esc(d.label)}</code><span>${esc(d.notes)}</span></label>`;
   $('tMine').innerHTML = rows.slice(0, 2000).map(mineRow).join('');
 }
@@ -370,7 +377,7 @@ async function openTags() {
   if (!GV.native) { toast('The tag library is in the desktop app'); return; }
   $('tSaved').textContent = ''; $('tLog').style.display = 'none';
   if (!$('tCreator').value) $('tCreator').value = store.get('examiner', '');
-  tagMineList();
+  await tagMineList();
   $('dTags').showModal();
   try { tagStatus(await GV.app.TagsStatus()); } catch (e) { $('tStatus').textContent = String(e.message || e); }
   if (graph.order) tagCheckGraph(); else $('tMatch').textContent = 'Open a graph to check it.';
@@ -732,7 +739,7 @@ function showPackageCheck(p) {
 
 // The examiner confirms or rejects a finding on an entity. The verdict and
 // its basis go into the case log, and the report lists them as conclusions.
-function judgeFinding(k, verdict) {
+async function judgeFinding(k, verdict) {
   if (blocked('edit')) return;
   const what = $('findWhat').value.trim(), why = $('findWhy').value.trim();
   if (!what) { toast('Write the finding first'); $('findWhat').focus(); return; }
@@ -743,9 +750,9 @@ function judgeFinding(k, verdict) {
   if (verdict === 'confirmed') d.notes = what;
   else if ((d.notes || '').replace(/\s*\(guess\)\s*/i, ' ').trim() === what) d.notes = '';
   editNode(k, d);
-  step('finding ' + verdict, { entity: d.label, finding: what, basis: why });
-  toast(verdict === 'confirmed' ? 'Finding confirmed and logged' : 'Finding rejected and logged');
   renderDetails(k);
+  const logged = await step('finding ' + verdict, { entity: d.label, finding: what, basis: why });
+  toast(`Finding ${verdict}` + (logged ? ' and logged' : ', but NOT in the case log'));
 }
 
 // An exchange's answer to a court order: each transaction it reports is
@@ -788,7 +795,7 @@ function checkExchangeReply(f) {
     add(['Exchange reply', `${words[status]}: tx ${tx}${masked ? ' · client ' + masked : ''} (${f.name})`]);
     if (client) add(['Exchange client (CPF/CNPJ completo)', client]);
     if (status === 'confirmed' && masked && !d.notes) d.notes = masked;
-    editNode(k, d);
+    editNode(k, d, 'exchange reply');
   }
   step('exchange reply', { file: f.name, ...count, rows });
   toast(`Exchange reply: ${fmt(count.confirmed)} confirmed, ${fmt(count.other_address)} on another address, ${fmt(count.not_in_graph)} not in the graph`);
@@ -813,7 +820,7 @@ async function recordSeizure(k, s) {
     } catch (e) { toast('PTAX lookup failed; recorded without the BRL value'); }
   }
   if (!watched) { try { watchLoaded(await GV.app.WatchAdd(cid, d.label, d.notes || 'apreensão')); watched = true; } catch (e) { watchNote = `, but it can't be watched: ${e.message || e}`; } }
-  step('asset seized', { ...rec, watched }, cid);
+  if (!await step('asset seized', { ...rec, watched }, cid)) { toast('Seizure NOT recorded: it is not in the case log'); return; }
   toast('Seizure recorded' + watchNote);
   if (!await readyFor(cid)) return;
   const node = graph.findNode((n) => nodeLabel(n) === d.label); // reopening a tab renumbers its nodes
@@ -840,14 +847,16 @@ async function quesitoForm() {
     <div style="grid-column:1/-1">${opts.length ? opts.map(([t, v], i) => `<label class="small"><input type="checkbox" data-q="${i}"> ${t === 'trace' ? 'Trace' : 'Entity'}: ${esc(v)}</label>`).join('<br>') : '<p class="small">Save a trace, or confirm a finding or attach evidence on an entity, to link it here.</p>'}</div>
     <button class="btn sm pri">Add to the report</button></form></div>`;
   $('expList').append(box);
-  $('qF').onsubmit = (ev) => {
+  $('qF').onsubmit = async (ev) => {
     ev.preventDefault();
     const f = Object.fromEntries(new FormData(ev.target)), picked = [...box.querySelectorAll('[data-q]:checked')].map((c) => opts[+c.dataset.q]);
     if (!(+f.number >= 1) || !f.question.trim() || !f.answer.trim()) { toast('Give the number, the question and your answer'); return; }
-    step('quesito', { number: +f.number, question: f.question.trim(), answer: f.answer.trim(),
+    const form = ev.target;
+    const logged = await step('quesito', { number: +f.number, question: f.question.trim(), answer: f.answer.trim(),
       traces: picked.filter((p) => p[0] === 'trace').map((p) => p[2]), entities: picked.filter((p) => p[0] === 'entity').map((p) => p[1]) });
+    if (!logged) { toast(`Quesito ${f.number} NOT logged: your text is still here`); return; }
     toast(`Quesito ${f.number} logged for the report`);
-    ev.target.number.value = +f.number + 1; ev.target.question.value = ''; ev.target.answer.value = '';
+    form.number.value = +f.number + 1; form.question.value = ''; form.answer.value = '';
   };
 }
 
@@ -863,7 +872,7 @@ function serviceTag(k) {
   const flag = (d.props.find((p) => p[2] === 'osint_flags') || [])[1] || '';
   // A listed or abuse-tagged wallet is a lead, never a service or hub to leave out.
   const ts = tagMatches.get(d.label) || [];
-  if (/ABUSE|SANCTIONED|BLACKLIST/.test(flag) || ts.some((t) => t.abuse || /^(sanction|black_list)$/.test(t.category))) return '';
+  if (/ABUSE|SANCTIONED|BLACKLIST|LABEL_CONFLICT/.test(flag) || ts.some((t) => t.abuse || /^(sanction|black_list)$/.test(t.category))) return '';
   if (/HUB/.test(d.type)) return 'hub';
   const service = ts.some((t) => /^(exchange|defi|mixing_service|coinjoin|payment_processor|gambling|wallet_service|bridge|market|miner|faucet)/.test(t.category || ''));
   if (service || /EXCHANGE|DEFI|MIXER|NAMED/.test(flag)) return d.notes || 'service';

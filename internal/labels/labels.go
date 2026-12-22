@@ -29,7 +29,7 @@ var APIBase = "https://cryptolabel.io/api/v1"
 type Entity struct {
 	Name     string // "Binance"
 	Category string // "exchange"
-	Label    string // "Exchange Cold Wallet"
+	Label    string // every label: "Exchange Cold Wallet (Centralized Exchange), High Volume (Flow)"
 	Source   string // "cryptolabel.io"
 }
 
@@ -78,7 +78,8 @@ type answer struct {
 		Category         string `json:"category"`
 	} `json:"entity"`
 	Labels []struct {
-		ReadableType string `json:"readableType"`
+		ReadableType     string `json:"readableType"`
+		ReadableCategory string `json:"readableCategory"`
 	} `json:"labels"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -125,8 +126,14 @@ func one(ctx context.Context, hc *http.Client, key, chain, addr string) (Entity,
 	if e.Category == "" {
 		e.Category = a.Entity.Category
 	}
-	if len(a.Labels) > 0 {
-		e.Label = a.Labels[0].ReadableType
+	var all []string
+	for _, l := range a.Labels {
+		s := l.ReadableType
+		if l.ReadableCategory != "" {
+			s += " (" + l.ReadableCategory + ")"
+		}
+		all = append(all, s)
 	}
+	e.Label = strings.Join(all, ", ")
 	return e, nil
 }

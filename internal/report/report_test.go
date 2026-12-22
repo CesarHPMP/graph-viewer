@@ -393,3 +393,80 @@ func TestOldBitcoinAmounts(t *testing.T) {
 		}
 	}
 }
+
+// Each statement about what was checked or collected follows from the log.
+func TestReportStatementsAreTrue(t *testing.T) {
+	root := t.TempDir()
+	n := 0
+	page := func(steps func(l *audit.Log)) string {
+		n++
+		dir := filepath.Join(root, fmt.Sprint(n))
+		l, _ := audit.Create(dir, nil, false)
+		l.Add("start", map[string]any{"session": "viewer"})
+		steps(l)
+		l.Close(nil)
+		p, r, err := Build(context.Background(), dir, Case{}, false, "test")
+		if err != nil || !r.OK() || strings.Contains(p, "%!") {
+			t.Fatal(err, r.Problems, "or a format verb does not match its value")
+		}
+		return p
+	}
+	input := filepath.Join(root, "in.csv")
+	write := func(s string) { os.WriteFile(input, []byte(s), 0o644) }
+	write("a")
+	const nothing, matched, noCrawl = "nenhum arquivo ou resposta foi comparado", "correspondem aos hashes", "não fez coletas nem consultas"
+	crawled := func(l *audit.Log) {
+		l.Add("crawl started", map[string]any{"chain": "btc", "run_folder": "/runs/b1", "args": []string{"--seed", "bc1seed", "--depth", "2", "--max-addresses", "150", "--window-days", "270", "--direction", "backward"}})
+		l.Add("crawl loaded", map[string]any{"run_folder": "/runs/b1", "audit_final_hash": "f1f1"})
+		l.Add("crawl started", map[string]any{"chain": "eth", "run_folder": "/runs/e1", "args": []string{"--resume-from-nodes", "n.csv", "--depth", "3"}})
+	}
+	for _, c := range []struct {
+		page      string
+		want, not []string
+	}{
+		{page(func(*audit.Log) {}), []string{nothing, noCrawl, "abertos na sessão: 0.", "não contém consultas a servidores"}, []string{matched, "todos os arquivos", "seção 4", "seção 5:", "<th>Coleta (entrada"}},
+		{page(func(l *audit.Log) { l.File("input", "x", input) }), []string{", e os arquivos e respostas re-verificados (1) " + matched}, []string{nothing, "mudaram ou não estão"}},
+		{page(func(l *audit.Log) { l.Attach("a.pdf", []byte("a"), map[string]any{}) }), []string{", e os arquivos e respostas re-verificados (1) " + matched, "<td>1 de 1</td>"}, []string{nothing}},
+		{page(func(l *audit.Log) { l.File("input", "x", input); write("b") }), []string{nothing, "1 arquivo(s) de entrada mudaram"}, []string{matched}},
+		{page(func(l *audit.Log) { l.Add("export", map[string]any{"path": "/x.csv", "sha256": "aa"}) }), []string{nothing, "exportados não são lidos de novo", "abertos na sessão: 0.", "cada arquivo da seção 5"}, []string{matched}},
+		{page(func(l *audit.Log) { l.Add("file opened", map[string]any{"name": "x.csv", "sha256": "aa"}) }), []string{noCrawl, "abertos na sessão: 1, com o SHA-256 registrado na seção 5"}, nil},
+		{page(crawled), []string{"Feitas pelo próprio aplicativo: coleta iniciada (2)", "BTC: semente bc1seed; profundidade 2; no máximo 150 endereços; janela de 270 dias; seguindo a origem dos fundos",
+			"<code>/runs/b1</code>; hash final do registro f1f1", "ETH: continuação de uma coleta anterior; profundidade 3", "<code>/runs/e1</code>; resultado não carregado no grafo", "Cada coleta ou consulta feita pelo aplicativo tem registro próprio"},
+			[]string{noCrawl, "Não se aplica", "seção 4"}},
+	} {
+		for _, s := range c.want {
+			if !strings.Contains(c.page, s) {
+				t.Errorf("lacks %q", s)
+			}
+		}
+		for _, s := range c.not {
+			if strings.Contains(c.page, s) {
+				t.Errorf("has %q", s)
+			}
+		}
+	}
+}
+
+// An address CryptoLabel calls both an exchange and a crime is a conflict in
+// the report, also from a run that kept only the first label; a mention's
+// title and an exchange's source are printed.
+func TestReportNamesSources(t *testing.T) {
+	dir := t.TempDir()
+	l, _ := audit.Create(dir, nil, false)
+	l.Add("start", map[string]any{"session": "viewer"})
+	l.Add("exchange contacts", map[string]any{"rows": []any{map[string]any{"exchange": "kraken", "source": "CryptoLabel", "unit": "BTC"}}, "btc_capped": true})
+	l.Close(nil)
+	os.WriteFile(filepath.Join(dir, "osint.json"), []byte(`{"metadata":{"run_at":"2026-12-22T10:00:00Z","per_source":true},"results":[
+		{"address":"bc1a","flags":["EXCHANGE"],"cryptolabel":{"Name":"Binance","Category":"Exchange","Label":"Blackmail"},
+		"mentions":{"total":1,"counts":{"web":1},"items":[{"source":"web","url":"https://e/1","title":"Ransom <address>","excerpt":"bc1a"}]}},
+		{"address":"bc1b","flags":["EXCHANGE"],"cryptolabel":{"Name":"Kraken","Category":"Exchange","Label":"Exchange Cold Wallet"}}]}`), 0o644)
+	page, _, err := Build(context.Background(), dir, Case{}, false, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"CryptoLabel, rótulos contraditórios: Binance (Exchange) / Blackmail.", "https://e/1 (“Ransom &lt;address&gt;”)", "CryptoLabel: Kraken Exchange Cold Wallet", `kraken<br><span class="small">fonte: CryptoLabel</span>`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("lacks %q", want)
+		}
+	}
+}

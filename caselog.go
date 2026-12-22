@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -76,16 +77,21 @@ func (a *App) caseLog(id string) (*audit.Log, error) {
 
 // LogStep records one step in a case's log and returns its hash. Methods that
 // log a step themselves take the case from the page, as it was when they were
-// called: another tab may be open by the time a slow one ends.
+// called: another tab may be open by the time a slow one ends. A step that is
+// not written is shown to the examiner, whoever logs it.
 func (a *App) LogStep(caseID, kind string, data map[string]any) (string, error) {
 	if kind == "" || kind == "start" || kind == "end" {
 		return "", errors.New("not a step name")
 	}
 	l, err := a.caseLog(caseID)
-	if err != nil {
-		return "", err
+	hash := ""
+	if err == nil {
+		hash, err = l.Add(kind, data)
 	}
-	return l.Add(kind, data)
+	if err != nil && a.logFailed != nil {
+		a.logFailed(fmt.Sprintf("%s (%v)", kind, err))
+	}
+	return hash, err
 }
 
 // CaseSteps returns a case's entries of the given kinds, from every segment.
@@ -191,7 +197,7 @@ func (a *App) MakeReport(path string, c report.Case, online bool) (ReportInfo, e
 	}
 	sum, _, _ := audit.HashFile(out)
 	os.WriteFile(out+".sha256", []byte(sum+"  "+filepath.Base(out)+"\n"), 0o644)
-	if a.ctx != nil {
+	if a.ctx != nil && os.Getenv("GV_SELFTEST") != "1" {
 		openPath(out)
 	}
 	return ReportInfo{Path: out, SHA256: sum, OK: r.OK(), Problems: len(r.Problems)}, nil

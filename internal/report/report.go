@@ -355,7 +355,9 @@ func loadOSINT(dir string) osintRun {
 		if f.Tag != "" {
 			leads = append(leads, "Etiqueta pública no Etherscan: "+f.Tag)
 		}
-		if f.Owner != nil {
+		if c := f.OwnerConflict(); c != "" {
+			leads = append(leads, "CryptoLabel, rótulos contraditórios: "+c+". A mesma fonte o chama de exchange e lhe atribui um crime; por isso não é tratado como exchange com base nela")
+		} else if f.Owner != nil {
 			leads = append(leads, "CryptoLabel: "+strings.TrimSpace(f.Owner.Name+" "+f.Owner.Label))
 		}
 		if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
@@ -365,9 +367,9 @@ func loadOSINT(dir string) osintRun {
 			var sure, unsure []string
 			for _, it := range m.Items {
 				if it.Excerpt != "" {
-					sure = append(sure, it.URL)
+					sure = append(sure, titled(it))
 				} else {
-					unsure = append(unsure, it.URL)
+					unsure = append(unsure, titled(it))
 				}
 			}
 			if len(sure) > 0 {
@@ -385,6 +387,14 @@ func loadOSINT(dir string) osintRun {
 		out.Rows = append(out.Rows, osintRow{f.Address, network, strings.Join(f.Flags, " "), facts, leads})
 	}
 	return out
+}
+
+// titled is a mention's link with the title its page gives.
+func titled(m osint.Mention) string {
+	if m.Title == "" {
+		return m.URL
+	}
+	return m.URL + " (“" + m.Title + "”)"
 }
 
 // table is a nodes or edges CSV the crawl wrote.
@@ -564,13 +574,21 @@ type facts struct {
 	files              []audit.Entry // viewer: opened/exported files
 	viewer             bool
 	steps              map[string]int
+	runs               []audit.Entry     // viewer: the first step of each crawl or lookup the app made
+	runHash            map[string]string // run folder -> its log's final hash, once its results were loaded
 }
 
 func gather(es []audit.Entry) facts {
-	f := facts{hosts: map[string]int{}, steps: map[string]int{}}
+	f := facts{hosts: map[string]int{}, steps: map[string]int{}, runHash: map[string]string{}}
 	for i := range es {
 		e := &es[i]
 		f.steps[e.Kind]++
+		if dir := str(e.Data["run_folder"]); dir != "" {
+			if _, seen := f.runHash[dir]; !seen {
+				f.runs = append(f.runs, *e)
+			}
+			f.runHash[dir] = str(e.Data["audit_final_hash"])
+		}
 		switch e.Kind {
 		case "start":
 			f.sessions = append(f.sessions, [2]*audit.Entry{e, nil})
@@ -676,8 +694,8 @@ func render(r audit.Report, es []audit.Entry, c Case, version string, now time.T
 <style>
 body{font:11pt/1.45 "DejaVu Sans",Arial,sans-serif;color:#111;max-width:60em;margin:2em auto;padding:0 1em}
 h1{font-size:17pt;margin:0 0 .2em}h2{font-size:13pt;border-bottom:1px solid #999;margin-top:1.6em;padding-bottom:.15em}
-table{border-collapse:collapse;width:100%%;margin:.4em 0;font-size:9.5pt}th,td{border:1px solid #bbb;padding:3px 5px;text-align:left;vertical-align:top}
-th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:break-all}
+table{border-collapse:collapse;width:100%%;margin:.4em 0;font-size:9.5pt}th,td{border:1px solid #bbb;padding:3px 5px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{background:#eee;overflow-wrap:normal}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:break-all}
 .ok{color:#075e1f;font-weight:bold}.bad{color:#9b0b0b;font-weight:bold}.muted{color:#555}
 .fill{display:inline-block;min-width:16em;border-bottom:1px solid #333}
 .sign{margin-top:3em;display:flex;gap:3em}.sign div{flex:1;border-top:1px solid #333;padding-top:.3em;text-align:center}
@@ -712,6 +730,11 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 			w(`<tr><th>Parâmetros da coleta</th><td><code>%s</code></td></tr>`, h(joinArgs(args)))
 		}
 	}
+	for _, e := range f.runs {
+		if e.Kind == "crawl started" {
+			crawlRow(w, e, f)
+		}
+	}
 	if c.Notes != "" {
 		w(`<tr><th>Observações</th><td>%s</td></tr>`, h(c.Notes))
 	}
@@ -726,7 +749,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	}
 
 	// 2. Resultado da verificação
-	status := `<span class="ok">ÍNTEGRO</span> — a cadeia de hashes confere e todos os arquivos correspondem aos hashes registrados.`
+	status := `<span class="ok">ÍNTEGRO</span> — a cadeia de hashes confere` + comparedPT(r, f) + "."
 	if !r.OK() {
 		status = fmt.Sprintf(`<span class="bad">FALHA</span> — %d problema(s) encontrado(s); ver seção 8.`, len(r.Problems))
 	}
@@ -734,12 +757,12 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 <tr><th style="width:28%%">Situação</th><td>%s</td></tr>
 <tr><th>Entradas no registro</th><td>%d</td></tr>
 <tr><th>Hash final (SHA-256)</th><td class="hash">%s</td></tr>
-<tr><th>Respostas de API re-verificadas</th><td>%d de %d</td></tr>
+<tr><th>Respostas de API e anexos re-verificados</th><td>%d de %d</td></tr>
 <tr><th>Arquivos re-verificados</th><td>%d</td></tr>
 <tr><th>Registro encerrado</th><td>%s</td></tr>
 </table>
 <p class="small">Cada entrada do registro contém o SHA-256 da entrada anterior; o hash final, portanto, resume todo o registro. Qualquer alteração, inclusão, remoção ou reordenação de entradas muda esse valor e é detectada na verificação.</p>
-`, status, r.Entries, h(r.Head), r.Evidence, r.Responses, r.Files, yesNo(r.Closed))
+`, status, r.Entries, h(r.Head), r.Evidence, r.Responses+f.steps["attachment"], r.Files, yesNo(r.Closed))
 
 	// 3. Etapas do art. 158-B
 	w(`<h2>3. Etapas da cadeia de custódia (CPP, art. 158-B)</h2>
@@ -755,10 +778,22 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	hosts := hostList(f.hosts)
 	if f.viewer {
 		stage := func(n, text string) { w(`<tr><td>%s</td><td>%s</td></tr>`, n, text) }
-		stage("I – Reconhecimento", "Arquivos abertos na sessão: "+fmt.Sprint(len(f.files))+" (seção 5).")
+		opened := fmt.Sprintf("Arquivos já coletados abertos na sessão: %d", f.steps["file opened"])
+		if f.steps["file opened"] > 0 {
+			opened += ", com o SHA-256 registrado na seção 5"
+		}
+		stage("I – Reconhecimento", opened+".")
 		stage("II – Isolamento", "Modo somente leitura: "+viewOnly(es)+".")
 		stage("III – Fixação", fmt.Sprintf("Registro passo a passo de %d ações, com data e hora de cada uma (seção 7).", r.Entries))
-		stage("IV – Coleta", "Não se aplica: a sessão analisa arquivos já coletados; o SHA-256 de cada arquivo aberto foi registrado.")
+		if len(f.runs) == 0 {
+			stage("IV – Coleta", "O aplicativo não fez coletas nem consultas neste registro. "+opened+".")
+		} else {
+			made := map[string]int{}
+			for _, e := range f.runs {
+				made[e.Kind]++
+			}
+			stage("IV – Coleta", "Feitas pelo próprio aplicativo: "+h(stepList(made))+". Cada uma tem registro próprio, com as respostas brutas. "+opened+".")
+		}
 		stage("V – Acondicionamento", "Arquivos identificados pelo SHA-256; o registro é encadeado por hashes.")
 		stage("VI – Transporte", `<span class="fill">&nbsp;</span>`)
 		stage("VII – Recebimento", `<span class="fill">&nbsp;</span>`)
@@ -795,7 +830,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	// 5. Arquivos
 	all := append(append(append([]audit.Entry{}, f.inputs...), f.outputs...), f.files...)
 	if len(all) > 0 {
-		w(`<h2>5. Arquivos e seus hashes</h2><table><tr><th>Entrada</th><th>Tipo</th><th>Arquivo</th><th>Tamanho</th><th>SHA-256</th></tr>`)
+		w(`<h2>5. Arquivos e seus hashes</h2><table><tr><th>Entrada</th><th style="width:11%%">Tipo</th><th>Arquivo</th><th style="width:11%%">Tamanho</th><th style="width:22%%">SHA-256</th></tr>`)
 		for _, e := range all {
 			kind := map[string]string{"input": "entrada", "output": "saída", "file opened": "aberto", "export": "exportado", "file": "arquivo"}[e.Kind]
 			role := str(e.Data["role"])
@@ -859,9 +894,9 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	}
 
 	// 7. Registro de eventos
-	w(`<h2>7. Registro de eventos</h2><table><tr><th>#</th><th>Data/hora (UTC)</th><th>Evento</th><th>Detalhes</th><th>Hash da entrada</th></tr>`)
+	w(`<h2>7. Registro de eventos</h2><table><tr><th>#</th><th style="width:14%%">Data/hora (UTC)</th><th style="width:14%%">Evento</th><th>Detalhes</th><th style="width:22%%">Hash da entrada</th></tr>`)
 	for _, e := range es {
-		w(`<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, f.ref[e.Hash], h(fmtTime(e.Time)), h(ptKind(e.Kind)), h(summary(e)), h(e.Hash[:min(16, len(e.Hash))])+"…")
+		w(`<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, f.ref[e.Hash], h(fmtTime(e.Time)), h(ptKind(e.Kind)), h(summary(e)), h(e.Hash))
 	}
 	w(`</table>`)
 
@@ -878,13 +913,15 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 	}
 
 	// 9. Como conferir
-	dir := r.Dir()
+	dir, rehash := r.Dir(), ""
+	if len(all) > 0 {
+		rehash = "\n<li>Recalcular o hash de cada arquivo da seção 5: <code>sha256sum ARQUIVO</code></li>"
+	}
 	w(`<h2>9. Como conferir de forma independente</h2><ol class="small">
-<li>Verificar o registro, as evidências e os arquivos: <code>graph-viewer verify --online %s</code></li>
-<li>Recalcular o hash de cada arquivo da seção 5: <code>sha256sum ARQUIVO</code></li>
+<li>Verificar o registro, as evidências e os arquivos: <code>graph-viewer verify --online %s</code></li>%s
 <li>OpenTimestamps (cliente oficial): <code>ots verify -d %s %s/timestamps/%s.ots</code></li>
 <li>RFC 3161 (OpenSSL): <code>openssl ts -verify -in %s/timestamps/%s.tsr -digest %s -CAfile CADEIA_DA_ACT.pem</code></li>
-</ol>`, h(dir), h(r.Head), h(dir), h(r.Head), h(dir), h(r.Head), h(r.Head))
+</ol>`, h(dir), rehash, h(r.Head), h(dir), h(r.Head), h(dir), h(r.Head), h(r.Head))
 
 	// Fundamentação
 	w(`<h2>10. Referências</h2><ul class="small">
@@ -901,6 +938,39 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 </body></html>
 `)
 	return b.String()
+}
+
+// comparedPT says what the check compared besides the hash chain, if anything.
+func comparedPT(r audit.Report, f facts) string {
+	s := "; nenhum arquivo ou resposta foi comparado com seu hash nesta verificação"
+	if n := r.Files + r.Evidence; n > 0 {
+		s = fmt.Sprintf(", e os arquivos e respostas re-verificados (%d) correspondem aos hashes registrados", n)
+	}
+	if r.Unmatched > 0 {
+		s += fmt.Sprintf("; %d arquivo(s) de entrada mudaram ou não estão mais no lugar (seção 8)", r.Unmatched)
+	}
+	if f.steps["file opened"]+f.steps["export"] > 0 {
+		s += "; os arquivos abertos e exportados não são lidos de novo aqui: compare-os com os hashes da seção 5"
+	}
+	return s
+}
+
+// crawlRow says where a crawl made by the app started, how far it could go
+// and where its own log is.
+func crawlRow(w func(string, ...any), e audit.Entry, f facts) {
+	args, _ := e.Data["args"].([]any)
+	seed := "semente " + argValue(args, "--seed")
+	if argValue(args, "--resume-from-nodes") != "" {
+		seed = "continuação de uma coleta anterior"
+	}
+	way := map[string]string{"forward": "seguindo o destino dos fundos", "backward": "seguindo a origem dos fundos", "both": "nos dois sentidos"}[argValue(args, "--direction")]
+	folder := str(e.Data["run_folder"])
+	end := "resultado não carregado no grafo"
+	if hash := f.runHash[folder]; hash != "" {
+		end = "hash final do registro " + hash
+	}
+	w(`<tr><th>Coleta (entrada %s)</th><td>%s: %s; profundidade %s; no máximo %s endereços; janela de %s dias; %s.<br>Parâmetros: <code>%s</code><br>Registro próprio em <code>%s</code>; %s.</td></tr>
+`, f.ref[e.Hash], h(strings.ToUpper(str(e.Data["chain"]))), h(seed), h(argValue(args, "--depth")), h(argValue(args, "--max-addresses")), h(argValue(args, "--window-days")), h(way), h(joinArgs(args)), h(folder), h(end))
 }
 
 // osintSection writes 5-A: what each OSINT run found and which sources answered.
@@ -1356,7 +1426,7 @@ var kindsPT = map[string]string{
 	"input": "arquivo de entrada", "output": "arquivo de saída", "out": "saída", "err": "mensagem",
 	"file opened": "arquivo aberto", "graph loaded": "grafo carregado", "session restored": "sessão restaurada", "tab switched": "aba trocada", "tab closed": "aba fechada",
 	"export": "exportação", "attachment": "anexo", "view only": "somente leitura", "trace path": "caminho traçado",
-	"crawl started": "coleta iniciada", "crawl loaded": "coleta carregada", "labels applied": "rótulos aplicados",
+	"crawl started": "coleta iniciada", "osint started": "consulta OSINT iniciada", "bridge lookup": "consulta a pontes", "ptax lookup": "consulta à PTAX", "bcb lists": "consulta às listas do Banco Central", "watch checked": "verificação de endereços monitorados", "crawl loaded": "coleta carregada", "labels applied": "rótulos aplicados",
 	"rows pasted": "linhas coladas", "undo": "desfazer", "copied to clipboard": "copiado",
 	"audit log verified": "registro verificado", "routes between": "caminhos entre dois endereços", "trace withdrawn": "trilha retirada", "exchange contacts": "contatos com exchanges", "sanctions check": "verificação da lista da OFAC",
 }
@@ -1590,8 +1660,12 @@ func exchangeSection(w func(string, ...any), e audit.Entry, ref string) {
 		if v := num(r["amount"]); v > 0 {
 			amount = strings.Replace(strconv.FormatFloat(v, 'f', -1, 64), ".", ",", 1) + " " + str(r["unit"])
 		}
+		exchange := h(str(r["exchange"]))
+		if s := str(r["source"]); s != "" {
+			exchange += `<br><span class="small">fonte: ` + h(s) + `</span>`
+		}
 		w(`<tr><td>%s</td><td class="hash">%s</td><td>%s</td><td class="hash">%s</td><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`,
-			h(str(r["exchange"])), h(str(r["address"])), way, other, h(orDash(str(r["tx"]))), h(orDash(utc)), h(orDash(brt)), h(orDash(amount)))
+			exchange, h(str(r["address"])), way, other, h(orDash(str(r["tx"]))), h(orDash(utc)), h(orDash(brt)), h(orDash(amount)))
 	}
 	w(`</table>`)
 	if n := int(num(e.Data["more"])); n > 0 {
