@@ -14,7 +14,7 @@ const TYPE_PRESETS = [
 ];
 
 let graph = null, renderer = null, fa2 = null;
-let meta = { label: '', format: '', types: {} };
+let meta = { label: '', format: '', types: {}, btcCapped: true };
 let typeColors = new Map(), typeInfo = new Map();
 let hiddenTypes = new Set(), hiddenNodes = new Set();
 let selected = null, selectedEdge = null, hovered = null, focusSet = null, activeDeg = 0, labelSet = null;
@@ -79,7 +79,7 @@ function readView() {
 const refresh = () => { readView(); if (renderer) renderer.refresh({ skipIndexation: true }); };
 readView();
 function busy(text) { const b = $('busy'); b.textContent = text || ''; b.classList.toggle('on', !!text); }
-function toast(text) { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2800); }
+function toast(text, ms = 2800) { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), ms); }
 function colorFor(t) {
   if (!typeColors.has(t)) {
     const used = new Set(typeColors.values());
@@ -222,6 +222,12 @@ async function sha256Hex(data) {
 }
 const nodeLabel = (k) => (graph && graph.hasNode(k) ? graph.getNodeAttribute(k, 'd').label : k);
 
+// Before v0.48.0 a Bitcoin link carried its whole output, whatever its sender
+// put in. A graph is marked btcCapped once all its Bitcoin amounts are capped.
+const btcCapped = (g) => !!g.btcCapped || !g.edges.some((e) => /\d BTC\b/.test(e.label));
+const OLD_BTC = 'Bitcoin amounts here may be wrong: this graph was saved before v0.48.0, or comes from a file that does not say. Import the crawl CSV into a new tab to correct them.';
+const oldBtcNote = () => (meta.btcCapped ? '' : `<p class="small"><b>${OLD_BTC}</b></p>`);
+
 function merge(g, label, mode) {
   stopForce();
   ensureGraph();
@@ -231,11 +237,12 @@ function merge(g, label, mode) {
     graph.clear(); undoStack = []; $('undo').disabled = true; typeColors = new Map(); hiddenTypes = new Set();
     selected = selectedEdge = hovered = null; focusSet = null; flowSet = null; ptaxBRL.clear(); pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); flippedClusters = new Set(); homes.clear(); walletOf.clear(); wallets.clear(); closeDetails();
     nodeChange.clear(); edgeChange.clear();
-    meta = { label, format: g.format || '', types: { ...(g.types || {}) } };
+    meta = { label, format: g.format || '', types: { ...(g.types || {}) }, btcCapped: btcCapped(g) };
     flow.t0 = NaN; // a new graph starts with its own full date range
   } else {
     if (mode === 'compare') { nodeChange.clear(); edgeChange.clear(); }
     meta.label = meta.label + ' + ' + label; Object.assign(meta.types, g.types || {});
+    meta.btcCapped &&= btcCapped(g);
     if (g.format && !meta.format.includes(g.format)) meta.format += ' + ' + g.format;
   }
   // index existing entities by value so the same address merges into one entity
@@ -322,6 +329,7 @@ function merge(g, label, mode) {
   if (mode === 'compare' && !replace) toast(changeSummary());
   else if (!replace) toast(`Added ${fmt(added.length)} new entities${nl ? `, labelled ${fmt(nl)}` : ''}`);
   else if (nl) toast(`Labelled ${fmt(nl)} entities or links`);
+  if (!meta.btcCapped) toast(OLD_BTC, 10000);
   scheduleSave();
 }
 
@@ -1494,10 +1502,10 @@ function showRoutes(a, b) {
   const ch = chokepoints(a, b, flowSet), mf = maxFlow(a, b, flowSet.links), hid = [linksHidden(), hiddenNodes.size], name = (k) => `<span title="${esc(nodeLabel(k))}">${esc(shorten(nodeLabel(k)))}</span>`;
   step('routes between', { from: nodeLabel(a), to: nodeLabel(b), entities: flowSet.nodes.size, links: flowSet.edges.size,
     chokepoints: ch ? ch.map(nodeLabel) : 'subgraph too big', links_hidden_by_filters: hid[0], entities_hidden_by_filters: hid[1],
-    ...(mf && { max_flow: { amount: mf.amount, unit: mf.unit, undated_transactions: mf.undated } }) });
+    ...(mf && { max_flow: { amount: mf.amount, unit: mf.unit, undated_transactions: mf.undated } }), btc_capped: meta.btcCapped });
   $('pRoutes').innerHTML = `<p class="small"><b>Showing only what connects ${name(a)} to ${name(b)}</b> in time order: ${fmt(flowSet.nodes.size)} entities, ${fmt(flowSet.edges.size)} links. Esc clears it.</p>`
     + (mf ? `<p class="small"><b>At most ${R.roundUp(mf.amount)} ${esc(mf.unit)}</b> can have gone from one end to the other over the transactions in the crawled graph, by all these routes together. That is an upper bound, not what moved.`
-      + (mf.undated ? ` ${fmt(mf.undated)} undated transaction(s) were allowed at any time.` : '') + '</p>' : '')
+      + (mf.undated ? ` ${fmt(mf.undated)} undated transaction(s) were allowed at any time.` : '') + '</p>' + oldBtcNote() : '')
     + (!ch ? '<p class="small">Too many entities to test for chokepoints (over 500).</p>'
       : ch.length ? `<p class="small">Every time-ordered route found in the crawled graph from ${name(a)} to ${name(b)} passes through:</p>`
         + ch.map((k) => `<div class="row nw small" style="justify-content:space-between;align-items:center">${name(k)}${GV.native ? `<span><button class="btn sm" data-watch="${esc(k)}">Watch</button></span>` : ''}</div>`).join('')
@@ -1562,7 +1570,7 @@ function renderPath(nodes, edges, how) {
   D.innerHTML = `
     <div class="dhead"><span class="pill">Path · ${fmt(hops)} ${hops === 1 ? 'hop' : 'hops'}</span><button class="x" id="closeD" aria-label="Close path">×</button></div>
     <p class="small">${note}</p>
-    ${neck ? `<p class="small"><b>At most ${R.roundUp(neck.amount)} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}
+    ${neck ? `<p class="small"><b>At most ${R.roundUp(neck.amount)} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}${oldBtcNote()}
     ${swapped.map((s) => `<p class="small"><b>Possible swap</b> after link #${s.hop}: ${esc(s.in)} came in and ${esc(s.out)} went out in the same transaction ${esc(s.tx)}. Inferred from that rule alone; the rate and the amounts exchanged are not known.</p>`).join('')}
     <ol class="path">${steps}</ol>
     <div id="pShapeBox" hidden>${shaped ? shapeSVG(shaped) : ''}</div>
@@ -2274,7 +2282,7 @@ function compactJson() {
     n.push([a.d.label, a.d.type, round(x), round(y), a.d.props.map(keep), a.d.notes, a.d.bookmark]);
   });
   graph.forEachEdge((k, a, s, t) => { const p = (a.p || []).map(keep); if (a.note) p.unshift(['Transaction label', a.note]); e.push([idx.get(s), idx.get(t), a.label, p, a.tx]); });
-  return { format: 'Graph viewer workspace', types: meta.types, n, e };
+  return { format: 'Graph viewer workspace', types: meta.types, btcCapped: meta.btcCapped, n, e };
 }
 // A leading quote keeps spreadsheets from running text as a formula.
 const csvCell = (v) => {

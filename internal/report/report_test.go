@@ -254,3 +254,34 @@ func TestOSINTCoverage(t *testing.T) {
 		t.Error("a run of an earlier version: the failed balance must be named, without counts it did not record")
 	}
 }
+
+// Traces and routes saved from a graph with the old Bitcoin amounts say so.
+func TestOldBitcoinAmounts(t *testing.T) {
+	hops := func(label string) []any {
+		return []any{map[string]any{"value": "a", "link": map[string]any{"label": label}}}
+	}
+	flow := func(unit string) map[string]any { return map[string]any{"amount": 2.5, "unit": unit} }
+	for _, c := range []struct {
+		kind string
+		data map[string]any
+		want int
+	}{
+		{"trace saved", map[string]any{"hops": hops("17.3 BTC")}, 1}, // saved before v0.48.0: no marker
+		{"trace saved", map[string]any{"hops": hops("17.3 BTC"), "btc_capped": false}, 1},
+		{"trace saved", map[string]any{"hops": hops("0.03 BTC"), "btc_capped": true}, 0},
+		{"trace saved", map[string]any{"hops": hops("2 ETH")}, 0},
+		{"routes between", map[string]any{"max_flow": flow("BTC")}, 1},
+		{"routes between", map[string]any{"max_flow": flow("BTC"), "btc_capped": true}, 0},
+		{"routes between", map[string]any{"max_flow": flow("ETH")}, 0},
+	} {
+		dir := t.TempDir()
+		l, _ := audit.Create(dir, nil, false)
+		l.Add("start", map[string]any{"session": "viewer"})
+		l.Add(c.kind, c.data)
+		l.Close(nil)
+		page, _, err := Build(context.Background(), dir, Case{}, false, "test")
+		if got := strings.Count(page, "Os valores em Bitcoin acima"); err != nil || got != c.want {
+			t.Errorf("%s %v: %d warnings, want %d (%v)", c.kind, c.data, got, c.want, err)
+		}
+	}
+}

@@ -232,6 +232,22 @@
     check('max flow uses each transaction by its time', flowOf() === 3, flowOf());
     csv('from,to,value_eth,timestamp,tx_hash\nA,M,5,2024-01-02T00:00:00Z,k1\nM,B,4,2024-01-03T00:00:00Z,k2\nM,B,,2024-01-04T00:00:00Z,k3\n', 'flow-noamount.csv'); await wait(300);
     check('max flow refused when a transaction has no amount', maxFlow(key('A'), key('B'), new Set(graph.edges())) === null);
+    // A graph saved before v0.48.0 says its Bitcoin amounts may be wrong, on
+    // opening and beside "At most", also after a new crawl is added to it.
+    const btcCsv = (tx) => `from,to,value_btc,tx_hash\nA,B,2,${tx}\n`;
+    csv(btcCsv('b1'), 'btc-new.csv'); await wait(300);
+    const now = compactJson();
+    check('new Bitcoin amounts are marked', now.btcCapped === true && $('toast').textContent !== OLD_BTC);
+    const { btcCapped: _, ...old } = now;
+    load(R.readJson(old), 'old.json', 'replace'); await wait(300);
+    check('old Bitcoin amounts said on opening', $('toast').textContent === OLD_BTC);
+    load(R.readCsvs([{ name: 'add.csv', text: btcCsv('b2') }]), 'add.csv', 'add'); await wait(300);
+    check('adding a crawl leaves the graph unmarked', graph.size === 2 && !R.readJson(compactJson()).btcCapped);
+    tracePath(key('A'), key('B')); await wait(200); $('pAll').click(); await wait(200);
+    const said = $('details').textContent.split(OLD_BTC).length - 1;
+    check('old Bitcoin amounts said beside each At most', said === 2, said);
+    check('a saved trace says so too', traceRecord('t', [], [], 'forward').btc_capped === false);
+    clearPath();
     csv('from,to,value_eth\nA,Y,2\nY,B,2\nA,Z,0.001\nZ,B,0.001\n', 'flow-dust.csv'); await wait(300);
     $('minAmt').value = '1'; $('minAmt').dispatchEvent(new Event('input')); await wait(300);
     tracePath(key('A'), key('B')); await wait(200); $('pAll').click(); await wait(200);
