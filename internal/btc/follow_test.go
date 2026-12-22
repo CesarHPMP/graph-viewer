@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -119,6 +120,28 @@ func TestSeedTransactionPaysHub(t *testing.T) {
 	url := serveChain(t, []payment{{[]string{"S"}, []string{"A", "EXCHANGE"}}, {[]string{"A"}, []string{"B"}}}, nil)
 	if roles, log, err := runCrawl(t, t.TempDir(), url, "--seed", payTxid(0)); err != nil || roles["EXCHANGE"] != "HUB_TERMINAL" {
 		t.Errorf("%v %v\n%s", roles, err, log)
+	}
+}
+
+// The transaction a crawl starts from is in its results, with who paid, even
+// when its outputs were never spent, are hubs or could not be read.
+func TestSeedTransactionIsInResults(t *testing.T) {
+	url := serveChain(t, []payment{{[]string{"P"}, []string{"A", "B"}}, {[]string{"P"}, []string{"EXCHANGE"}}, {[]string{"P"}, []string{"BAD"}}, {[]string{"A"}, []string{"C"}}}, map[string]string{"BAD": "busy"})
+	for i, want := range []string{"P>A P>B", "P>EXCHANGE", "P>BAD"} {
+		for _, direction := range []string{"forward", "backward", "both"} {
+			dir := t.TempDir()
+			_, log, err := runCrawl(t, dir, url, "--seed", payTxid(i), "--direction", direction)
+			_, rows, _ := pycsv.ReadFile(filepath.Join(dir, "e.csv"))
+			got := map[string]bool{}
+			for _, r := range rows {
+				if r.String("tx_hash") == payTxid(i) {
+					got[r.String("from")+">"+r.String("to")] = true
+				}
+			}
+			if links := strings.Join(slices.Sorted(maps.Keys(got)), " "); err != nil || links != want {
+				t.Errorf("%s: the seed transaction's links are %q, want %q (%v)\n%s", direction, links, want, err, log)
+			}
+		}
 	}
 }
 

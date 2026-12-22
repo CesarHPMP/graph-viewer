@@ -506,6 +506,12 @@ func (k *crawler) resolveSeedTx(txid string) ([]frontierItem, error) {
 	if len(f) == 0 {
 		k.log.Errorf("  [!] no spendable output addresses found in %s", txid)
 	}
+	// Written here, not by an address: a forward crawl skips what its outputs
+	// received, and an output that is a hub writes no rows.
+	if k.c.seen != nil {
+		k.c.seen[t.txid()] = t
+	}
+	k.addRows(t, "", []pycsv.Value{nil, nil, nil, int64(0)}, true, nil, nil)
 	return f, nil
 }
 
@@ -531,6 +537,45 @@ func (k *crawler) next(addr string, t Tx) []pair {
 		out = append(out, ins...)
 	}
 	return out
+}
+
+// addRows writes a row for each input and output pair of a transaction. reached
+// is the found-by address's node_received_at, window and depth.
+func (k *crawler) addRows(t Tx, foundBy string, reached []pycsv.Value, inWin bool, ancestors map[string]bool, dwell pycsv.Value) {
+	txid, ts := t.txid(), t.time()
+	if s := t.OpReturn(); s != "" {
+		k.memos[txid] = s
+	}
+	ins, outs := t.inputs(), t.outputs()
+	inSet := set(ins)
+	var totIn, totOut int64
+	for _, p := range ins {
+		totIn += p.sat
+	}
+	for _, p := range outs {
+		totOut += p.sat
+	}
+	var fee pycsv.Value
+	if totIn != 0 && totOut != 0 {
+		fee = satToBTC(totIn - totOut)
+	}
+	for _, in := range ins {
+		for _, out := range outs {
+			change, reason := false, ""
+			if inSet[out.addr] {
+				change, reason = true, "self_change"
+			} else if ancestors[out.addr] {
+				change, reason = true, "round_trip"
+			}
+			r := pycsv.NewRow()
+			vals := append([]pycsv.Value{txid, ts, crawl.UTC(ts), in.addr, out.addr, satToBTC(in.sat), satToBTC(out.sat), fee, foundBy}, reached...)
+			vals = append(vals, inWin, change, reason, false, "", dwell)
+			for i, f := range edgeFields {
+				r.Set(f, vals[i])
+			}
+			k.rows = append(k.rows, r)
+		}
+	}
 }
 
 func (k *crawler) run(frontier []frontierItem) (err error) {
@@ -667,23 +712,8 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 			}
 			inWin := lo <= ts && ts <= hi
 			txid := t.txid()
-			if s := t.OpReturn(); s != "" {
-				k.memos[txid] = s
-			}
-			dt := crawl.UTC(ts)
 			ins, outs := t.inputs(), t.outputs()
 			inSet, outSet := set(ins), set(outs)
-			var totIn, totOut int64
-			for _, p := range ins {
-				totIn += p.sat
-			}
-			for _, p := range outs {
-				totOut += p.sat
-			}
-			var fee pycsv.Value
-			if totIn != 0 && totOut != 0 {
-				fee = satToBTC(totIn - totOut)
-			}
 			isSender, isRecipient := inSet[addr], outSet[addr]
 			switch k.cfg.Direction {
 			case "forward":
@@ -703,22 +733,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 			if recv != 0 {
 				dwell = ts - recv
 			}
-			for _, in := range ins {
-				for _, out := range outs {
-					change, reason := false, ""
-					if inSet[out.addr] {
-						change, reason = true, "self_change"
-					} else if q.ancestors[out.addr] {
-						change, reason = true, "round_trip"
-					}
-					r := pycsv.NewRow()
-					vals := []pycsv.Value{txid, ts, dt, in.addr, out.addr, satToBTC(in.sat), satToBTC(out.sat), fee, addr, recv, lo, hi, depth + k.depthOffset, inWin, change, reason, false, "", dwell}
-					for i, f := range edgeFields {
-						r.Set(f, vals[i])
-					}
-					k.rows = append(k.rows, r)
-				}
-			}
+			k.addRows(t, addr, []pycsv.Value{recv, lo, hi, depth + k.depthOffset}, inWin, q.ancestors, dwell)
 			if !follow(ts) {
 				continue
 			}
