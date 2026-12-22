@@ -49,7 +49,8 @@ account, nothing uploaded anywhere.
 - **Bitcoin amounts:** a transaction with several senders doesn't say who paid
   whom, so a link carries the smaller of all its sender put in and all its
   recipient got. That is an upper bound too. Graphs saved before v0.48.0 keep
-  their old amounts: import the crawl's CSV into a new tab to correct them.
+  their old amounts, and say so when opened, beside each "At most" and in the
+  report: import the crawl's CSV into a new tab to correct them.
 - Link width follows the amount. You can hide dust below an amount and filter
   links by date.
 - Bundles big fan-outs behind a "+N" count, and lets you pin entities so

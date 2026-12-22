@@ -597,7 +597,7 @@
       if (n.cluster && !n.props.some((p) => p[0] === 'cluster_id')) n.props.push(['cluster_id', n.cluster, 'cluster_id']);
       delete n.csvLabel; delete n.cluster;
     }
-    return { nodes: [...nodes.values()], edges: [...edges.values()].map(linkOut), labels, txLabels, types: {}, format: 'CSV' };
+    return { nodes: [...nodes.values()], edges: [...edges.values()].map(linkOut), labels, txLabels, types: {}, format: 'CSV', btcCapped: true };
   }
 
   // Adds one transaction [count, value, date, coinjoin] to a link being built.
@@ -655,7 +655,7 @@
     if (obj.n && obj.e) {
       const nodes = obj.n.map((a, i) => ({ id: String(i), label: a[0], type: a[1], x: a[2] ?? undefined, y: a[3] ?? undefined, props: a[4] || [], notes: a[5] || '', bookmark: a[6] ?? -1 }));
       const edges = obj.e.map(a => ({ s: String(a[0]), t: String(a[1]), label: a[2] || '', props: a[3] || [], tx: a[4] || undefined }));
-      return { nodes, edges, types: obj.types || {}, format: obj.format || 'JSON' };
+      return { nodes, edges, types: obj.types || {}, format: obj.format || 'JSON', btcCapped: obj.btcCapped };
     }
     const nodes = (obj.nodes || []).map(n => ({
       id: String(n.id ?? n.key), label: String(n.label ?? n.id ?? n.key), type: n.type || 'node', x: n.x, y: n.y,
