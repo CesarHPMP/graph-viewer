@@ -12,7 +12,7 @@ import (
 // virtual-asset service providers, in an audited run folder that keeps both
 // answers as evidence. Any failure makes every root inconclusive: it is
 // logged as such and never as "not listed".
-func (a *App) BCBLists(cnpjs []string) map[string]any {
+func (a *App) BCBLists(caseID string, cnpjs []string) map[string]any {
 	res := map[string]any{"consulted_at": time.Now().UTC().Format(time.RFC3339)}
 	found, err := a.bcbLists(cnpjs, res)
 	if err != nil {
@@ -20,7 +20,7 @@ func (a *App) BCBLists(cnpjs []string) map[string]any {
 	} else {
 		res["results"] = found
 	}
-	a.step("bcb lists", res)
+	a.LogStep(caseID, "bcb lists", res)
 	return res
 }
 

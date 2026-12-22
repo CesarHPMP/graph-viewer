@@ -74,8 +74,9 @@ func (a *App) caseLog(id string) (*audit.Log, error) {
 	return l, nil
 }
 
-// LogStep records one analyst step in a case's log and returns its hash.
-// Steps the app records itself go to the case of the page's latest step.
+// LogStep records one step in a case's log and returns its hash. Methods that
+// log a step themselves take the case from the page, as it was when they were
+// called: another tab may be open by the time a slow one ends.
 func (a *App) LogStep(caseID, kind string, data map[string]any) (string, error) {
 	if kind == "" || kind == "start" || kind == "end" {
 		return "", errors.New("not a step name")
@@ -84,18 +85,7 @@ func (a *App) LogStep(caseID, kind string, data map[string]any) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	a.cmu.Lock()
-	a.active = caseID
-	a.cmu.Unlock()
 	return l.Add(kind, data)
-}
-
-func (a *App) step(kind string, data map[string]any) { a.LogStep(a.activeCase(), kind, data) }
-
-func (a *App) activeCase() string {
-	a.cmu.Lock()
-	defer a.cmu.Unlock()
-	return a.active
 }
 
 // CaseSteps returns a case's entries of the given kinds, from every segment.

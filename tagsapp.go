@@ -124,7 +124,7 @@ func (a *App) LocalMatch(values []string) (LocalFound, error) {
 
 // TagsUpdate downloads GraphSense's public packs, pinned to its latest
 // commit, and records the download in the case log.
-func (a *App) TagsUpdate() (TagsInfo, error) {
+func (a *App) TagsUpdate(caseID string) (TagsInfo, error) {
 	if err := a.writable(); err != nil {
 		return TagsInfo{}, err
 	}
@@ -143,13 +143,13 @@ func (a *App) TagsUpdate() (TagsInfo, error) {
 		return TagsInfo{}, err
 	}
 	libraryChanged()
-	a.step("tag library updated", map[string]any{"source": "https://github.com/" + m.Repo, "commit": m.Commit, "files": len(m.Files), "tags": m.TotalTags, "file_sha256": m.Files})
+	a.LogStep(caseID, "tag library updated", map[string]any{"source": "https://github.com/" + m.Repo, "commit": m.Commit, "files": len(m.Files), "tags": m.TotalTags, "file_sha256": m.Files})
 	return a.TagsStatus()
 }
 
 // TagsOpenSanctions downloads OpenSanctions' crypto wallet lists into the
 // library, on the user's request only (their licence is non-commercial).
-func (a *App) TagsOpenSanctions() (TagsInfo, error) {
+func (a *App) TagsOpenSanctions(caseID string) (TagsInfo, error) {
 	if err := a.writable(); err != nil {
 		return TagsInfo{}, err
 	}
@@ -158,7 +158,7 @@ func (a *App) TagsOpenSanctions() (TagsInfo, error) {
 	ps, err := tags.UpdateOpenSanctions(ctx, tags.DefaultDir(), nil, time.Now().UTC())
 	libraryChanged()
 	for _, p := range ps {
-		a.step("tag library updated", map[string]any{"source": "OpenSanctions", "title": p.Title, "file": p.File, "sha256": p.SHA256, "tags": p.Tags, "licence": tags.OpenSanctionsLicence})
+		a.LogStep(caseID, "tag library updated", map[string]any{"source": "OpenSanctions", "title": p.Title, "file": p.File, "sha256": p.SHA256, "tags": p.Tags, "licence": tags.OpenSanctionsLicence})
 	}
 	if err != nil {
 		return TagsInfo{}, err
@@ -167,7 +167,7 @@ func (a *App) TagsOpenSanctions() (TagsInfo, error) {
 }
 
 // TagsImport adds a TagPack someone gave you to the library.
-func (a *App) TagsImport(name, content string) (tags.Pack, error) {
+func (a *App) TagsImport(caseID, name, content string) (tags.Pack, error) {
 	if err := a.writable(); err != nil {
 		return tags.Pack{}, err
 	}
@@ -176,7 +176,7 @@ func (a *App) TagsImport(name, content string) (tags.Pack, error) {
 		return tags.Pack{}, err
 	}
 	libraryChanged()
-	a.step("tag file imported", map[string]any{"file": name, "saved_as": path, "sha256": p.SHA256, "title": p.Title, "creator": p.Creator, "tags": p.Tags})
+	a.LogStep(caseID, "tag file imported", map[string]any{"file": name, "saved_as": path, "sha256": p.SHA256, "title": p.Title, "creator": p.Creator, "tags": p.Tags})
 	p.File = path
 	return p, nil
 }
@@ -190,7 +190,7 @@ type TagsWritten struct {
 }
 
 // TagsWrite saves the examiner's own tags as a TagPack in the library.
-func (a *App) TagsWrite(h tags.Header, ts []tags.NewTag) (TagsWritten, error) {
+func (a *App) TagsWrite(caseID string, h tags.Header, ts []tags.NewTag) (TagsWritten, error) {
 	if err := a.writable(); err != nil {
 		return TagsWritten{}, err
 	}
@@ -201,6 +201,6 @@ func (a *App) TagsWrite(h tags.Header, ts []tags.NewTag) (TagsWritten, error) {
 	libraryChanged()
 	b, _ := os.ReadFile(path)
 	_, parsed, _ := tags.ParsePack(b, path)
-	a.step("tag file written", map[string]any{"path": path, "sha256": sum, "title": h.Title, "creator": h.Creator, "source": h.Source, "confidence": h.Confidence, "tags": len(parsed)})
+	a.LogStep(caseID, "tag file written", map[string]any{"path": path, "sha256": sum, "title": h.Title, "creator": h.Creator, "source": h.Source, "confidence": h.Confidence, "tags": len(parsed)})
 	return TagsWritten{Path: path, SHA256: sum, Content: string(b), Tags: len(parsed)}, nil
 }

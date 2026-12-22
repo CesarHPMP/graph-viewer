@@ -97,7 +97,7 @@ func (a *App) MakePackage(req PackageRequest) (casepkg.Result, error) {
 
 // SignOffPackage records the reviewer's sign-off on the case package this
 // session was opened with, and writes the reviewed package.
-func (a *App) SignOffPackage(s casepkg.SignOff, ots bool, tsaURL string) (casepkg.Signed, error) {
+func (a *App) SignOffPackage(caseID string, s casepkg.SignOff, ots bool, tsaURL string) (casepkg.Signed, error) {
 	if a.opened == nil {
 		return casepkg.Signed{}, errors.New("this session was not opened with a case package")
 	}
@@ -107,7 +107,7 @@ func (a *App) SignOffPackage(s casepkg.SignOff, ots bool, tsaURL string) (casepk
 	if err != nil {
 		return r, err
 	}
-	a.step("case package reviewed", map[string]any{
+	a.LogStep(caseID, "case package reviewed", map[string]any{
 		"package": a.opened.Path, "package_sha256": a.opened.SHA256,
 		"reviewer": s.Reviewer, "role": s.Role, "verdict": s.Verdict, "remarks": s.Remarks,
 		"reviewed_package": r.Path, "reviewed_sha256": r.SHA256, "review_log": r.LogHash,

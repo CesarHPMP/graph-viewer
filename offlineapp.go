@@ -6,11 +6,9 @@ import "github.com/CesarHPMP/graph-viewer/internal/offline"
 func (a *App) Offline() bool { return offline.On() }
 
 // SetOffline turns offline mode on or off: while on, nothing but this
-// computer and the local network is contacted. The change is logged.
+// computer and the local network is contacted. The page logs the change: at
+// start, the case it belongs to isn't open yet.
 func (a *App) SetOffline(on bool) bool {
-	if offline.On() != on {
-		offline.Set(on)
-		a.step("offline mode", map[string]any{"on": on})
-	}
+	offline.Set(on)
 	return offline.On()
 }

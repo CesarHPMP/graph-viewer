@@ -18,7 +18,7 @@ type PTAXFound struct {
 
 // PTAX looks up the BCB dollar rate for each day (YYYY-MM-DD, Brasília time)
 // in an audited run folder, so the answer is kept as evidence.
-func (a *App) PTAX(days []string) (PTAXFound, error) {
+func (a *App) PTAX(caseID string, days []string) (PTAXFound, error) {
 	dir, err := a.NewRunDir("ptax")
 	if err != nil {
 		return PTAXFound{}, err
@@ -39,6 +39,6 @@ func (a *App) PTAX(days []string) (PTAXFound, error) {
 	if err = errors.Join(err, cerr); err != nil {
 		return PTAXFound{}, err // the failed run's log stays, as a record of the attempt
 	}
-	a.step("ptax lookup", map[string]any{"run_folder": dir, "days": len(days), "rates": len(rs), "audit_final_hash": h})
+	a.LogStep(caseID, "ptax lookup", map[string]any{"run_folder": dir, "days": len(days), "rates": len(rs), "audit_final_hash": h})
 	return PTAXFound{Rates: rs, RunDir: dir, LogHash: h}, nil
 }

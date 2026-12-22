@@ -21,7 +21,7 @@ type BridgeFound struct {
 
 // BridgeLookup asks the bridge explorers about each transaction (with its
 // chain when known), in an audited run folder.
-func (a *App) BridgeLookup(qs []bridge.Query, ots bool, tsaURL string) (BridgeFound, error) {
+func (a *App) BridgeLookup(caseID string, qs []bridge.Query, ots bool, tsaURL string) (BridgeFound, error) {
 	dir, err := a.NewRunDir("bridge")
 	if err != nil {
 		return BridgeFound{}, err
@@ -38,7 +38,7 @@ func (a *App) BridgeLookup(qs []bridge.Query, ots bool, tsaURL string) (BridgeFo
 	for _, r := range rs {
 		n += len(r.Hops)
 	}
-	a.step("bridge lookup", map[string]any{"run_folder": dir, "transactions": len(qs), "transfers": n, "audit_final_hash": h})
+	a.LogStep(caseID, "bridge lookup", map[string]any{"run_folder": dir, "transactions": len(qs), "transfers": n, "audit_final_hash": h})
 	out := make([]gradedResult, len(rs))
 	for i, r := range rs {
 		out[i] = gradedResult{r, make([]gradedHop, len(r.Hops))}

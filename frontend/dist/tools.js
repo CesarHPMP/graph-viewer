@@ -31,7 +31,7 @@ $('oClose').onclick = (ev) => { ev.preventDefault(); $('dOsint').close(); };
 $('oRun').onclick = async (ev) => {
   ev.preventDefault();
   if (proc) { GV.app.StopCrawl(); return; }
-  const targets = osintTargets();
+  const cid = caseId(), targets = osintTargets();
   if (!targets.length) { toast('No Bitcoin, Ethereum or Tron addresses to look up'); return; }
   const v = (id) => $(id).value.trim();
   if ($('oRemember').checked) { store.set('ghToken', v('oGh')); store.set('caKey', v('oCa')); if (v('oEth')) store.set('ethKey', v('oEth')); if (v('oTron')) store.set('tronKey', v('oTron')); }
@@ -60,7 +60,7 @@ $('oRun').onclick = async (ev) => {
     const ts = stampSettings(); if (ts.ots && !offline) A.push('--ots'); if (ts.tsa && !offline) A.push('--tsa', ts.tsa);
     if (offline) log('Offline: only the tag library and the saved copy of the OFAC list are used.\n');
     const shown = A.map((a) => (/^__KEY\d*__$/.test(a) ? '***' : shq(a)));
-    step('osint started', { run_folder: dir, addresses: targets.length, args: shown });
+    step('osint started', { run_folder: dir, addresses: targets.length, args: shown }, cid);
     log('$ graph-viewer osint ' + shown.join(' ') + '\n\n');
     setRun(true); proc = true;
     crawlEnd = async (d) => {
@@ -69,6 +69,7 @@ $('oRun').onclick = async (ev) => {
       logTarget = 'cLog';
       if (!d.have) return;
       let text = ''; try { text = await GV.app.ReadTextFile(d.edges); } catch (e) { log(String(e)); return; }
+      if (!await readyFor(cid)) return;
       const n = applyOsint(R.parseCsv(text));
       step('osint loaded', {
         run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', results_file: d.edges,
@@ -220,11 +221,13 @@ function tagStatus(info) {
   const packRow = (p) => `<div>${esc(p.origin)} · ${esc(p.title)} · ${fmt(p.tags)} tags · <code>${esc(p.sha256.slice(0, 16))}</code></div>`;
   $('tPacks').innerHTML = info.packs.map(packRow).join('') + (info.errors || []).map((e) => `<div>⚠ ${esc(e)}</div>`).join('');
 }
+// True once this graph was checked; false if it failed or another tab opened meanwhile.
 async function tagCheckGraph() {
-  const vals = [];
+  const vals = [], cid = caseId();
   graph.forEachNode((k, a) => { if (chainOf(a.d.label)) vals.push(a.d.label); });
   let m = {};
-  try { m = await GV.app.LocalMatch(vals); } catch (e) { $('tMatch').textContent = String(e.message || e); return; }
+  try { m = await GV.app.LocalMatch(vals); } catch (e) { $('tMatch').textContent = String(e.message || e); return false; }
+  if (caseId() !== cid) return false;
   tagMatches = new Map(Object.entries(m.tags || {}));
   sanctions = { found: new Map(Object.entries(m.sanctions || {})), asOf: m.sanctions_as_of, sha256: m.sanctions_sha256 };
   const n = tagMatches.size;
@@ -240,12 +243,17 @@ async function tagCheckGraph() {
   match += !sanctions.asOf ? ' No sanctions list is saved yet: an OSINT run with OFAC on saves one.'
     : ` ${fmt(sanctions.found.size)} on the OFAC list saved ${sanctions.asOf.slice(0, 10)}${sdnOld()}.`;
   $('tMatch').textContent = match;
+  return true;
 }
 // The local checks run after every crawl or import: the tag library and the
 // saved sanctions list, matched on this computer, each match logged.
+const unchecked = new Set(); // cases left before their checks ended: checked when shown again
 async function localChecks() {
   if (!GV.native || viewOnly || !graph.order) return;
-  await tagCheckGraph();
+  const cid = caseId();
+  unchecked.add(cid);
+  if (!await tagCheckGraph()) return;
+  unchecked.delete(cid);
   applyChecks();
 }
 function tagMineList() {
@@ -277,17 +285,17 @@ function crossFolders(fs) {
   fs = fs || [];
   $('xFolders').innerHTML = fs.map((f, i) => `<div><code>${esc(f)}</code> <button class="btn sm" data-x="${i}">Remove</button></div>`).join('');
   $('xFolders').querySelectorAll('[data-x]').forEach((b) => {
-    b.onclick = async (ev) => { ev.preventDefault(); crossFolders(await GV.app.CrossCaseRemove(fs[b.dataset.x])); };
+    b.onclick = async (ev) => { ev.preventDefault(); crossFolders(await GV.app.CrossCaseRemove(caseId(), fs[b.dataset.x])); };
   });
   $('xLook').disabled = !fs.length;
 }
-$('xAdd').onclick = async (ev) => { ev.preventDefault(); try { crossFolders(await GV.app.CrossCaseAdd()); } catch (e) { toast(String(e.message || e)); } };
+$('xAdd').onclick = async (ev) => { ev.preventDefault(); try { crossFolders(await GV.app.CrossCaseAdd(caseId())); } catch (e) { toast(String(e.message || e)); } };
 $('xLook').onclick = async (ev) => {
   ev.preventDefault();
   const vals = [];
   graph.forEachNode((k, a) => { if (chainOf(a.d.label)) vals.push(a.d.label); });
   $('xResult').textContent = `Searching ${fmt($('xFolders').children.length)} folders…`;
-  const hits = Object.entries(await GV.app.CrossCaseLookup(vals, loadedFrom.folders, loadedFrom.hashes));
+  const hits = Object.entries(await GV.app.CrossCaseLookup(caseId(), vals, loadedFrom.folders, loadedFrom.hashes));
   $('xResult').innerHTML = !hits.length ? 'None of this graph\'s addresses are in those cases.'
     : hits.slice(0, 200).map(([v, hs]) => `<div><code>${esc(v)}</code> in ${hs.map((h) => esc(h.file)).join(', ')}</div>`).join('');
 };
@@ -298,7 +306,7 @@ $('tUpdate').onclick = async (ev) => {
   if (offline) { toast('Offline: go online to download the tag library'); return; }
   const b = ev.currentTarget; b.disabled = true; b.textContent = 'Downloading…';
   $('tLog').style.display = ''; $('tLog').textContent = 'Downloading GraphSense\'s public TagPacks from GitHub…\n';
-  try { tagStatus(await GV.app.TagsUpdate()); await localChecks(); b.textContent = 'Downloaded'; }
+  try { tagStatus(await GV.app.TagsUpdate(caseId())); await localChecks(); b.textContent = 'Downloaded'; }
   catch (e) { $('tLog').textContent += 'Failed: ' + (e.message || e) + '\n'; b.textContent = 'Download GraphSense\'s public tags'; }
   b.disabled = false;
 };
@@ -314,17 +322,17 @@ $('tOS').onclick = async (ev) => {
     return;
   }
   b.dataset.armed = ''; b.disabled = true; b.textContent = 'Downloading…';
-  try { tagStatus(await GV.app.TagsOpenSanctions()); await localChecks(); b.textContent = 'Downloaded'; $('tLog').textContent += 'Done.\n'; }
+  try { tagStatus(await GV.app.TagsOpenSanctions(caseId())); await localChecks(); b.textContent = 'Downloaded'; $('tLog').textContent += 'Done.\n'; }
   catch (e) { $('tLog').textContent += 'Failed: ' + (e.message || e) + '\n'; b.textContent = 'Download OpenSanctions crypto lists'; }
   b.disabled = false;
 };
 $('tImport').onclick = (ev) => { ev.preventDefault(); $('tFile').click(); };
 $('tFile').onchange = async () => {
-  const files = [...$('tFile').files]; $('tFile').value = '';
+  const cid = caseId(), files = [...$('tFile').files]; $('tFile').value = '';
   $('tLog').style.display = ''; $('tLog').textContent = '';
   for (const f of files) {
     try {
-      const p = await GV.app.TagsImport(f.name, await f.text());
+      const p = await GV.app.TagsImport(cid, f.name, await f.text());
       $('tLog').textContent += `Imported ${f.name}: ${fmt(p.tags)} tags from "${p.title}" by ${p.creator || 'unknown'} (SHA-256 ${p.sha256})\n`;
     }
     catch (e) { $('tLog').textContent += `${f.name}: ${e.message || e}\n`; }
@@ -415,12 +423,12 @@ $('tSave').onclick = async (ev) => {
   if (!rows.length) { toast('Tick at least one entity'); return; }
   store.set('examiner', v('tCreator'));
   try {
-    const w = await GV.app.TagsWrite({ title: v('tTitle'), creator: v('tCreator'), source: v('tSource'), confidence: v('tConf'), category: v('tCat'), abuse: v('tAbuse'), description: '' },
+    const w = await GV.app.TagsWrite(caseId(), { title: v('tTitle'), creator: v('tCreator'), source: v('tSource'), confidence: v('tConf'), category: v('tCat'), abuse: v('tAbuse'), description: '' },
       rows.map((d) => ({ address: d.label, currency: tagCurrency(d.label), label: d.notes, category: v('tCat'), source: v('tSource'), context: '' })));
     $('tSaved').innerHTML = `Saved ${fmt(w.tags)} tags to <code>${esc(w.path)}</code> (SHA-256 <code>${esc(w.sha256)}</code>). <button class="btn sm" id="tCopy">Save a copy to share…</button>`;
     $('tCopy').onclick = async (e2) => {
       e2.preventDefault();
-      try { await downloads.save({ filename: w.path.split('/').pop(), data: w.content }); e2.target.textContent = 'Saved'; }
+      try { await downloads.save({ caseId: caseId(), filename: w.path.split('/').pop(), data: w.content }); e2.target.textContent = 'Saved'; }
       catch (e3) { e2.target.textContent = 'Not saved'; }
     };
     GV.app.TagsStatus().then(tagStatus).catch(() => {});
@@ -524,7 +532,8 @@ async function valueInBRL(edges) {
   if (!days.length) { toast('No dated USDT or USDC transaction on this path'); return; }
   if (offline) { toast('Offline: PTAX is an online service of the Banco Central'); return; }
   let r;
-  try { r = await GV.app.PTAX(days); } catch (e) { toast('PTAX lookup failed: ' + (e.message || e)); return; }
+  try { r = await GV.app.PTAX(caseId(), days); } catch (e) { toast('PTAX lookup failed: ' + (e.message || e)); return; }
+  if (!links.every((e) => graph.hasEdge(e))) return; // another tab was opened
   const rate = new Map(r.rates.map((x) => [x.day, x]));
   for (const e of links) {
     let brl = 0, missing = 0; const used = new Set();
@@ -696,22 +705,25 @@ async function recordSeizure(k, s) {
   const amount = R.parseNumber(s.amount, s.amount.includes(',')); // 1.500,00 and 1500.00 alike
   if (/^\d{1,3}\.\d{3}$/.test(s.amount.trim())) { toast('Ambiguous amount: write 1500 or 1,5'); return; }
   if (!s.asset || !(amount > 0) || !s.date) { toast('Give the asset, the amount and the date'); return; }
-  const d = graph.getNodeAttribute(k, 'd'), rec = { address: d.label, ...s, amount, asset: s.asset.trim().toUpperCase() };
+  const cid = caseId(), d = graph.getNodeAttribute(k, 'd'), rec = { address: d.label, ...s, amount, asset: s.asset.trim().toUpperCase() };
+  let watched = isWatched(d.label), watchNote = ' and the address is watched';
   const touched = s.txid && txEnds().get(normTx(s.txid)); // catches a mistyped transaction
   if (s.txid) rec.txid_in_graph = !touched ? 'not in the graph' : touched.has(d.label.toLowerCase()) ? 'touches this address' : 'in the graph, not touching this address';
   if (/^(USDT|USDC)$/.test(rec.asset) && !offline) {
     try {
-      const x = (await GV.app.PTAX([s.date])).rates[0];
+      const x = (await GV.app.PTAX(cid, [s.date])).rates[0];
       if (x) Object.assign(rec, { brl: (amount * x.sell).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }), ptax: `${x.sell.toFixed(4).replace('.', ',')} (boletim ${x.bulletin.slice(0, 19)})` });
     } catch (e) { toast('PTAX lookup failed; recorded without the BRL value'); }
   }
-  let watchNote = '';
-  if (!isWatched(d.label)) { try { watchLoaded(await GV.app.WatchAdd(caseId(), d.label, d.notes || 'apreensão')); } catch (e) { watchNote = `, but it can't be watched: ${e.message || e}`; } }
-  step('asset seized', { ...rec, watched: isWatched(d.label) });
-  const nd = JSON.parse(JSON.stringify(d));
+  if (!watched) { try { watchLoaded(await GV.app.WatchAdd(cid, d.label, d.notes || 'apreensão')); watched = true; } catch (e) { watchNote = `, but it can't be watched: ${e.message || e}`; } }
+  step('asset seized', { ...rec, watched }, cid);
+  toast('Seizure recorded' + watchNote);
+  if (!await readyFor(cid)) return;
+  const node = graph.findNode((n) => nodeLabel(n) === d.label); // reopening a tab renumbers its nodes
+  if (!node) return;
+  const nd = JSON.parse(JSON.stringify(graph.getNodeAttribute(node, 'd')));
   nd.props.push(['Seizure', `${rec.amount} ${rec.asset} on ${rec.date}${rec.brl ? ' (' + rec.brl + ')' : ''}, depositary ${rec.depositary || 'not given'}`]);
-  editNode(k, nd);
-  toast(watchNote ? 'Seizure recorded' + watchNote : 'Seizure recorded and the address is watched');
+  editNode(node, nd);
 }
 
 // Quesitos: the court's numbered questions, each with the examiner's own
@@ -804,12 +816,15 @@ function showOffline(on) {
 }
 async function initOffline() {
   if (!GV.native) return;
+  const wanted = store.get('offline', '') === '1';
+  if (wanted) fileSteps.push(['offline mode', { on: true }]); // logged once the last session is back, like view only
   let on = false; try { on = await GV.app.Offline(); } catch { return; }
-  if (!on && store.get('offline', '') === '1') on = await GV.app.SetOffline(true);
+  if (!on && wanted) on = await GV.app.SetOffline(true);
   showOffline(on);
   $('offBtn').onclick = async () => {
     const v = await GV.app.SetOffline(!offline);
     store.set('offline', v ? '1' : '');
+    step('offline mode', { on: v });
     showOffline(v);
     toast(v ? 'Offline: nothing leaves this computer except to your local network' : 'Online');
   };
@@ -841,7 +856,7 @@ $('rSign').onclick = async (ev) => {
   const ts = stampSettings();
   $('rSign').disabled = true; $('rOut').className = 'small'; $('rOut').textContent = 'Signing' + ((ts.ots || ts.tsa) && !offline ? ' and timestamping' : '') + '…';
   try {
-    const r = await GV.app.SignOffPackage({ reviewer: name, role: $('rRole').value.trim(), verdict, remarks }, ts.ots && !offline, offline ? '' : ts.tsa);
+    const r = await GV.app.SignOffPackage(caseId(), { reviewer: name, role: $('rRole').value.trim(), verdict, remarks }, ts.ots && !offline, offline ? '' : ts.tsa);
     $('rOut').className = 'small ' + (r.stamp_error ? 'bad' : 'good');
     $('rOut').textContent = `Signed. Reviewed package: ${r.path} (SHA-256 ${r.sha256.slice(0, 16)}…)`
       + (r.stamped ? ', timestamped' : '') + (r.stamp_error ? '. Timestamp failed: ' + r.stamp_error : '')
@@ -892,12 +907,12 @@ function amountInGraph(hash, sender) {
 async function followBridge(k) {
   if (blocked('crawl')) return;
   if (offline) { toast('Offline: bridge explorers are online services'); return; }
-  const txs = bridgeTxs(k);
+  const cid = caseId(), txs = bridgeTxs(k), from = graph.getNodeAttribute(k, 'd').label;
   const b = $('bridgeV'); if (b) { b.disabled = true; b.textContent = `Asking about ${txs.length} transaction${txs.length === 1 ? '' : 's'}…`; }
   const ts = stampSettings();
   let r;
-  try { r = await GV.app.BridgeLookup(txs, ts.ots, ts.tsa); } catch (e) { toast(String(e.message || e)); if (b) { b.disabled = false; b.textContent = 'Follow bridge'; } return; }
-  const from = graph.getNodeAttribute(k, 'd').label;
+  try { r = await GV.app.BridgeLookup(cid, txs, ts.ots, ts.tsa); } catch (e) { toast(String(e.message || e)); if (b) { b.disabled = false; b.textContent = 'Follow bridge'; } return; }
+  if (!await readyFor(cid)) return;
   const nodes = [], edges = [], ids = new Map();
   const node = (label, type, props) => {
     const key = label.toLowerCase();
@@ -944,7 +959,7 @@ async function followBridge(k) {
 // ---------- start ----------
 $('undo').disabled = true;
 setLayoutButton('');
-initCapabilities().then((opened) => { if (!opened) restore(); });
+initCapabilities().then(async (opened) => { if (!opened) await restore(); logFileSteps(); });
 
 // ---------- Banco Central lists of virtual-asset providers ----------
 // The examiner puts an exchange's CNPJ on its entity as a property; every
@@ -953,7 +968,7 @@ const cnpjOf = (n) => (n.props.find((p) => /^cnpj$/i.test(p[0])) || [])[1] || ''
 async function bcbLists(n) {
   if (offline) { toast('Offline: the BCB lists are an online service'); return; }
   const all = []; graph.forEachNode((k, a) => { if (cnpjOf(a.d)) all.push(cnpjOf(a.d)); });
-  const r = await GV.app.BCBLists(all);
+  const r = await GV.app.BCBLists(caseId(), all);
   const mine = r.results && r.results[r.roots[cnpjOf(n)]];
   toast(r.inconclusive ? 'BCB lists: inconclusive (' + r.error + ')'
     : !mine ? 'BCB lists: that CNPJ is not 8 or 14 digits'

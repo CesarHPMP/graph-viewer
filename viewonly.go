@@ -67,9 +67,6 @@ func parseLaunchArgs(args []string) (viewOnly bool, file string, err error) {
 // StartupOptions tells the page how it was launched, reading the file given
 // on the command line, if any, into caseID, the page's first case.
 func (a *App) StartupOptions(caseID string) StartupOptions {
-	a.cmu.Lock()
-	a.active = caseID
-	a.cmu.Unlock()
 	pkg := a.opened
 	if pkg == nil && a.startFile != "" && strings.HasSuffix(strings.ToLower(a.startFile), ".zip") {
 		if p, _ := filepath.Abs(a.startFile); casepkg.IsPackage(p) {
@@ -78,10 +75,10 @@ func (a *App) StartupOptions(caseID string) StartupOptions {
 			h, _ := os.UserHomeDir()
 			op, err := casepkg.Open(a.ctx, p, filepath.Join(h, ".graph-viewer", "opened-cases"), false)
 			if err != nil {
-				a.step("file not opened", map[string]any{"path": p, "error": err.Error()})
+				a.LogStep(caseID, "file not opened", map[string]any{"path": p, "error": err.Error()})
 				return StartupOptions{ViewOnly: true, Error: err.Error()}
 			}
-			a.step("case package opened", map[string]any{"path": p, "sha256": op.SHA256, "unpacked_to": op.Dir, "verified": op.OK, "problems": op.Problems, "package_log": op.Package.Head})
+			a.LogStep(caseID, "case package opened", map[string]any{"path": p, "sha256": op.SHA256, "unpacked_to": op.Dir, "verified": op.OK, "problems": op.Problems, "package_log": op.Package.Head})
 			pkg = &op
 			a.opened = pkg
 			a.startFile = op.Graph
@@ -93,7 +90,7 @@ func (a *App) StartupOptions(caseID string) StartupOptions {
 		if pkg != nil {
 			reason = "opened a case package"
 		}
-		a.step("view only", map[string]any{"on": true, "locked": true, "reason": reason})
+		a.LogStep(caseID, "view only", map[string]any{"on": true, "locked": true, "reason": reason})
 	}
 	if a.startFile == "" {
 		return o
@@ -102,11 +99,11 @@ func (a *App) StartupOptions(caseID string) StartupOptions {
 	data, err := os.ReadFile(p)
 	if err != nil {
 		o.Error = err.Error()
-		a.step("file not opened", map[string]any{"path": p, "error": err.Error()})
+		a.LogStep(caseID, "file not opened", map[string]any{"path": p, "error": err.Error()})
 		return o
 	}
 	sum, n, _ := audit.HashFile(p)
 	o.File = &StartupFile{Name: filepath.Base(p), Path: p, SHA256: sum, Bytes: n, Data: base64.StdEncoding.EncodeToString(data)}
-	a.step("file opened", map[string]any{"name": o.File.Name, "path": p, "sha256": sum, "bytes": n, "from": "command line"})
+	a.LogStep(caseID, "file opened", map[string]any{"name": o.File.Name, "path": p, "sha256": sum, "bytes": n, "from": "command line"})
 	return o
 }

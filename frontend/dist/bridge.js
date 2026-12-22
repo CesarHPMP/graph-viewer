@@ -21,9 +21,9 @@ window.GV = (() => {
     toB64,
     app: new Proxy({}, { get: (_, name) => call(name) }),
     on(event, fn) { const r = rt(); if (r) r.EventsOn(event, fn); },
-    // Save dialog; rejects when the user cancels.
-    async save({ filename, data }) {
-      const path = await call('SaveFile')(filename, await toB64(data));
+    // Save dialog, logged to the case given; rejects when the user cancels.
+    async save({ caseId, filename, data }) {
+      const path = await call('SaveFile')(caseId, filename, await toB64(data));
       if (!path) throw new Error('Cancelled');
       return path;
     },

@@ -21,7 +21,6 @@ func TestCaseLogsPerCaseAndChained(t *testing.T) {
 	defer a.closeCaseLogs() // Windows can't remove a folder with a file still open
 	a.LogStep("caseA", "add entity", map[string]any{"value": "only-in-A"})
 	a.LogStep("caseB", "add entity", map[string]any{"value": "only-in-B"})
-	a.step("export", map[string]any{"path": "x"}) // the app's own step: the case of the latest step
 	res, err := a.MakePackage(PackageRequest{Case: "caseA", Name: "A", Graph: "{}"})
 	if err != nil {
 		t.Fatal(err)
@@ -31,9 +30,6 @@ func TestCaseLogsPerCaseAndChained(t *testing.T) {
 	}
 	if op, err := casepkg.Open(context.Background(), res.Path, t.TempDir(), false); err != nil || !op.OK {
 		t.Errorf("the package does not verify: %v %v", err, op.Problems)
-	}
-	if b := segmentText(t, "caseB"); !strings.Contains(b, `"export"`) || strings.Contains(b, "only-in-A") {
-		t.Error("the app's own step went to the wrong case")
 	}
 	// The app dies: no closing entry. The next session records that and links on.
 	last := audit.Segments(caseDir("caseA"))[0]

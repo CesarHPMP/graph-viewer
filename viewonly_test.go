@@ -29,11 +29,11 @@ func TestViewOnlyBackend(t *testing.T) {
 	a := &App{viewOnly: true}
 	p := filepath.Join(t.TempDir(), "x.txt")
 	_, e1 := a.WatchAdd("c1", "0xabc", "")
-	_, e2 := a.CrossCaseRemove("x")
-	_, e3 := a.TagsImport("x", "")
+	_, e2 := a.CrossCaseRemove("c1", "x")
+	_, e3 := a.TagsImport("c1", "x", "")
 	_, e4 := a.MakePackage(PackageRequest{})
 	_, e5 := a.StampLog("x", true, "")
-	_, e6 := a.TagsWrite(tags.Header{}, nil)
+	_, e6 := a.TagsWrite("c1", tags.Header{}, nil)
 	for i, err := range []error{a.WriteTextFile(p, "x"), a.StartCrawl("eth", nil, ""), a.WatchNotify(watch.Notify{}), e1, e2, e3, e4, e5, e6} {
 		if err == nil {
 			t.Errorf("call %d went through in view-only", i)

@@ -12,6 +12,17 @@
   };
 
   async function run() {
+    // Offline remembered from the last session is logged at start, before any
+    // other step: the page is loaded again to see one.
+    if (!sessionStorage.getItem('reloaded')) {
+      sessionStorage.setItem('reloaded', '1'); store.set('offline', '1'); location.reload();
+      return new Promise(() => {});
+    }
+    const offlineSteps = async () => ((await GV.app.CaseSteps(caseId(), ['offline mode'])) || []).map((e) => e.data.on).slice(-2).join();
+    const atStart = await offlineSteps();
+    $('offBtn').click(); await wait(300);
+    check('remembered offline logged at start', /true$/.test(atStart) && (await offlineSteps()) === 'true,false', `${atStart} then ${await offlineSteps()}`);
+
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
     $('newGraph').click(); await wait(200);
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
@@ -130,6 +141,72 @@
     setViewOnly(false);
     fileSteps.push(['file opened', { name: 'broken.csv' }]); fail(new Error('selftest: import failed'));
     check('a failed import leaves no file step waiting', !fileSteps.length);
+
+    // A slow step belongs to the case it started in, even if another tab is
+    // opened before it ends: its results, its log entry and its package.
+    const App = window.go.main.App, real = { ...App };
+    const open = async (n) => { csv(`from,to\n${A(n)},${A('9')}\n`, n + '.csv'); await wait(300); return caseId(); };
+    const go = async (id) => { switchTab(tabs.findIndex((t) => t.id === id)); await wait(500); };
+    // Runs start() in a new tab, opens another before the stubbed call answers.
+    const slow = async (name, answer, start) => {
+      let args, reply;
+      App[name] = (...a) => { args = a; return new Promise((r) => { reply = () => r(answer); }); };
+      const from = await open('a'); start(); await wait(300);
+      const to = await open('b'); if (reply) reply(); await wait(500);
+      App[name] = real[name];
+      return { args: args || [], from, to };
+    };
+    const kinds = async (id, k) => ((await GV.app.CaseSteps(id, [k])) || []).length;
+    const hop = { direction: 'out', from: A('a'), to: A('c'), src_tx: 's', dst_tx: 'd', src_chain: 'x', dst_chain: 'y', bridge: 'T', amount: '1', token: 'E' };
+    let s = await slow('BridgeLookup', { results: [{ hops: [hop] }], run_dir: '/r' }, () => followBridge(key(A('a'))));
+    check('results wait for their tab', caseId() === s.to && !key(A('c')) && /results waiting/.test($('tabs').textContent), $('tabs').textContent);
+    await go(s.from);
+    check('bridge results go to the case that asked', s.args[0] === s.from && !!key(A('c')) && !/results waiting/.test($('tabs').textContent), s.args[0]);
+    s = await slow('PTAX', { rates: [] }, () => recordSeizure(key(A('a')), { asset: 'USDT', amount: '5', date: '2024-01-02' }));
+    check('seizure stays in its case', (await kinds(s.from, 'asset seized')) === 1 && (await kinds(s.to, 'asset seized')) === 0);
+    await go(s.from);
+    check('seizure is noted on its entity', graph.getNodeAttribute(key(A('a')), 'd').props.some((p) => p[0] === 'Seizure'));
+    await GV.app.WatchRemove(s.from, A('a'));
+    let reply;
+    App.PTAX = () => new Promise((r) => { reply = () => r({ rates: [] }); });
+    s.from = await open('a'); recordSeizure(key(A('a')), { asset: 'USDT', amount: '5', date: '2024-01-02' }); await wait(100);
+    closeTab(tabIdx); reply(); await wait(500);
+    App.PTAX = real.PTAX;
+    check('seizure logged though its tab was closed', (await kinds(s.from, 'asset seized')) === 1);
+    await GV.app.WatchRemove(s.from, A('a'));
+    // Local checks cut short by another tab run when their own is shown again.
+    const waiting = [];
+    App.LocalMatch = (vals) => new Promise((r) => waiting.push(() => r({ tags: vals.includes(A('a')) ? { [A('9')]: [{ label: 'T', category: 'x' }] } : {}, sanctions: {} })));
+    const answerAll = async () => { waiting.splice(0).forEach((f) => f()); await wait(300); };
+    s = { from: await open('a'), to: await open('b') }; await answerAll();
+    const leaked = await kinds(s.to, 'tags applied');
+    switchTab(tabs.findIndex((t) => t.id === s.from)); await wait(100); await answerAll();
+    App.LocalMatch = real.LocalMatch;
+    check('tag checks stay in their case', !leaked && (await kinds(s.from, 'tags applied')) === 1, leaked);
+    let pkg;
+    App.MakePackage = (r) => { pkg = r; return Promise.reject(new Error('selftest')); };
+    s = await slow('MakeReport', { path: '/r', sha256: 'x' }, async () => { $('exportBtn').click(); await wait(200); $('fiGo').click(); });
+    App.MakePackage = real.MakePackage;
+    check('finish case packages the case it was clicked in', pkg && pkg.case === s.from && pkg.graph.includes(A('a')) && !pkg.graph.includes(A('b'))
+      && (await kinds(s.from, 'case finished')) === 1 && (await kinds(s.to, 'case finished')) === 0, pkg && pkg.case);
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    // A crawl that ends while another tab is open is added to its own case.
+    App.StartCrawl = () => Promise.resolve();
+    App.ReadTextFile = (f) => Promise.resolve(f === 'e' ? `from,to\n${A('a')},${A('d')}\n` : '');
+    s.from = await open('a');
+    openCrawler('btc', '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'); $('cAdd').checked = true; runCrawler(); await wait(300);
+    s.to = await open('b'); crawlEnd({ have: true, edges: 'e', nodes: 'n' }); await wait(500);
+    check('a crawl leaves the open tab alone', caseId() === s.to && !key(A('d')));
+    await go(s.from);
+    check('crawl loads into the case it started in', !!key(A('d')) && !!key(A('d')) && (await kinds(s.from, 'crawl loaded')) === 1 && (await kinds(s.to, 'crawl loaded')) === 0);
+    // One that opens a new tab waits for the dialog in use, and what is typed there stays.
+    openCrawler('btc', '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'); $('cAdd').checked = false; runCrawler(); await wait(300); $('dCrawl').close();
+    $('exportBtn').click(); await wait(300); $('qF').answer.value = 'typed';
+    crawlEnd({ have: true, edges: 'e', nodes: 'n' }); await wait(500);
+    check('a crawl waits for the dialog in use', caseId() === s.from && $('dExport').open && $('qF').answer.value === 'typed');
+    $('dExport').close(); await wait(500);
+    check('the crawl is loaded once the dialog closes', caseId() !== s.from && !!key(A('d')));
+    Object.assign(App, real);
 
     // Every route: only links in time order towards B (X is reached after its
     // link to B; N's bypass is too late, so M is a chokepoint only in time);

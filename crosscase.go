@@ -40,9 +40,9 @@ func loadCrossCase() crossCase {
 // saveCrossCase logs a folder change by the folder count only: the path, or
 // a hash of it that could be guessed, would tell this case's readers which
 // other cases exist.
-func (a *App) saveCrossCase(s crossCase, step string) ([]string, error) {
+func (a *App) saveCrossCase(caseID string, s crossCase, step string) ([]string, error) {
 	b, _ := json.MarshalIndent(s, "", "  ")
-	a.step(step, map[string]any{"folders": len(s.Folders)})
+	a.LogStep(caseID, step, map[string]any{"folders": len(s.Folders)})
 	return s.Folders, os.WriteFile(crossCasePath(), b, 0o600)
 }
 
@@ -50,7 +50,7 @@ func (a *App) saveCrossCase(s crossCase, step string) ([]string, error) {
 func (a *App) CrossCaseFolders() []string { return loadCrossCase().Folders }
 
 // CrossCaseAdd asks for a case folder and adds it to the index.
-func (a *App) CrossCaseAdd() ([]string, error) {
+func (a *App) CrossCaseAdd(caseID string) ([]string, error) {
 	if err := a.writable(); err != nil {
 		return nil, err
 	}
@@ -60,17 +60,17 @@ func (a *App) CrossCaseAdd() ([]string, error) {
 		return s.Folders, err
 	}
 	s.Folders = append(s.Folders, dir)
-	return a.saveCrossCase(s, "cross-case folder added")
+	return a.saveCrossCase(caseID, s, "cross-case folder added")
 }
 
 // CrossCaseRemove takes a case folder out of the index.
-func (a *App) CrossCaseRemove(dir string) ([]string, error) {
+func (a *App) CrossCaseRemove(caseID, dir string) ([]string, error) {
 	if err := a.writable(); err != nil {
 		return nil, err
 	}
 	s := loadCrossCase()
 	s.Folders = slices.DeleteFunc(s.Folders, func(f string) bool { return f == dir })
-	return a.saveCrossCase(s, "cross-case folder removed")
+	return a.saveCrossCase(caseID, s, "cross-case folder removed")
 }
 
 // CrossCaseHit is one nodes CSV that lists an address.
@@ -83,7 +83,7 @@ type CrossCaseHit struct {
 // indexed folder lists as other than a hub, the files that list it. Files
 // this graph came from (under skipDirs or the case logs' folder, or with a
 // SHA-256 in skipHashes) are this case, not another, so they are skipped.
-func (a *App) CrossCaseLookup(addrs, skipDirs, skipHashes []string) map[string][]CrossCaseHit {
+func (a *App) CrossCaseLookup(caseID string, addrs, skipDirs, skipHashes []string) map[string][]CrossCaseHit {
 	skipDirs = append(skipDirs, caseDir(""))
 	under := func(p string) bool {
 		for _, d := range skipDirs {
@@ -122,7 +122,7 @@ func (a *App) CrossCaseLookup(addrs, skipDirs, skipHashes []string) map[string][
 		})
 	}
 	found := slices.Sorted(maps.Keys(out))
-	a.step("cross-case lookup", map[string]any{"addresses": len(addrs), "folders": len(folders), "found": found})
+	a.LogStep(caseID, "cross-case lookup", map[string]any{"addresses": len(addrs), "folders": len(folders), "found": found})
 	return out
 }
 

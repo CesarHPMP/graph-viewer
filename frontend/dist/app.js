@@ -208,7 +208,8 @@ function setViewOnly(on, locked, later) {
 }
 let restoring = ''; // the case-log kind while a saved graph is put back
 // Each step goes to the log of the case it belongs to: one tab is one case.
-function step(kind, data) { if (GV.native) GV.app.LogStep(caseId(), kind, data || {}).catch(() => {}); }
+// A step logged after an await names the case it started in: another tab may be open by then.
+function step(kind, data, id = caseId()) { if (GV.native) GV.app.LogStep(id, kind, data || {}).catch(() => {}); }
 // Steps about files read for an import wait for it, so they go to the case the files load into.
 let fileSteps = [];
 const logFileSteps = () => fileSteps.splice(0).forEach(([k, d]) => step(k, d));
@@ -297,7 +298,7 @@ function merge(g, label, mode) {
     entities_read: g.nodes.length, links_read: (g.edges || []).length, labels_applied: nl || 0,
     entities_now: graph.order, links_now: graph.size,
   });
-  if (!restoring) localChecks();
+  if (!restoring || unchecked.has(caseId())) localChecks();
   hasSavedLayout = false;
   graph.forEachNode((k, a) => { if (a.mx !== undefined) hasSavedLayout = true; });
   if (replace) {
@@ -1575,7 +1576,7 @@ function renderPath(nodes, edges, how) {
   $('closeD').onclick = clearPath; $('pClear').onclick = clearPath;
   if ($('pAll')) $('pAll').onclick = () => showRoutes(nodes[0], nodes[nodes.length - 1]); // where the money starts, either way
   if ($('pShape')) $('pShape').onclick = () => { $('pShapeBox').hidden = !$('pShapeBox').hidden; };
-  if ($('pBRL')) $('pBRL').onclick = async () => { $('pBRL').disabled = true; await valueInBRL(edges); renderPath(nodes, edges, how); };
+  if ($('pBRL')) $('pBRL').onclick = async () => { $('pBRL').disabled = true; await valueInBRL(edges); if (edges.every(([e]) => !e || graph.hasEdge(e))) renderPath(nodes, edges, how); };
   $('pSaveF').onsubmit = (ev) => { ev.preventDefault(); saveTrace($('pName').value.trim(), nodes, edges, how); };
   $('pCopy').onclick = async (ev) => {
     const lines = nodes.map((k, i) => {
@@ -2364,6 +2365,7 @@ function lightPng() {
 let downloads = null;
 $('exportBtn').onclick = () => {
   if (!graph || !graph.order) { toast('Nothing to export yet'); return; }
+  const cid = caseId();
   const png = '<div class="exp"><div><b>Image of this view (.png)</b>'
     + '<p class="small">Exactly what is on screen now, with the selection, path and filters, for a report.</p></div>'
     + `<div class="row nw">${downloads ? '<button class="btn sm pri" id="pngDl">Download</button>' : ''}`
@@ -2376,19 +2378,19 @@ $('exportBtn').onclick = () => {
   const get = (k) => {
     if (!$('expMask').checked) return text(k);
     const original = text(k), masked = withMaskedIds(() => text(k));
-    sha256Hex(original).then((h) => step('masked export', { what: EXPORTS[k][0], unmasked_sha256: h, note: 'CPF/CNPJ mascarados nos campos de identificação; texto livre e anexos não revisados' }));
+    sha256Hex(original).then((h) => step('masked export', { what: EXPORTS[k][0], unmasked_sha256: h, note: 'CPF/CNPJ mascarados nos campos de identificação; texto livre e anexos não revisados' }, cid));
     return masked;
   };
   $('expList').querySelectorAll('[data-dl]').forEach((b) => (b.onclick = async () => {
     const base = (meta.label || 'graph').replace(/\(sample\)/g, '').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'graph';
-    try { await downloads.save({ filename: base + '_' + EXPORTS[b.dataset.dl][0], data: get(b.dataset.dl) }); b.textContent = 'Saved'; } catch (e) { b.textContent = 'Not saved'; }
+    try { await downloads.save({ caseId: cid, filename: base + '_' + EXPORTS[b.dataset.dl][0], data: get(b.dataset.dl) }); b.textContent = 'Saved'; } catch (e) { b.textContent = 'Not saved'; }
   }));
   $('expList').querySelectorAll('[data-cp]').forEach((b) => (b.onclick = async () => {
     try {
       const t = get(b.dataset.cp);
       await navigator.clipboard.writeText(t);
       b.textContent = 'Copied';
-      step('copied to clipboard', { what: EXPORTS[b.dataset.cp][0], bytes: new TextEncoder().encode(t).length, sha256: await sha256Hex(t) });
+      step('copied to clipboard', { what: EXPORTS[b.dataset.cp][0], bytes: new TextEncoder().encode(t).length, sha256: await sha256Hex(t) }, cid);
     } catch { b.textContent = 'Copy blocked'; }
   }));
   const base = () => (meta.label || 'graph').replace(/\(sample\)/g, '').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'graph';
@@ -2396,7 +2398,7 @@ $('exportBtn').onclick = () => {
     const b = ev.currentTarget;
     // The UTC time in the name tells views apart; the saved file's SHA-256 goes into the case log.
     const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-') + 'Z';
-    try { await downloads.save({ filename: base() + '_' + stamp + '.png', data: await snapshotPng() }); b.textContent = 'Saved'; }
+    try { await downloads.save({ caseId: cid, filename: base() + '_' + stamp + '.png', data: await snapshotPng() }); b.textContent = 'Saved'; }
     catch (e) { b.textContent = 'Not saved'; }
   };
   $('pngCp').onclick = async (ev) => {
@@ -2405,7 +2407,7 @@ $('exportBtn').onclick = () => {
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]); b.textContent = 'Copied';
       const data = await (await png).arrayBuffer();
-      step('copied to clipboard', { what: 'image of the view (.png)', bytes: data.byteLength, sha256: await sha256Hex(data) });
+      step('copied to clipboard', { what: 'image of the view (.png)', bytes: data.byteLength, sha256: await sha256Hex(data) }, cid);
     }
     catch { b.textContent = 'Copy blocked'; }
   };
@@ -2504,6 +2506,20 @@ function switchTab(i) {
   leaveTab(); tabIdx = i;
   showTab(tabs[i], 'tab switched'); scheduleSave();
 }
+// Resolves when a slow step's results can go into the graph: once the tab of
+// the case it started in is open, with no file loading and no dialog in use.
+// False if that tab was closed.
+const resultsWaiting = new Set(); // their cases, marked on the tabs
+async function readyFor(id) {
+  if (caseId() !== id) toast('Finished in another tab: the results are added when you open it');
+  resultsWaiting.add(id); renderTabs();
+  while (caseId() !== id || $('busy').classList.contains('on') || document.querySelector('dialog[open]:not(#dOsint)')) {
+    if (!tabs.some((t) => t.id === id)) { toast('Its tab was closed, so this was not added to the graph. It is in the case log and the runs folder.'); break; }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  resultsWaiting.delete(id); renderTabs();
+  return caseId() === id;
+}
 function closeTab(i) {
   idbSet(undefined, 'tab:' + tabs[i].id).catch(() => {});
   delete runs[tabs[i].id]; store.set('runs', JSON.stringify(runs)); // its log stays on disk
@@ -2515,12 +2531,13 @@ function closeTab(i) {
 }
 function renderTabs() {
   $('tabs').innerHTML = tabs.map((t, i) => {
-    const label = (i === tabIdx ? meta.label : t.label) || 'New graph';
-    return `<span class="tab${i === tabIdx ? ' on' : ''}"><button class="btn sm${i === tabIdx ? ' pri' : ''}" data-tab="${i}" title="${esc(label)}">${esc(label.slice(0, 24))}</button><button class="btn sm" data-close="${i}" title="Close this tab">×</button></span>`;
+    const label = (resultsWaiting.has(t.id) ? '● results waiting: ' : '') + ((i === tabIdx ? meta.label : t.label) || 'New graph');
+    return `<span class="tab${i === tabIdx ? ' on' : ''}"><button class="btn sm${i === tabIdx ? ' pri' : ''}" data-tab="${i}" title="${esc(label)}">${esc(label.slice(0, 32))}</button><button class="btn sm" data-close="${i}" title="Close this tab">×</button></span>`;
   }).join('');
 }
 $('tabs').onclick = (ev) => {
   const b = ev.target.closest('button'); if (!b) return;
+  if ($('busy').classList.contains('on')) { toast('Wait for the file to finish loading'); return; } // it loads into the open tab
   if (b.dataset.tab) switchTab(+b.dataset.tab);
   else if (b.dataset.close && b.dataset.armed) closeTab(+b.dataset.close);
   else if (b.dataset.close) { b.dataset.armed = '1'; b.textContent = 'Close?'; setTimeout(() => { b.dataset.armed = ''; b.textContent = '×'; }, 3000); }
@@ -2661,6 +2678,7 @@ if (GV.native) {
   });
 }
 async function runCrawler() {
+  const cid = caseId();
   const chain = $('cChain').value;
   const resume = $('cResume').checked && lastRun()?.chain === chain;
   const seed = $('cSeed').value.trim();
@@ -2699,7 +2717,7 @@ async function runCrawler() {
     const args = crawlArgs(dir);
     // Each link remembers its chain; Follow bridge uses it.
     const network = chain === 'eth' ? $('cNet').value : chain === 'tron' ? 'tron' : 'bitcoin';
-    step('crawl started', { chain, run_folder: dir, args: args.map((a) => (a === '__KEY__' ? '***' : a)) });
+    step('crawl started', { chain, run_folder: dir, args: args.map((a) => (a === '__KEY__' ? '***' : a)) }, cid);
     log('$ graph-viewer ' + chain + ' ' + args.map((a) => (a === '__KEY__' ? '***' : shq(a))).join(' ') + '\n\n');
     setRun(true); proc = true;
     crawlEnd = async (d) => {
@@ -2716,11 +2734,13 @@ async function runCrawler() {
       run.count = files[1] ? files[1].rows.length - 1 : 0;
       const g = R.readCsvs(files);
       if (!g.nodes.length) { log('The crawl found no transactions in the time window.\n'); return; }
+      const add = $('cAdd').checked;
+      $('dCrawl').close();
+      if (!await readyFor(cid)) return;
       loadedFrom.folders.push(dir);
       fileSteps.push(['crawl loaded', { chain, run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', stopped: !!d.stopped }]);
-      merge(g, chain.toUpperCase() + ' crawl', $('cAdd').checked && graph && graph.order ? 'add' : 'replace');
+      merge(g, chain.toUpperCase() + ' crawl', add && graph && graph.order ? 'add' : 'replace');
       runs[caseId()] = run; store.set('runs', JSON.stringify(runs));
-      $('dCrawl').close();
     };
     await GV.app.StartCrawl(chain, args, key);
   } catch (e) { log('\n' + (e.message || e) + '\n'); setRun(false); proc = null; crawlEnd = null; }
@@ -2740,10 +2760,11 @@ function stampSettings() {
 }
 
 async function showCaseLog() {
+  const cid = caseId();
   const box = document.createElement('div'); box.className = 'audit';
   $('expList').prepend(box);
   const run = lastRun();
-  let info; try { info = await GV.app.CaseLog(caseId()); } catch (e) { box.textContent = 'Case log unavailable: ' + (e.message || e); return; }
+  let info; try { info = await GV.app.CaseLog(cid); } catch (e) { box.textContent = 'Case log unavailable: ' + (e.message || e); return; }
   const ts = stampSettings();
   const row = (title, sub, path, hash, id) => `<div class="exp"><div style="min-width:0;flex:1"><b>${title}</b><p class="small">${sub}</p>
       <p class="small hash" title="Final hash: write it in your case notes; it pins the log as it is now">${esc(hash)}</p>
@@ -2805,7 +2826,7 @@ async function showCaseLog() {
         : `Intact: ${fmt(r.entries)} entries, ${fmt(r.evidence_checked)} kept responses and ${fmt(r.files_checked)} files re-hashed.`
           + ` Final hash ${r.head.slice(0, 16)}…`;
       say(id, bad ? 'bad' : 'good', result + (tss ? ' Timestamps: ' + tss : ' No timestamps yet.'));
-      step('audit log verified', { path, ok: !bad, entries: r.entries, final_hash: r.head, timestamps: (r.timestamps || []).length });
+      step('audit log verified', { path, ok: !bad, entries: r.entries, final_hash: r.head, timestamps: (r.timestamps || []).length }, cid);
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
   const stamp = async (path, id) => {
@@ -2821,7 +2842,7 @@ async function showCaseLog() {
       if (r.tsr_file) parts.push(`RFC 3161 timestamp ${r.tsr_time} from ${r.tsa}`);
       if (r.tsa_error) parts.push('RFC 3161 failed: ' + r.tsa_error);
       say(id, r.ots_error || r.tsa_error ? 'bad' : 'good', `Entry ${r.seq} (${r.hash.slice(0, 16)}…) timestamped. ` + parts.join(' · '));
-      step('timestamp requested', { path, entry: r.seq, hash: r.hash, ots: r.ots_file || '', tsa: s.tsa, tsa_time: r.tsr_time || '' });
+      step('timestamp requested', { path, entry: r.seq, hash: r.hash, ots: r.ots_file || '', tsa: s.tsa, tsa_time: r.tsr_time || '' }, cid);
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
   const report = async (path, id) => {
@@ -2830,18 +2851,18 @@ async function showCaseLog() {
     try {
       const r = await GV.app.MakeReport(path, { Number: s.caseNo, Examiner: s.examiner, Org: s.org, Notes: '' }, !offline);
       say(id, r.ok ? 'good' : 'bad', `Report written: ${r.path} (SHA-256 ${r.sha256.slice(0, 16)}…)` + (r.ok ? '' : ` — the log has ${r.problems} problem(s), listed in the report`));
-      step('report written', { path: r.path, sha256: r.sha256, log: path });
+      step('report written', { path: r.path, sha256: r.sha256, log: path }, cid);
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
-  const pack = async (id) => {
+  // The graph and its picture as they are at the click, before anything is awaited.
+  const view = () => ({ name: meta.label, graph: JSON.stringify(compactJson()), image: (async () => GV.toB64(await snapshotPng()))().catch(() => '') });
+  const pack = async (id, v) => {
     save(); const s = stampSettings();
     say(id, '', 'Packaging' + (s.ots || s.tsa ? ' and timestamping' : '') + '…');
     try {
-      let image = '';
-      try { image = await GV.toB64(await snapshotPng()); } catch {}
       const r = await GV.app.MakePackage({
-        name: s.caseNo || (meta.label || 'case'), graph: JSON.stringify(compactJson()), image, examiner: s.examiner,
-        ots: s.ots && !offline, tsa: offline ? '' : s.tsa, case: caseId(),
+        name: s.caseNo || v.name || 'case', graph: v.graph, image: await v.image, examiner: s.examiner,
+        ots: s.ots && !offline, tsa: offline ? '' : s.tsa, case: cid,
       });
       let msg = `Written: ${r.path} · ${fmt(r.files)} files, ${r.folders.length} run folder(s) · SHA-256 ${r.sha256.slice(0, 16)}…`;
       if (r.stamped) msg += ' · timestamped';
@@ -2851,12 +2872,12 @@ async function showCaseLog() {
       $('pkShow').hidden = false; $('pkShow').onclick = () => GV.app.ShowInFolder(r.path);
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
-  $('pkMake').onclick = async () => { $('pkMake').disabled = true; await pack('pk'); $('pkMake').disabled = false; };
+  $('pkMake').onclick = async () => { $('pkMake').disabled = true; await pack('pk', view()); $('pkMake').disabled = false; };
   // The package's own log is timestamped and lists the SHA-256 of every file
   // in it, the report and the case log included, so one timestamp covers all.
   // A log with problems stops after the report; a second click packages it anyway.
   $('fiGo').onclick = async () => {
-    const b = $('fiGo'), anyway = b.dataset.armed;
+    const b = $('fiGo'), anyway = b.dataset.armed, v = view();
     save(); const s = stampSettings();
     b.disabled = true; b.dataset.armed = ''; say('fi', '', 'Writing the report…');
     try {
@@ -2866,8 +2887,8 @@ async function showCaseLog() {
         b.dataset.armed = '1';
       } else {
         step('case finished', { report: r.path, report_sha256: r.sha256, log_problems: r.problems || 0,
-          timestamps: offline ? [] : [s.ots && 'OpenTimestamps', s.tsa].filter(Boolean) });
-        await pack('fi');
+          timestamps: offline ? [] : [s.ots && 'OpenTimestamps', s.tsa].filter(Boolean) }, cid);
+        await pack('fi', v);
       }
     } catch (e) { say('fi', 'bad', String(e.message || e)); }
     b.disabled = false;
@@ -2883,7 +2904,7 @@ async function showCaseLog() {
 }
 
 $('viewBtn').onclick = () => setViewOnly(!viewOnly);
-// Remembered: logged with the first graph shown, since restored tabs replace the first one.
+// Remembered: logged once the last session is back, since restored tabs replace the first one.
 if (store.get('viewOnly', '') === '1') setViewOnly(true, false, true);
 
 // Launched with --view-only and/or a file: lock, then open the file. The app

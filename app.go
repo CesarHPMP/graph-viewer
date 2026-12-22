@@ -37,7 +37,6 @@ type App struct {
 
 	cmu     sync.Mutex
 	clogs   map[string]*audit.Log // each case's segment for this session, started on first use
-	active  string                // the case of the page's latest step
 	session string                // this session's start, naming its segments
 }
 
@@ -105,7 +104,7 @@ func (a *App) WriteTextFile(path, content string) error {
 
 // SaveFile asks where to save an export and writes it. It returns the path,
 // or "" when the user cancels.
-func (a *App) SaveFile(filename, dataBase64 string) (string, error) {
+func (a *App) SaveFile(caseID, filename, dataBase64 string) (string, error) {
 	data, err := base64.StdEncoding.DecodeString(dataBase64)
 	if err != nil {
 		return "", err
@@ -129,7 +128,7 @@ func (a *App) SaveFile(filename, dataBase64 string) (string, error) {
 	}
 	// Record what was written, read back from disk.
 	if sum, n, err := audit.HashFile(path); err == nil {
-		a.step("export", map[string]any{"path": path, "sha256": sum, "bytes": n})
+		a.LogStep(caseID, "export", map[string]any{"path": path, "sha256": sum, "bytes": n})
 	}
 	return path, nil
 }
