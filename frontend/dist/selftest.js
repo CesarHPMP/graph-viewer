@@ -238,9 +238,14 @@
       document.querySelectorAll('dialog[open]').forEach((d) => d.close());
       return (((await GV.app.CaseSteps(caseId(), ['sanctions check'])) || []).pop() || { data: {} }).data;
     };
-    const listed = await sanctionsStep(async (vals) => ({ sanctions: { [vals.find((v) => v === A('e'))]: [{ name: 'BAD', programs: ['X'], sdn_uid: '1' }] }, sanctions_as_of: '2026-12-20T00:00:00Z', sanctions_sha256: 'f0' }));
+    const ltc = 'LSelftestListedLitecoinAddress1234';
+    const match = async (vals) => ({ sanctions: vals.includes(ltc) ? { [ltc]: [{ name: 'BAD', programs: ['X'], sdn_uid: '1' }] } : {}, sanctions_as_of: '2026-12-20T00:00:00Z', sanctions_sha256: 'f0' });
+    App.LocalMatch = match;
+    load(R.readCsvs([{ name: 'ltc.csv', text: `from,to\n${A('1')},${ltc}\n` }]), 'ltc.csv', 'add'); await wait(300);
+    check('a listed address of any network is marked on import', graph.getNodeAttribute(key(ltc), 'd').props.some((p) => p[0] === 'osint_flags' && p[1] === 'SANCTIONED'));
+    const listed = await sanctionsStep(match);
     check('sanctions matches are in the case log when the report is written',
-      listed.addresses === 4 && listed.listed[A('e')][0].name === 'BAD' && listed.list_saved === '2026-12-20T00:00:00Z' && listed.list_sha256 === 'f0' && !listed.error, JSON.stringify(listed));
+      listed.entities === 5 && listed.listed[ltc] && listed.listed[ltc][0].name === 'BAD' && listed.list_saved === '2026-12-20T00:00:00Z' && listed.list_sha256 === 'f0' && !listed.error, JSON.stringify(listed));
     const failed = await sanctionsStep(() => Promise.reject(new Error('no list')));
     check('a failed sanctions check is logged as failed', /no list/.test(failed.error), JSON.stringify(failed));
     App.LocalMatch = real.LocalMatch; App.MakeReport = real.MakeReport;

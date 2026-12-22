@@ -1299,7 +1299,8 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 		w(`<p class="small">E mais %d análises anteriores no registro (seção 7).</p>`, len(routes)-20)
 	}
 
-	// 5-N. The graph's addresses on the saved OFAC list, checked before each report.
+	// 5-N. The graph's entities on the saved OFAC list, checked before each
+	// report the app writes. A case log without the check says so.
 	var sanctions *audit.Entry
 	for i := range es {
 		if es[i].Kind == "sanctions check" {
@@ -1308,6 +1309,9 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 	}
 	if sanctions != nil {
 		sanctionsSection(w, sanctions.Data, f.ref[sanctions.Hash])
+	} else if f.viewer {
+		w(`<h2>5-N. Lista de sanções da OFAC</h2>
+<p><b>Não verificado</b>: este registro não tem a verificação. Gere o relatório de novo pelo aplicativo, com o grafo aberto. Não indica ausência de registro.</p>`)
 	}
 }
 
@@ -1597,23 +1601,24 @@ func exchangeSection(w func(string, ...any), e audit.Entry, ref string) {
 	w(`<p class="small"><b>Dados a solicitar à exchange, por endereço:</b> titular da conta (nome, CPF ou CNPJ) e dados cadastrais e de KYC; endereços de depósito atribuídos à conta; histórico de depósitos e saques, com hashes, valores e datas; contas bancárias e chaves PIX vinculadas; registros de acesso (IP, porta lógica, data e hora com fuso) e dispositivos usados.</p>`)
 }
 
-// sanctionsSection prints a "sanctions check" step: the graph's addresses on
+// sanctionsSection prints a "sanctions check" step: the graph's entities on
 // the saved OFAC list, or that they were not checked.
 func sanctionsSection(w func(string, ...any), d map[string]any, ref string) {
-	n := int(num(d["addresses"]))
-	if n == 0 {
-		return
-	}
+	n := int(num(d["entities"]))
 	w(`<h2>5-N. Lista de sanções da OFAC</h2>`)
 	problem := str(d["error"])
-	if problem == "" && str(d["list_saved"]) == "" {
+	switch {
+	case problem != "":
+	case n == 0:
+		problem = "o grafo estava vazio"
+	case str(d["list_saved"]) == "":
 		problem = "nenhuma cópia da lista estava salva neste computador"
 	}
 	if problem != "" {
 		w(`<p><b>Não verificado</b> (entrada %s do registro): %s. Não indica ausência de registro.</p>`, ref, h(problem))
 		return
 	}
-	w(`<p class="small">Comparação exata dos %d endereços e hashes de transação do grafo (Bitcoin, Ethereum e redes compatíveis, Tron), como estava ao gerar o relatório (entrada %s do registro), com os endereços da lista SDN da OFAC (Tesouro dos EUA). Cópia da lista salva em %s (UTC), SHA-256 <code>%s</code>. A lista é atualizada: confira a versão vigente. Ela traz só os endereços que a OFAC conhece, e não constar dela não afasta ligação com pessoa sancionada.</p>`,
+	w(`<p class="small">Comparação exata do nome exibido de cada uma das %d entidades do grafo (o endereço, salvo se foi renomeada), de qualquer rede, como estava ao gerar o relatório (entrada %s do registro), com os endereços de criptoativos da lista SDN da OFAC (Tesouro dos EUA). Cópia da lista salva em %s (UTC), SHA-256 <code>%s</code>. A lista é atualizada: confira a versão vigente. Ela traz só os endereços que a OFAC conhece, e não constar dela não afasta ligação com pessoa sancionada.</p>`,
 		n, ref, h(fmtTime(str(d["list_saved"]))), h(str(d["list_sha256"])))
 	var listed map[string][]osint.Sanction
 	logged, _ := json.Marshal(d["listed"])
@@ -1622,7 +1627,7 @@ func sanctionsSection(w func(string, ...any), d map[string]any, ref string) {
 		return
 	}
 	if len(listed) == 0 {
-		w(`<p>Nenhum dos %d consta da lista.</p>`, n)
+		w(`<p>Nenhuma das %d consta da lista.</p>`, n)
 		return
 	}
 	w(`<table><tr><th>Endereço</th><th>Consta como</th></tr>`)

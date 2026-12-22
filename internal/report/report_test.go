@@ -227,15 +227,20 @@ func TestReportBCBLists(t *testing.T) {
 // checked, and "not checked" when none was saved or the check failed.
 func TestReportSanctions(t *testing.T) {
 	section := func(d map[string]any) string {
-		es := []audit.Entry{{Kind: "sanctions check", Data: map[string]any{"addresses": 1.0, "error": "older check"}, Hash: "a"}, {Kind: "sanctions check", Data: d, Hash: "b"}}
+		es := []audit.Entry{{Kind: "sanctions check", Data: map[string]any{"entities": 1.0, "error": "older check"}, Hash: "a"}, {Kind: "sanctions check", Data: d, Hash: "b"}}
 		var b strings.Builder
 		findings(func(f string, a ...any) { fmt.Fprintf(&b, f, a...) }, es, facts{ref: map[string]string{"b": "2.3"}}, audit.Report{}, nil, "")
 		return b.String()
 	}
-	saved := map[string]any{"addresses": 7.0, "list_saved": "2026-12-20T10:00:00Z", "list_sha256": "c0ffee"}
+	older := func(viewer bool) string { // a log without the step
+		var b strings.Builder
+		findings(func(f string, a ...any) { fmt.Fprintf(&b, f, a...) }, nil, facts{viewer: viewer}, audit.Report{}, nil, "")
+		return b.String()
+	}
+	saved := map[string]any{"entities": 7.0, "list_saved": "2026-12-20T10:00:00Z", "list_sha256": "c0ffee"}
 	none := section(saved)
 	saved["listed"] = map[string]any{"0xbad": []any{map[string]any{"name": "EVIL <CO>", "programs": []any{"CYBER2", "DPRK3"}, "sdn_uid": "42"}}}
-	const noMatch, notChecked = "Nenhum dos", "Não verificado"
+	const noMatch, notChecked = "Nenhuma das", "Não verificado"
 	for _, c := range []struct {
 		page string
 		want []string
@@ -243,9 +248,11 @@ func TestReportSanctions(t *testing.T) {
 	}{
 		{section(saved), []string{"5-N.", "0xbad", "EVIL &lt;CO&gt; (programas CYBER2, DPRK3; registro SDN 42)", "20/12/2026 10:00:00", "c0ffee", "entrada 2.3"}, []string{noMatch, notChecked, "older check", "%!"}},
 		{none, []string{noMatch + " 7", "c0ffee"}, []string{notChecked, "%!"}},
-		{section(map[string]any{"addresses": 7.0, "list_saved": ""}), []string{notChecked, "nenhuma cópia da lista"}, []string{noMatch, "%!"}},
-		{section(map[string]any{"addresses": 7.0, "error": "bad <xml>"}), []string{notChecked, "bad &lt;xml&gt;"}, []string{noMatch, "%!"}},
-		{section(map[string]any{"addresses": 0.0}), nil, []string{"5-N."}},
+		{section(map[string]any{"entities": 7.0, "list_saved": ""}), []string{notChecked, "nenhuma cópia da lista"}, []string{noMatch, "%!"}},
+		{section(map[string]any{"entities": 7.0, "error": "bad <xml>"}), []string{notChecked, "bad &lt;xml&gt;"}, []string{noMatch, "%!"}},
+		{section(map[string]any{"entities": 0.0, "list_saved": "2026-12-20T10:00:00Z"}), []string{notChecked}, []string{noMatch, "%!"}},
+		{older(true), []string{"5-N.", notChecked, "de novo"}, []string{noMatch, "%!"}},
+		{older(false), nil, []string{"5-N."}}, // a crawl's or OSINT run's own log
 	} {
 		for _, s := range c.want {
 			if !strings.Contains(c.page, s) {

@@ -312,17 +312,18 @@ function tagStatus(info) {
   const packRow = (p) => `<div>${esc(p.origin)} · ${esc(p.title)} · ${fmt(p.tags)} tags · <code>${esc(p.sha256.slice(0, 16))}</code></div>`;
   $('tPacks').innerHTML = info.packs.map(packRow).join('') + (info.errors || []).map((e) => `<div>⚠ ${esc(e)}</div>`).join('');
 }
-const graphAddresses = () => graph.mapNodes((k, a) => a.d.label).filter(chainOf);
-// The graph's addresses on the saved OFAC list, for the case report. A check
+// Every entity's label, whatever its network: local matches are exact.
+const graphLabels = () => graph.mapNodes((k, a) => a.d.label);
+// The graph's entities on the saved OFAC list, for the case report. A check
 // that failed says so, never that nothing is listed.
 async function sanctionsCheck() {
-  const vals = graphAddresses();
+  const vals = graphLabels();
   const m = await GV.app.LocalMatch(vals).catch((e) => ({ error: String(e.message || e) }));
-  return { addresses: vals.length, listed: m.sanctions || {}, list_saved: m.sanctions_as_of || '', list_sha256: m.sanctions_sha256 || '', error: m.error || '' };
+  return { entities: vals.length, listed: m.sanctions || {}, list_saved: m.sanctions_as_of || '', list_sha256: m.sanctions_sha256 || '', error: m.error || '' };
 }
 // True once this graph was checked; false if it failed or another tab opened meanwhile.
 async function tagCheckGraph() {
-  const vals = graphAddresses(), cid = caseId();
+  const vals = graphLabels(), cid = caseId();
   let m = {};
   try { m = await GV.app.LocalMatch(vals); } catch (e) { $('tMatch').textContent = String(e.message || e); return false; }
   if (caseId() !== cid) return false;
@@ -331,9 +332,8 @@ async function tagCheckGraph() {
   const n = tagMatches.size;
   depositGuesses = findDeposits();
   depositClusters = findDepositClusters();
-  let match = !vals.length ? 'This graph has no addresses.'
-    : n ? `${fmt(n)} of ${fmt(vals.length)} addresses are in the library.`
-    : `None of the ${fmt(vals.length)} addresses are in the library.`;
+  let match = n ? `${fmt(n)} of ${fmt(vals.length)} entities are in the library.`
+    : `None of the ${fmt(vals.length)} entities are in the library.`;
   if (depositGuesses.size === 1) match += ' One more looks like an exchange deposit address: everything it sends';
   else if (depositGuesses.size) match += ` ${fmt(depositGuesses.size)} more look like exchange deposit addresses: everything each sends`;
   if (depositGuesses.size) match += ' goes to one exchange. That is a guess, and is marked as one.';
@@ -390,7 +390,7 @@ function crossFolders(fs) {
 $('xAdd').onclick = async (ev) => { ev.preventDefault(); try { crossFolders(await GV.app.CrossCaseAdd(caseId())); } catch (e) { toast(String(e.message || e)); } };
 $('xLook').onclick = async (ev) => {
   ev.preventDefault();
-  const vals = graphAddresses();
+  const vals = graphLabels().filter(chainOf);
   $('xResult').textContent = `Searching ${fmt($('xFolders').children.length)} folders…`;
   const hits = Object.entries(await GV.app.CrossCaseLookup(caseId(), vals, loadedFrom.folders, loadedFrom.hashes));
   $('xResult').innerHTML = !hits.length ? 'None of this graph\'s addresses are in those cases.'
