@@ -126,14 +126,14 @@ func TestSeedTransactionPaysHub(t *testing.T) {
 // says so, and continuing finds what was missing.
 func TestUnreadableAnswer(t *testing.T) {
 	pays := []payment{{[]string{"F"}, []string{"S"}}, {[]string{"S"}, []string{"A", "D"}}, {[]string{"A"}, []string{"B"}}, {[]string{"D"}, []string{"E"}}}
-	for _, answer := range []string{"<html>busy</html>", `{"error":"busy"}`} {
+	for _, answer := range []string{"<html>busy</html>", `{"error":"busy"}`, "null"} {
 		dir := t.TempDir()
 		roles, log, err := runCrawl(t, dir, serveChain(t, pays, map[string]string{"A": answer}), "--seed", "S")
 		if err != nil || roles["A"] != "FETCH_FAILED" || roles["E"] != "PATH" || !strings.Contains(log, "giving up on A") {
 			t.Errorf("%s: %v %v\n%s", answer, roles, err, log)
 		}
-		if roles, log, err := runCrawl(t, t.TempDir(), serveChain(t, pays, nil), resumeArgs(dir)...); err != nil || roles["B"] == "" {
-			t.Errorf("%s: continuing did not find B: %v %v\n%s", answer, roles, err, log)
+		if roles, log, err := runCrawl(t, t.TempDir(), serveChain(t, pays, nil), resumeArgs(dir)...); err != nil || roles["B"] == "" || roles["A"] != "PATH" || strings.Contains(log, "FETCH FAILED") {
+			t.Errorf("%s: continuing must find B and clear A: %v %v\n%s", answer, roles, err, log)
 		}
 		if _, _, err := runCrawl(t, t.TempDir(), serveChain(t, pays, map[string]string{"S": answer}), "--seed", "S"); err == nil {
 			t.Errorf("%s: an unreadable seed must be an error", answer)

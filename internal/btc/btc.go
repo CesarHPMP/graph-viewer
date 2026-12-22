@@ -113,7 +113,7 @@ func (c *client) get(url string) (any, error) {
 	var data any
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.UseNumber()
-	if err := d.Decode(&data); err != nil {
+	if err := d.Decode(&data); err != nil || data == nil {
 		return nil, fmt.Errorf("%w: unreadable answer: %v", ErrFetchFailed, err)
 	}
 	return data, nil
@@ -646,6 +646,9 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				role = "PATH"
 			}
 			k.recordNode(addr, role, depth, "", h.dSend, h.dRecv, false)
+		} else if n := k.nodes[addr]; n.Role == "FETCH_FAILED" { // it answers now
+			k.recordNode(addr, "PATH", depth, "", h.dSend, h.dRecv, false)
+			n.Role = "PATH"
 		}
 
 		k.expanded[addr] = true

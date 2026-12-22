@@ -461,7 +461,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 	}()
 	seed := strings.ToLower(k.cfg.Seed)
 	var queue []queued
-	forced := map[string]bool{}
+	recheck := map[string]bool{} // continued addresses that were a hub, or whose check may never have been answered
 	if frontier == nil {
 		k.log.Printf("[seed] fetching transactions for %s ...", seed)
 		txs, truncated, err := k.history(seed)
@@ -492,8 +492,8 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				continue
 			}
 			k.unvisit(a)
-			if f.role == "HUB_TERMINAL" {
-				forced[a] = true
+			if f.role == "HUB_TERMINAL" || f.role == "FETCH_FAILED" {
+				recheck[a] = true
 			}
 			queue = append(queue, queued{a, 0, nil, false, f.base})
 		}
@@ -511,7 +511,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 		k.visit(addr)
 		current = addr
 
-		if forced[addr] {
+		if recheck[addr] {
 			delete(k.hubCache, addr)
 			h, err := k.classifyHub(addr)
 			if errors.Is(err, crawl.ErrFetchFailed) {
@@ -521,12 +521,13 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				return err
 			}
 			if h.isHub {
-				k.log.Printf("  [reexpand] %s STILL classifies as HUB_TERMINAL (reason=%s) -- re-freezing, not expanding", addr, h.reason)
+				k.log.Printf("  [recheck] %s is a hub (reason=%s), not expanding", addr, h.reason)
 				k.recordNode(addr, "HUB_TERMINAL", depth, h.isContract, h.reason, h.dSend, h.dRecv)
 				continue
 			}
-			k.log.Printf("  [reexpand] %s no longer classifies as a hub -- downgrading to PATH and expanding", addr)
+			k.log.Printf("  [recheck] %s is not a hub, expanding", addr)
 			k.recordNode(addr, "PATH", depth, h.isContract, "", h.dSend, h.dRecv)
+			k.nodes[addr].Role = "PATH"
 			if !q.hasTxs && h.fetched {
 				q.txs, q.hasTxs = h.fanoutTxs, true
 			}

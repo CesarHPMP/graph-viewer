@@ -96,9 +96,17 @@ func TestRevertedPayment(t *testing.T) {
 func TestFailedContractCheck(t *testing.T) {
 	for _, answer := range []string{`{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"header not found"}}`, `{"status":"0","message":"NOTOK","result":"Error! Something went wrong"}`} {
 		chain(t, "", map[string]string{"eth_getCode|" + addrOf("b"): answer})
-		roles, _, err := runCrawl(t, t.TempDir(), "--seed", addrOf("1"))
+		dir := t.TempDir()
+		roles, _, err := runCrawl(t, dir, "--seed", addrOf("1"))
 		if err != nil || roles[addrOf("b")] != "FETCH_FAILED" || roles[addrOf("c")] != "" {
 			t.Errorf("%s: %v %v", answer, roles, err)
+		}
+		for code, want := range map[string][2]string{"0x60": {"HUB_TERMINAL", ""}, "0x": {"PATH", "PATH"}} {
+			chain(t, "", map[string]string{"eth_getCode|" + addrOf("b"): `{"result":"` + code + `"}`})
+			roles, _, err := runCrawl(t, t.TempDir(), resumeArgs(dir)...)
+			if got := [2]string{roles[addrOf("b")], roles[addrOf("c")]}; err != nil || got != want {
+				t.Errorf("continued with code %s: b and c are %v, want %v (%v)", code, got, want, err)
+			}
 		}
 	}
 }
