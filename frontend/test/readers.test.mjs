@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 
 createRequire(import.meta.url)('../dist/readers.js');
 const R = globalThis.MaltegoReader;
@@ -50,4 +51,18 @@ test('equal inputs and equal outputs are told apart by the fee', () => {
 
 test('Bitcoin rows that do not add up keep the amount of the output', () => {
   assert.equal(btcAmount(btcRows('t1', [['A', 1], ['B', 1]], [['X', 1.9]]).slice(1), 'B', 'X'), 1.9);
+});
+
+// The same cases as TestIsExchange in internal/osint.
+test('an exchange is told by the category, or by a name that is not of an attack', () => {
+  for (const [category, name, want] of JSON.parse(readFileSync(new URL('../../testdata/exchange-names.json', import.meta.url)))) {
+    assert.equal(R.isExchange(category, name), want, `${category} / ${name}`);
+  }
+});
+
+test('attributions: every source, without blacklists, and no exchange from an abuse tag', () => {
+  const props = [['tag_label', 'binance hack\nUSDT_blacklisted as of 2023-02-22\nkraken wallet 2'], ['tag_category', '\nblack_list\nexchange'], ['tag_abuse', 'service_hack\n\n'],
+    ['owner_name', 'Mercado Bitcoin'], ['owner_category', 'Exchange'], ['etherscan_tag', 'Binance: Hot Wallet 14']];
+  assert.deepEqual(R.attributions(props), [['binance hack', ''], ['kraken wallet 2', 'kraken'], ['Mercado Bitcoin', 'Mercado Bitcoin'], ['Binance: Hot Wallet 14', 'Binance']]);
+  assert.deepEqual(R.attributions([['tag_category', 'black_list']]), []);
 });

@@ -329,6 +329,15 @@
     osint(cols, `${A('a')},,,0,,,${day(22, 'ofac', 'bitcointalk')},`);
     const p3 = propsOf(A('a'));
     check('clean answers clear earlier findings', !p3.has('osint_flags') && !p3.has('ofac_entity') && !p3.has('bitcointalk_links') && !p3.has('osint_unchecked'), JSON.stringify([...p3]));
+    // EXCHANGE goes when the source that said it answers with nothing, and an
+    // OSINT label joins the local check's note of an old blacklist.
+    graph.getNodeAttribute(key(A('a')), 'd').notes = 'USDT_blacklisted (black_list)';
+    const names = 'address,label,osint_flags,owner_name,owner_category,etherscan_tag,osint_checked';
+    osint(names, `${A('a')},USDT_blacklisted (black_list) · Binance,EXCHANGE,Binance,Exchange,Some Fund,${day(23, 'cryptolabel', 'etherscan tags')}`);
+    check('EXCHANGE from the source that names one', propsOf(A('a')).get('osint_flags') === 'EXCHANGE' && exchangeOf(key(A('a'))) === 'binance'
+      && / · Binance$/.test(graph.getNodeAttribute(key(A('a')), 'd').notes), graph.getNodeAttribute(key(A('a')), 'd').notes);
+    osint(names, `${A('a')},,,,,,${day(24, 'cryptolabel')}`);
+    check('EXCHANGE goes with its evidence', propsOf(A('a')).get('osint_flags') === 'NAMED' && exchangeOf(key(A('a'))) === '', propsOf(A('a')).get('osint_flags'));
     // OSINT names the mention sites, and unticking them leaves them out.
     openOsint(null); $('oMent').checked = false;
     let sent = [];

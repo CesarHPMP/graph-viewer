@@ -88,3 +88,14 @@ func TestImport(t *testing.T) {
 		t.Fatal("broken file accepted")
 	}
 }
+
+// A blacklist says what happened to an address, so a tag that names it goes first.
+func TestBlacklistRanksLast(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("tags:\n- {address: '0xa', label: listed, category: black_list, lastmod: 2023-02-22}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.yaml"), []byte("tags:\n- {address: '0xa', label: MetaMask}\n"), 0o644)
+	l, err := Load(dir)
+	if ts := l.Lookup("0xa"); err != nil || len(ts) != 2 || ts[0].Label != "MetaMask" || ts[1].Label != "listed as of 2023-02-22" {
+		t.Errorf("got %+v (%v)", ts, err)
+	}
+}

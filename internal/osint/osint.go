@@ -18,6 +18,7 @@ package osint
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -920,6 +921,19 @@ func (r *runner) chainabuse(items []*Finding) {
 
 var exchangeRe = regexp.MustCompile(`(?i)binance|coinbase|kraken|okx|okex|huobi|htx|bitfinex|bybit|kucoin|gate\.io|bitstamp|gemini|poloniex|bittrex|mercado bitcoin|foxbit|novadax|bitso|crypto\.com|upbit|bithumb|mexc|exchange`)
 
+// A hack, scam or phishing site is often named after the exchange it hit or copied.
+var attackRe = regexp.MustCompile(`(?i)hack|phish|scam|fake|exploit|compromised|heist|theft|stolen`)
+
+// isExchange says whether a source attributes an address to an exchange: by
+// the category it gives, or by the name when it gives none. isExchange in
+// readers.js is the same rule; testdata/exchange-names.json checks both.
+func isExchange(category, name string) bool {
+	if category != "" {
+		return strings.Contains(strings.ToLower(category), "exchange")
+	}
+	return exchangeRe.MatchString(name) && !attackRe.MatchString(name)
+}
+
 func (r *runner) flag(f *Finding) {
 	add := func(s string) { f.Flags = append(f.Flags, s) }
 	if len(f.Sanctions) > 0 {
@@ -937,27 +951,30 @@ func (r *runner) flag(f *Finding) {
 	if f.Chainabuse != nil && f.Chainabuse.Count > 0 {
 		add("SCAM_REPORTS")
 	}
-	owner := f.Tag
+	named, exchange := f.Tag != "", isExchange("", f.Tag)
 	for _, t := range f.LocalTags {
-		owner += " " + t.Label + " " + t.Category
 		switch {
-		case t.Abuse != "" || t.Category == "sanction" || t.Category == "black_list":
+		case t.Abuse != "" || t.Category == "sanction":
 			addOnce(f, "ABUSE")
+		case t.Category == "black_list": // a list as it was on the tag's date: neither abuse nor a name
+			addOnce(f, "BLACKLIST_TAG")
+			continue
 		case t.Category == "mixing_service" || t.Category == "coinjoin":
 			addOnce(f, "MIXER")
 		case strings.HasPrefix(t.Category, "defi"):
 			addOnce(f, "DEFI")
 		}
+		named = true
+		exchange = exchange || t.Abuse == "" && isExchange(t.Category, t.Label)
 	}
-	if f.Owner != nil {
-		owner += " " + f.Owner.Name + " " + f.Owner.Category + " " + f.Owner.Label
+	if o := f.Owner; o != nil {
+		named = true
+		exchange = exchange || isExchange(o.Category, o.Name+" "+o.Label)
 	}
-	if strings.TrimSpace(owner) != "" {
-		if exchangeRe.MatchString(owner) {
-			add("EXCHANGE")
-		} else {
-			add("NAMED")
-		}
+	if exchange {
+		add("EXCHANGE")
+	} else if named {
+		add("NAMED")
 	}
 	if f.GitHub != nil && f.GitHub.Total > 0 {
 		add("GITHUB_MENTIONS")
@@ -987,7 +1004,7 @@ func (r *runner) flag(f *Finding) {
 func (f *Finding) Notable() bool {
 	for _, fl := range f.Flags {
 		switch fl {
-		case "SANCTIONED", "FROZEN", "BLACKLIST_HISTORY", "DELEGATED", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "MENTIONED", "HIGH_BALANCE":
+		case "SANCTIONED", "FROZEN", "BLACKLIST_HISTORY", "DELEGATED", "SCAM_REPORTS", "ABUSE", "BLACKLIST_TAG", "MIXER", "DEFI", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "MENTIONED", "HIGH_BALANCE":
 			return true
 		}
 	}
@@ -1021,12 +1038,14 @@ func (f *Finding) Summary() string {
 	}
 	if len(f.LocalTags) > 0 {
 		p = append(p, tags.Summary(f.LocalTags))
-	} else if f.Tag != "" {
-		p = append(p, f.Tag)
-	} else if f.Owner != nil && f.Owner.Name != "" {
-		p = append(p, f.Owner.Name)
-	} else if f.Owner != nil && f.Owner.Label != "" {
-		p = append(p, f.Owner.Label)
+	}
+	if len(f.LocalTags) == 0 || f.LocalTags[0].Category == "black_list" { // a blacklist names nobody
+		switch o := f.Owner; {
+		case f.Tag != "":
+			p = append(p, f.Tag)
+		case o != nil && o.Name+o.Label != "":
+			p = append(p, cmp.Or(o.Name, o.Label))
+		}
 	}
 	if f.Mentions != nil && f.Mentions.Total > 0 {
 		p = append(p, "mentioned: "+CountList(f.Mentions.Counts))
@@ -1189,7 +1208,7 @@ func (r *runner) write(items []*Finding) error {
 		}
 	}
 	var parts []string
-	for _, k := range []string{"SANCTIONED", "FROZEN", "BLACKLIST_HISTORY", "DELEGATED", "SCAM_REPORTS", "ABUSE", "MIXER", "DEFI", "MENTIONED", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE", "EMPTIED", "CONTRACT", "HUB"} {
+	for _, k := range []string{"SANCTIONED", "FROZEN", "BLACKLIST_HISTORY", "DELEGATED", "SCAM_REPORTS", "ABUSE", "BLACKLIST_TAG", "MIXER", "DEFI", "MENTIONED", "EXCHANGE", "NAMED", "GITHUB_MENTIONS", "HIGH_BALANCE", "EMPTIED", "CONTRACT", "HUB"} {
 		if counts[k] > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d", k, counts[k]))
 		}

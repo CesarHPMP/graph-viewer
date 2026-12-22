@@ -37,7 +37,7 @@ func (r *runner) delegation(f *Finding, code string) {
 		return
 	}
 	ts := r.lib.Lookup(d.To)
-	flagged := func(t tags.Tag) bool { return t.Abuse != "" || t.Category == "black_list" || t.Category == "sanction" }
+	flagged := func(t tags.Tag) bool { return t.Abuse != "" || t.Category == "sanction" }
 	if slices.ContainsFunc(ts, flagged) {
 		d.Sweeper = tags.Summary(ts)
 	}

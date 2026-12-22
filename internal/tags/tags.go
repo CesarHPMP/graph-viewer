@@ -147,6 +147,9 @@ func ParsePack(data []byte, file string) (Pack, []Tag, error) {
 		if t.Label == "" && t.Category == "" {
 			continue
 		}
+		if t.Category == "black_list" && t.LastMod != "" { // a copy of a list that changes
+			t.Label += " as of " + t.LastMod
+		}
 		out = append(out, t)
 	}
 	p.Tags = len(out)
@@ -204,6 +207,8 @@ func (l *Library) Lookup(addr string) []Tag {
 
 func rank(t Tag) int {
 	switch {
+	case t.Category == "black_list": // says what happened to an address, not whose it is
+		return 3
 	case strings.HasPrefix(t.PackFile, "mine/"):
 		return 0
 	case strings.HasPrefix(t.PackFile, "graphsense/"):

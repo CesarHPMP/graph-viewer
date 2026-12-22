@@ -665,5 +665,30 @@
     return { nodes, edges, types: {}, format: 'JSON' };
   }
 
-  root.MaltegoReader = { readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, readSimba, maskDoc, parseCsv, parseNumber, roundUp, withoutTxs, guessMapping };
+  // Whether a source attributes an address to an exchange: by the category it
+  // gives, or by the name when it gives none. A hack, scam or phishing site is
+  // often named after the exchange it hit or copied. isExchange in osint.go is
+  // the same rule; testdata/exchange-names.json checks both.
+  const EXCHANGE = /binance|coinbase|kraken|okx|okex|huobi|htx|bitfinex|bybit|kucoin|gate\.io|bitstamp|gemini|poloniex|bittrex|mercado bitcoin|foxbit|novadax|bitso|crypto\.com|upbit|bithumb|mexc|exchange/i;
+  const ATTACK = /hack|phish|scam|fake|exploit|compromised|heist|theft|stolen/i;
+  const isExchange = (category, name) => (category ? /exchange/i.test(category) : EXCHANGE.test(name) && !ATTACK.test(name));
+
+  // Who the sources say an entity is, from its properties: [name, exchange] for
+  // each library tag, the CryptoLabel owner and the Etherscan tag, exchange being
+  // '' when it is none. A blacklist names nobody, and an abuse tag no exchange.
+  function attributions(props) {
+    const value = (key) => (props.find((p) => (p[2] || p[0]) === key) || [])[1] || '';
+    const exchange = (category, label) => (isExchange(category, label) ? label.split(/:?\s/)[0] : ''); // "Binance: Hot Wallet 14" -> "Binance"
+    const [labels, categories, abuse] = ['tag_label', 'tag_category', 'tag_abuse'].map((k) => value(k).split('\n'));
+    const tags = (labels.length > categories.length ? labels : categories)
+      .map((_, i) => ({ label: labels[i] || '', category: categories[i] || '', abuse: abuse[i] })).filter((t) => t.category !== 'black_list');
+    const owner = value('owner_name') || value('owner_label'), page = value('etherscan_tag');
+    return [
+      ...tags.map((t) => [t.label || t.category, t.abuse ? '' : exchange(t.category, t.label)]),
+      [owner, isExchange(value('owner_category'), owner + ' ' + value('owner_label')) ? owner : ''],
+      [page, exchange('', page)],
+    ].filter(([name]) => name);
+  }
+
+  root.MaltegoReader = { isExchange, attributions, readMtgl, readGraphml, readZip, readIndex, readCsvs, readJson, readSimba, maskDoc, parseCsv, parseNumber, roundUp, withoutTxs, guessMapping };
 })(typeof self !== 'undefined' ? self : globalThis);

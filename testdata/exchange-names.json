@@ -1,0 +1,14 @@
+[
+  ["exchange", "Binance", true],
+  ["Exchange", "Some Name", true],
+  ["", "Binance 14", true],
+  ["", "WEX Exchange", true],
+  ["", "binance hack", false],
+  ["", "Upbit Hacker 4.5", false],
+  ["", "Fake Kraken site", false],
+  ["miner", "Binance Pool", false],
+  ["defi_dex", "balancer_Exchange Proxy", false],
+  ["DeFi Protocol", "Uniswap", false],
+  ["", "MetaMask: Swap Router", false],
+  ["", "", false]
+]

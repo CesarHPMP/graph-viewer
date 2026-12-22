@@ -82,7 +82,8 @@ $('oRun').onclick = async (ev) => {
     await GV.app.StartCrawl('osint', A, keys.join('\n'));
   } catch (e) { log('\n' + (e.message || e) + '\n'); setRun(false); proc = null; crawlEnd = null; logTarget = 'cLog'; }
 };
-// Each OSINT source, the columns it fills and the flags they can raise. The
+// Each OSINT source, the columns it fills and the flags they can raise, but for
+// EXCHANGE and NAMED, which follow from the names left after a merge. The
 // last one is how versions before v0.48.0 wrote all mentions together.
 const OSINT_SOURCES = {
   ofac: [['ofac_entity', 'ofac_programs'], ['SANCTIONED']],
@@ -92,15 +93,15 @@ const OSINT_SOURCES = {
   'contract code': [['delegated_to', 'delegated_checked_at', 'delegate_unverified', 'possible_sweeper', 'is_contract'], ['DELEGATED', 'CONTRACT']],
   balance: [['balance', 'tx_count'], ['HIGH_BALANCE', 'EMPTIED']],
   'stablecoin balance': [['usdt_balance', 'usdc_balance'], ['HIGH_BALANCE']],
-  'etherscan tags': [['etherscan_tag'], ['EXCHANGE', 'NAMED']],
-  cryptolabel: [['owner_name', 'owner_category', 'owner_label'], ['EXCHANGE', 'NAMED']],
+  'etherscan tags': [['etherscan_tag'], []],
+  cryptolabel: [['owner_name', 'owner_category', 'owner_label'], []],
   github: [['github_mentions', 'github_urls'], ['GITHUB_MENTIONS']],
   chainabuse: [['chainabuse_reports', 'chainabuse_categories'], ['SCAM_REPORTS']],
   bitcointalk: [['bitcointalk_mentions', 'bitcointalk_links'], ['MENTIONED']],
   hackernews: [['hackernews_mentions', 'hackernews_links'], ['MENTIONED']],
   reddit: [['reddit_mentions', 'reddit_links'], ['MENTIONED']],
   web: [['web_mentions', 'web_links'], ['MENTIONED']],
-  library: [['tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod'], ['ABUSE', 'MIXER', 'DEFI', 'EXCHANGE', 'NAMED']],
+  library: [['tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod'], ['ABUSE', 'BLACKLIST_TAG', 'MIXER', 'DEFI']],
   'earlier mentions': [['mentions', 'mention_sources', 'mention_links'], ['MENTIONED']],
 };
 // An entity's OSINT properties after a run. found reads a column of the run's
@@ -123,6 +124,9 @@ function mergeOsint(props, found) {
     // A count of 0, or links alone (possible mentions), raises no flag.
     if (kept.some((h) => !h.endsWith('_links') && +was(h) !== 0)) was('osint_flags').split(' ').filter((f) => raises.includes(f)).forEach((f) => flags.add(f));
   }
+  const names = R.attributions(results);
+  ['EXCHANGE', 'NAMED'].forEach((f) => flags.delete(f));
+  if (names.length) flags.add(names.some(([, exchange]) => exchange) ? 'EXCHANGE' : 'NAMED');
   const missing = new Set([was('osint_unchecked'), found('osint_unchecked')].join(', ').split(', ').filter((s) => s && !answered.has(s)));
   const summary = [['osint_flags', [...flags].join(' ').trim()], ['osint_checked', [...dates].map((d) => d.join(' ')).join('\n')],
     ['osint_unchecked', [...missing].join(', ')], ['osint_errors', found('osint_errors')]];
@@ -144,9 +148,9 @@ function applyOsint(rows) {
     updated++;
     d.props = mergeOsint(d.props, (h) => String(row[col(h)] ?? '').replace(/^'(?=[=+\-@])/, '').replace(/^False$/, '')); // see SafeCell
     const flags = row[col('osint_flags')] || '', label = row[col('label')] || '';
-    if (/SANCTIONED|FROZEN|BLACKLIST_HISTORY|DELEGATED|SCAM_REPORTS|ABUSE|MIXER|DEFI|MENTIONED|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
+    if (/SANCTIONED|FROZEN|BLACKLIST_HISTORY|DELEGATED|SCAM_REPORTS|ABUSE|BLACKLIST_TAG|MIXER|DEFI|MENTIONED|EXCHANGE|NAMED|GITHUB_MENTIONS|HIGH_BALANCE/.test(flags)) flagged++;
     if (/SANCTIONED/.test(flags)) { sanctioned++; if (!/OFAC/.test(d.notes || '')) d.notes = label + (d.notes ? ' · ' + d.notes : ''); }
-    else if (label && !d.notes) d.notes = label;
+    else if (label && (!d.notes || /\(black_list\)$/.test(d.notes))) d.notes = label; // the local check's note of a blacklist names nobody
   }
   searchIndex = null;
   pushUndo('OSINT findings', () => { for (const [k, d] of before) if (graph.hasNode(k)) graph.setNodeAttribute(k, 'd', d); searchIndex = null; });
@@ -157,16 +161,13 @@ function applyOsint(rows) {
 // Who an address belongs to, from the local library of TagPacks. Matching
 // happens in the desktop app; nothing is sent anywhere.
 let tagMatches = new Map(), depositGuesses = new Map(), depositClusters = new Map(), sanctions = { found: new Map() };
-// The exchange an entity belongs to, from library tags or OSINT owner data.
+// The exchange an entity belongs to, from library tags or OSINT names.
 function exchangeOf(k) {
   const d = graph.getNodeAttribute(k, 'd');
   const ts = tagMatches.get(d.label) || [];
-  const t = ts.find((x) => /exchange/i.test(x.category));
-  if (t) return (t.actor || t.label.split(/\s/)[0]).toLowerCase();
-  const p = (key) => (d.props.find((x) => (x[2] || x[0]) === key) || [])[1] || '';
-  if (/exchange/i.test(p('owner_category')) && p('owner_name')) return p('owner_name').toLowerCase();
-  if (/exchange/i.test(p('tag_category'))) return p('tag_label').split(/\s/)[0].toLowerCase();
-  return '';
+  const t = ts.find((x) => !x.abuse && R.isExchange(x.category, x.label));
+  if (t) return (t.actor || t.label.split(/:?\s/)[0]).toLowerCase();
+  return (R.attributions(d.props).map(([, exchange]) => exchange).find(Boolean) || '').toLowerCase();
 }
 // Likely deposit addresses: every outgoing link goes to one exchange, and
 // funds came in from outside it. A rule of thumb, not proof.
@@ -419,8 +420,8 @@ function applyChecks() {
     const keys = fields.map((f) => 'tag_' + f);
     const props = d.props.filter((p) => !keys.includes(p[2] || p[0]));
     for (const f of fields) {
-      const v = ts.map((t) => t[f] || '').join('\n').trim();
-      if (v) props.push(['tag_' + f, v, 'tag_' + f]);
+      const v = ts.map((t) => t[f] || '').join('\n'); // a line per tag, so the columns stay in step
+      if (v.trim()) props.push(['tag_' + f, v, 'tag_' + f]);
     }
     d.props = props;
     if (!d.notes) d.notes = (ts[0].label || ts[0].category) + (ts[0].category && ts[0].label ? ' (' + ts[0].category + ')' : '');
@@ -831,7 +832,7 @@ function serviceTag(k) {
   const flag = (d.props.find((p) => p[2] === 'osint_flags') || [])[1] || '';
   // A listed or abuse-tagged wallet is a lead, never a service or hub to leave out.
   const ts = tagMatches.get(d.label) || [];
-  if (/ABUSE|SANCTIONED/.test(flag) || ts.some((t) => t.abuse || /^(sanction|black_list)$/.test(t.category))) return '';
+  if (/ABUSE|SANCTIONED|BLACKLIST/.test(flag) || ts.some((t) => t.abuse || /^(sanction|black_list)$/.test(t.category))) return '';
   if (/HUB/.test(d.type)) return 'hub';
   const service = ts.some((t) => /^(exchange|defi|mixing_service|coinjoin|payment_processor|gambling|wallet_service|bridge|market|miner|faucet)/.test(t.category || ''));
   if (service || /EXCHANGE|DEFI|MIXER|NAMED/.test(flag)) return d.notes || 'service';
