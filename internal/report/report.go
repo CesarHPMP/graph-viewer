@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"html"
 	"maps"
-	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -59,7 +58,7 @@ func Build(ctx context.Context, dir string, c Case, online bool, version string)
 	if online {
 		hops = checkHops(ctx, r.Dir(), entries)
 	}
-	return render(r, entries, c, version, time.Now().UTC(), hops, loadOSINT(dir), loadBridge(dir)), r, nil
+	return render(r, entries, c, version, time.Now().UTC(), hops, osintRuns(ctx, dir, entries), loadBridge(dir)), r, nil
 }
 
 // checkHops asks a second Bitcoin server whether each saved-trace hop's
@@ -156,6 +155,8 @@ type osintRow struct {
 // source it was asked to check how many addresses got an answer and which did
 // not, so that no answer never reads as nothing found.
 type osintRun struct {
+	Entry    string // hash of the case log entry that names the run, if one does
+	Problem  string // why the run's findings are not used
 	AsOf     string
 	Rows     []osintRow
 	Coverage [][3]string // source, answered, not answered and why
@@ -208,6 +209,32 @@ func loadBridge(dir string) []bridge.Hop {
 	var out []bridge.Hop
 	for _, r := range d.Results {
 		out = append(out, r.Hops...)
+	}
+	return out
+}
+
+// osintRuns reads the findings of dir's own OSINT run, or of every run a case
+// log says was added to its graph. Such a run must still have the final hash
+// the case log holds, and files that match its own log.
+func osintRuns(ctx context.Context, dir string, es []audit.Entry) []osintRun {
+	out := []osintRun{loadOSINT(dir)}
+	for _, e := range es {
+		if e.Kind != "osint loaded" {
+			continue
+		}
+		folder := str(e.Data["run_folder"])
+		r, err := audit.Check(ctx, folder, false)
+		var run osintRun
+		switch {
+		case err != nil:
+			run.Problem = "o registro da consulta não pôde ser lido: " + err.Error()
+		case !r.OK() || r.Head != str(e.Data["audit_final_hash"]):
+			run.Problem = "os arquivos em " + folder + " não conferem com o que foi registrado"
+		default:
+			run = loadOSINT(folder)
+		}
+		run.Entry = e.Hash
+		out = append(out, run)
 	}
 	return out
 }
@@ -485,111 +512,6 @@ func expansion(t table, r []string) bool {
 // brasilia is Brazil's official time, with the daylight saving it had until 2019.
 var brasilia, _ = time.LoadLocation("America/Sao_Paulo")
 
-// touchpoints lists the crawl's transfers with an address the viewer tagged as
-// an exchange or guessed to be a deposit, as [exchange, address, tx, UTC,
-// Brasília time, amount], once per transaction and address.
-func touchpoints(tables []table, es []audit.Entry) [][]string {
-	exchange := map[string]string{}
-	for _, e := range es {
-		if e.Kind != "tags applied" {
-			continue
-		}
-		pairs := func(key, suffix string) {
-			ps, _ := e.Data[key].([]any)
-			for _, p := range ps {
-				if p, _ := p.([]any); len(p) == 2 {
-					exchange[str(p[0])] = str(p[1]) + suffix
-				}
-			}
-		}
-		pairs("exchanges", "")
-		pairs("likely_deposits", " (provável depósito)")
-	}
-	var out [][]string
-	seen := map[string]bool{}
-	for _, t := range tables {
-		if t.role != "edges" {
-			continue
-		}
-		for i, r := range t.rows {
-			for _, side := range []string{"from", "to"} {
-				a, tx := t.get(r, side), t.get(r, "tx_hash")
-				if exchange[a] == "" || seen[tx+a] || t.get(r, "poisoning") == "True" {
-					continue
-				}
-				seen[tx+a] = true
-				utc := t.get(r, "datetime_utc")
-				brt := utc
-				if ts, err := time.Parse(time.DateTime, utc); err == nil {
-					brt = ts.In(brasilia).Format(time.DateTime)
-				}
-				out = append(out, []string{exchange[a], a, tx, utc, brt, amountOf(t, i, side)})
-			}
-		}
-	}
-	return out
-}
-
-// amountOf is the amount of row i of an edges table with its unit, whatever
-// the chain. For Bitcoin it is all that the address on that side of the row
-// put into or got from the transaction.
-func amountOf(t table, i int, side string) string {
-	r := t.rows[i]
-	switch {
-	case t.get(r, "amount") != "":
-		return t.get(r, "amount") + " " + t.get(r, "asset")
-	case t.get(r, "value_eth") != "":
-		return t.get(r, "value_eth") + " ETH"
-	case t.get(r, side+"_value_btc") != "":
-		return bitcoinAmount(t, i, side) + " BTC"
-	}
-	return ""
-}
-
-// bitcoinAmount adds up the inputs from, or the outputs to, one address in a
-// transaction. The crawler writes a row per input and output, inputs first, and
-// the fee tells how many outputs there are (see bitcoinAmounts in readers.js).
-// Rows that don't add up give the row's own amount.
-func bitcoinAmount(t table, i int, side string) string {
-	same := func(j int) bool {
-		return j >= 0 && j < len(t.rows) && t.get(t.rows[j], "tx_hash") == t.get(t.rows[i], "tx_hash") && t.get(t.rows[j], "node_address") == t.get(t.rows[i], "node_address")
-	}
-	first, end := i, i+1
-	for same(first - 1) {
-		first--
-	}
-	for same(end) {
-		end++
-	}
-	rows := t.rows[first:end]
-	sat := func(r []string, col string) float64 {
-		v, _ := strconv.ParseFloat(t.get(r, col), 64)
-		return math.Round(v * 1e8)
-	}
-	for outputs := 1; outputs <= len(rows); outputs++ {
-		if len(rows)%outputs != 0 {
-			continue
-		}
-		var spent, got, total float64
-		for j, r := range rows {
-			input, output := j%outputs == 0, j < outputs // the rows that show each one first
-			if input {
-				spent += sat(r, "from_value_btc")
-			}
-			if output {
-				got += sat(r, "to_value_btc")
-			}
-			if t.get(r, side) == t.get(t.rows[i], side) && (side == "from" && input || side == "to" && output) {
-				total += sat(r, side+"_value_btc")
-			}
-		}
-		if spent-got == sat(rows[0], "fee_btc") {
-			return strconv.FormatFloat(total/1e8, 'f', -1, 64)
-		}
-	}
-	return t.get(t.rows[i], side+"_value_btc")
-}
-
 // taggedValues collects the addresses tags matched in the viewer, as logged.
 func taggedValues(es []audit.Entry) map[string]bool {
 	out := map[string]bool{}
@@ -718,7 +640,7 @@ func str(v any) string {
 
 var h = html.EscapeString
 
-func render(r audit.Report, es []audit.Entry, c Case, version string, now time.Time, hopChecks map[string]string, open osintRun, crossChain []bridge.Hop) string {
+func render(r audit.Report, es []audit.Entry, c Case, version string, now time.Time, hopChecks map[string]string, open []osintRun, crossChain []bridge.Hop) string {
 	f := gather(es)
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
@@ -874,26 +796,7 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		w(`</table>`)
 	}
 
-	if len(open.Rows)+len(open.Coverage) > 0 {
-		w(`<h2>5-A. Achados de fontes abertas (OSINT)</h2>
-<p class="small">Consulta feita em %s (UTC). As respostas brutas de cada fonte estão preservadas como evidência e registradas acima. <b>Fatos</b> são dados que qualquer pessoa pode conferir na fonte indicada, valendo para o momento da consulta (saldos mudam; a lista da OFAC é atualizada). <b>Indícios</b> são atribuições de terceiros (etiquetas, rótulos de titularidade, denúncias, menções) e devem ser confirmados por outros meios antes de servirem de conclusão.</p>`, h(fmtTime(open.AsOf)))
-	}
-	if len(open.Coverage) > 0 {
-		w(`<p class="small">O que cada fonte respondeu. <b>Sem resposta</b> não significa que nada exista: a fonte falhou, recusou ou não chegou a ser consultada. Fontes que não aparecem não foram pedidas nesta consulta.</p>
-<table><tr><th>Fonte</th><th>Com resposta</th><th>Sem resposta</th></tr>`)
-		for _, c := range open.Coverage {
-			w(`<tr><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, h(c[0]), h(c[1]), h(c[2]))
-		}
-		w(`</table>`)
-	}
-	if len(open.Rows) > 0 {
-		w(`<table><tr><th>Endereço ou transação</th><th>Rede</th><th>Fatos (na data da consulta)</th><th>Indícios a confirmar</th></tr>`)
-		for _, o := range open.Rows {
-			w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(o.Address), h(o.Chain), list(o.Facts), list(o.Leads))
-		}
-		w(`</table>`)
-	}
-
+	osintSection(w, open, f.ref)
 	findings(w, es, f, r, hopChecks, direction)
 	if len(crossChain) > 0 {
 		w(`<h2>5-L. Transferências entre redes</h2>
@@ -979,6 +882,44 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 </body></html>
 `)
 	return b.String()
+}
+
+// osintSection writes 5-A: what each OSINT run found and which sources answered.
+func osintSection(w func(string, ...any), runs []osintRun, ref map[string]string) {
+	runs = slices.DeleteFunc(runs, func(o osintRun) bool { return o.Entry == "" && len(o.Rows)+len(o.Coverage) == 0 })
+	if len(runs) == 0 {
+		return
+	}
+	w(`<h2>5-A. Achados de fontes abertas (OSINT)</h2>
+<p class="small">As respostas brutas de cada fonte estão preservadas como evidência no registro de cada consulta. <b>Fatos</b> são dados que qualquer pessoa pode conferir na fonte indicada, valendo para o momento da consulta (saldos mudam; a lista da OFAC é atualizada). <b>Indícios</b> são atribuições de terceiros (etiquetas, rótulos de titularidade, denúncias, menções) e devem ser confirmados por outros meios antes de servirem de conclusão.</p>`)
+	for _, o := range runs {
+		entry := ""
+		if o.Entry != "" {
+			entry = " (entrada " + ref[o.Entry] + " do registro)"
+		}
+		if o.Problem != "" {
+			w(`<p class="bad">Consulta%s não incluída: %s.</p>`, entry, h(o.Problem))
+			continue
+		}
+		w(`<h3>Consulta feita em %s (UTC)%s</h3>`, h(fmtTime(o.AsOf)), entry)
+		if len(o.Coverage) > 0 {
+			w(`<p class="small">O que cada fonte respondeu. <b>Sem resposta</b> não significa que nada exista: a fonte falhou, recusou ou não chegou a ser consultada. Fontes que não aparecem não foram pedidas nesta consulta.</p>
+<table><tr><th>Fonte</th><th>Com resposta</th><th>Sem resposta</th></tr>`)
+			for _, c := range o.Coverage {
+				w(`<tr><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, h(c[0]), h(c[1]), h(c[2]))
+			}
+			w(`</table>`)
+		}
+		if len(o.Rows) == 0 {
+			w(`<p>Nenhum achado a destacar nas fontes que responderam.</p>`)
+			continue
+		}
+		w(`<table><tr><th>Endereço ou transação</th><th>Rede</th><th>Fatos (na data da consulta)</th><th>Indícios a confirmar</th></tr>`)
+		for _, x := range o.Rows {
+			w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(x.Address), h(x.Chain), list(x.Facts), list(x.Leads))
+		}
+		w(`</table>`)
+	}
 }
 
 // findings writes sections 5-B to 5-K: what the examiner concluded, traced,
@@ -1084,7 +1025,7 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 	// 5-D. Hubs nobody has named: a service is likely, its owner unknown.
 	tables, skipped := crawlTables(r.Dir(), f.outputs)
 	if len(skipped) > 0 {
-		w(`<p class="small"><b>Arquivos da coleta não usados nas seções 5-D, 5-E e 5-G:</b> %s</p>`, h(strings.Join(skipped, "; ")))
+		w(`<p class="small"><b>Arquivos da coleta não usados nas seções 5-D e 5-E:</b> %s</p>`, h(strings.Join(skipped, "; ")))
 	}
 	if svc := unlabelledServices(tables, taggedValues(es)); len(svc) > 0 {
 		w(`<h2>5-D. Prováveis serviços sem rótulo</h2>
@@ -1146,19 +1087,15 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 	}
 
 	// 5-G. Where funds touched an exchange: what to ask the exchange for.
-	if tps := touchpoints(tables, es); len(tps) > 0 {
-		w(`<h2>5-G. Contatos com exchanges</h2>
-<p class="small">Transações da coleta com endereços que etiquetas aplicadas no visualizador atribuem a uma exchange, ou que o visualizador apontou como provável endereço de depósito (um palpite). Base para pedir dados à exchange. Horário oficial de Brasília (America/Sao_Paulo), com o horário de verão vigente até 2019.</p>
-<table><tr><th>Exchange</th><th>Endereço</th><th>Transação</th><th>Data/hora (UTC)</th><th>Data/hora (Brasília)</th><th>Valor</th></tr>`)
-		const shown = 100
-		for _, t := range tps[:min(len(tps), shown)] {
-			w(`<tr><td>%s</td><td class="hash">%s</td><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(t[0]), h(t[1]), h(t[2]), h(t[3]), h(t[4]), h(t[5]))
+	// The app logs them from the graph, imported or crawled, before each report.
+	var contacts *audit.Entry
+	for i := range es {
+		if es[i].Kind == "exchange contacts" {
+			contacts = &es[i]
 		}
-		w(`</table>`)
-		if len(tps) > shown {
-			w(`<p class="small">Mais %d no arquivo de ligações da coleta.</p>`, len(tps)-shown)
-		}
-		w(`<p class="small"><b>Dados a solicitar à exchange, por endereço:</b> titular da conta (nome, CPF ou CNPJ) e dados cadastrais e de KYC; endereços de depósito atribuídos à conta; histórico de depósitos e saques, com hashes, valores e datas; contas bancárias e chaves PIX vinculadas; registros de acesso (IP, porta lógica, data e hora com fuso) e dispositivos usados.</p>`)
+	}
+	if contacts != nil {
+		exchangeSection(w, *contacts, f.ref[contacts.Hash])
 	}
 
 	// 5-H. What exchanges answered, checked against the graph.
@@ -1383,10 +1320,10 @@ var kindsPT = map[string]string{
 	"export": "exportação", "attachment": "anexo", "view only": "somente leitura", "trace path": "caminho traçado",
 	"crawl started": "coleta iniciada", "crawl loaded": "coleta carregada", "labels applied": "rótulos aplicados",
 	"rows pasted": "linhas coladas", "undo": "desfazer", "copied to clipboard": "copiado",
-	"audit log verified": "registro verificado", "routes between": "caminhos entre dois endereços", "trace withdrawn": "trilha retirada",
+	"audit log verified": "registro verificado", "routes between": "caminhos entre dois endereços", "trace withdrawn": "trilha retirada", "exchange contacts": "contatos com exchanges",
 }
 
-// oldBitcoin warns about a saved trace or route with Bitcoin amounts whose
+// oldBitcoin warns about a saved trace, route or exchange contact with Bitcoin amounts whose
 // graph did not cap each link at what its sender put in (before v0.48.0).
 func oldBitcoin(d map[string]any) string {
 	capped, _ := d["btc_capped"].(bool)
@@ -1397,6 +1334,11 @@ func oldBitcoin(d map[string]any) string {
 		hop, _ := x.(map[string]any)
 		link, _ := hop["link"].(map[string]any)
 		bitcoin = bitcoin || strings.Contains(str(link["label"]), " BTC")
+	}
+	rows, _ := d["rows"].([]any) // exchange contacts
+	for _, x := range rows {
+		row, _ := x.(map[string]any)
+		bitcoin = bitcoin || row["unit"] == "BTC"
 	}
 	if capped || !bitcoin {
 		return ""
@@ -1580,6 +1522,45 @@ func list(ls []string) string {
 	}
 	b.WriteString("</ul>")
 	return b.String()
+}
+
+// exchangeSection prints an "exchange contacts" step: the graph's transactions
+// with addresses attributed to an exchange, and what to ask it for.
+func exchangeSection(w func(string, ...any), e audit.Entry, ref string) {
+	rows, _ := e.Data["rows"].([]any)
+	if len(rows) == 0 {
+		return
+	}
+	w(`<h2>5-G. Contatos com exchanges</h2>
+<p class="small">Transações do grafo com endereços que uma etiqueta ou o OSINT atribui a uma exchange, ou que o visualizador apontou como provável endereço de depósito (um palpite), como estavam ao gerar o relatório (entrada %s do registro). Base para pedir dados à exchange. Ligações de tokens falsos ou só de provável envenenamento de endereço ficam de fora. Em Bitcoin, o valor é um limite superior: uma transação pode ter vários remetentes e destinatários. Horário oficial de Brasília (America/Sao_Paulo), com o horário de verão vigente até 2019.</p>
+<table><tr><th>Exchange</th><th>Endereço</th><th>Sentido</th><th>Outra parte</th><th>Transação</th><th>Data/hora (UTC)</th><th>Data/hora (Brasília)</th><th>Valor</th></tr>`, ref)
+	for _, x := range rows {
+		r, _ := x.(map[string]any)
+		way := "saiu da exchange para"
+		if in, _ := r["received"].(bool); in {
+			way = "entrou na exchange, vindo de"
+		}
+		other := h(str(r["other"]))
+		if n := int(num(r["others"])); n > 1 {
+			other += fmt.Sprintf(" e mais %d", n-1)
+		}
+		utc, brt := str(r["date"]), ""
+		if t, err := time.Parse(time.RFC3339, utc); err == nil {
+			utc, brt = t.UTC().Format(time.DateTime), t.In(brasilia).Format(time.DateTime)
+		}
+		amount := ""
+		if v := num(r["amount"]); v > 0 {
+			amount = strings.Replace(strconv.FormatFloat(v, 'f', -1, 64), ".", ",", 1) + " " + str(r["unit"])
+		}
+		w(`<tr><td>%s</td><td class="hash">%s</td><td>%s</td><td class="hash">%s</td><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`,
+			h(str(r["exchange"])), h(str(r["address"])), way, other, h(orDash(str(r["tx"]))), h(orDash(utc)), h(orDash(brt)), h(orDash(amount)))
+	}
+	w(`</table>`)
+	if n := int(num(e.Data["more"])); n > 0 {
+		w(`<p class="small">E mais %d no grafo.</p>`, n)
+	}
+	w("%s", oldBitcoin(e.Data))
+	w(`<p class="small"><b>Dados a solicitar à exchange, por endereço:</b> titular da conta (nome, CPF ou CNPJ) e dados cadastrais e de KYC; endereços de depósito atribuídos à conta; histórico de depósitos e saques, com hashes, valores e datas; contas bancárias e chaves PIX vinculadas; registros de acesso (IP, porta lógica, data e hora com fuso) e dispositivos usados.</p>`)
 }
 
 // bcbSection prints a "bcb lists" step: each CNPJ root's listings, or

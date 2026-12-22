@@ -184,6 +184,35 @@ function findDeposits() {
   });
   return out;
 }
+// The transactions between an exchange's entity, or a likely deposit, and any
+// other, for the report's section 5-G: one row per transaction, address and
+// direction. Links the filters hide count too; fake tokens and poisoning don't.
+function exchangeContacts() {
+  const who = new Map(), guesses = findDeposits(), found = new Map(), most = 500;
+  graph.forEachNode((k) => { const e = exchangeOf(k); if (e) who.set(k, e); });
+  for (const [k, e] of guesses) who.set(k, e + ' (provável depósito)');
+  graph.forEachEdge((e, a, s, t) => {
+    if (s === t || isFake(a)) return;
+    const hashes = (a.p || []).find((p) => p[2] === 'hashes' || p[0] === 'Transaction hashes');
+    const txs = a.tx ? Object.entries(a.tx.rows) : [[hashes ? hashes[1] : '\u0000', [1, a.amt, a.t0]]];
+    const valued = a.tx ? a.tx.hasV : a.amt >= 0;
+    for (const [k, other] of [[s, t], [t, s]]) {
+      if (!who.has(k) || (guesses.has(k) && k === s)) continue; // a likely deposit pays only its exchange, which has the row
+      for (const [hash, [, amount, date]] of txs) {
+        const known = hash[0] !== '\u0000', id = [k, k === t, known ? hash : e + hash, a.unit].join('\u0000');
+        const row = found.get(id) || { exchange: who.get(k), address: nodeLabel(k), received: k === t, other: nodeLabel(other), others: 0, tx: known ? hash : '', date: '', amount: null, unit: a.unit };
+        const at = parseTime(date);
+        if (!isNaN(at)) row.date = new Date(at).toISOString().replace('T00:00:00.000Z', ''); // midnight is a date without a time
+        if (valued) row.amount = +(row.amount + amount).toPrecision(15);
+        row.others++;
+        found.set(id, row);
+      }
+    }
+  });
+  const guess = (r) => r.exchange.endsWith(')');
+  const rows = [...found.values()].sort((x, y) => guess(x) - guess(y) || x.date.localeCompare(y.date));
+  return { rows: rows.slice(0, most), more: Math.max(0, rows.length - most), btc_capped: meta.btcCapped };
+}
 // Deposit clusters (Victor, 2020): an exchange gives each customer a deposit
 // address of their own, so the EVM addresses that pay one are likely one
 // customer. Anyone can pay one, though, the victim included, so this is a

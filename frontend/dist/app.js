@@ -2878,11 +2878,17 @@ async function showCaseLog() {
       step('timestamp requested', { path, entry: r.seq, hash: r.hash, ots: r.ots_file || '', tsa: s.tsa, tsa_time: r.tsr_time || '' }, cid);
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
+  // The case report's exchange section comes from the graph as it is at the click.
+  const makeReport = async (path) => {
+    const s = stampSettings();
+    if (path === info.case && graph) await GV.app.LogStep(cid, 'exchange contacts', exchangeContacts());
+    return GV.app.MakeReport(path, { Number: s.caseNo, Examiner: s.examiner, Org: s.org, Notes: '' }, !offline);
+  };
   const report = async (path, id) => {
-    save(); const s = stampSettings();
+    save();
     say(id, '', 'Writing the report…');
     try {
-      const r = await GV.app.MakeReport(path, { Number: s.caseNo, Examiner: s.examiner, Org: s.org, Notes: '' }, !offline);
+      const r = await makeReport(path);
       say(id, r.ok ? 'good' : 'bad', `Report written: ${r.path} (SHA-256 ${r.sha256.slice(0, 16)}…)` + (r.ok ? '' : ` — the log has ${r.problems} problem(s), listed in the report`));
       step('report written', { path: r.path, sha256: r.sha256, log: path }, cid);
     } catch (e) { say(id, 'bad', String(e.message || e)); }
@@ -2943,7 +2949,7 @@ async function showCaseLog() {
     save(); const s = stampSettings();
     busy(true); b.dataset.armed = ''; say('fi', '', 'Writing the report…');
     try {
-      const r = await GV.app.MakeReport(info.case, { Number: s.caseNo, Examiner: s.examiner, Org: s.org, Notes: '' }, !offline);
+      const r = await makeReport(info.case);
       if (r.problems && !anyway) {
         say('fi', 'bad', `O registro tem ${r.problems} problemas: veja o relatório. Clique de novo para empacotar assim mesmo.`);
         b.dataset.armed = '1';

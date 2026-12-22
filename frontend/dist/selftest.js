@@ -213,6 +213,22 @@
     check('only imported files of the case are packaged', pkg && pkg.files.join() === btoa('mine') && /Not a file of this case: other\.csv/.test($('fiFiles').textContent),
       `${pkg && pkg.files} ${$('fiFiles').textContent}`);
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    // An imported graph's exchange transactions are logged before its report is written.
+    $('newGraph').click(); await wait(200);
+    csv('from,to,value_eth,timestamp,tx_hash\n'
+      + `${A('1')},${A('e')},2,2024-01-01T10:00:00Z,0xin\n${A('2')},${A('e')},3,2024-01-01T10:00:00Z,0xin\n`
+      + `${A('e')},${A('3')},1,2024-01-02,0xout\n${A('1')},${A('2')},9,2024-01-03,0xelse\n`, 'exchange.csv'); await wait(300);
+    graph.getNodeAttribute(key(A('e')), 'd').props.push(['tag_label', 'binance 1', 'tag_label'], ['tag_category', 'exchange', 'tag_category']);
+    hiddenNodes.add(key(A('1'))); applyFilters();
+    let atReport;
+    App.MakeReport = async () => { atReport = await GV.app.CaseSteps(caseId(), ['exchange contacts']); throw new Error('selftest'); };
+    $('exportBtn').click(); await wait(400); $('clR').click(); await wait(400);
+    App.MakeReport = real.MakeReport; hiddenNodes.clear(); applyFilters();
+    const contacts = ((atReport || [])[0] || { data: { rows: [] } }).data.rows
+      .map((r) => [r.exchange, r.address === A('e'), r.received, r.others, r.tx, r.date, r.amount, r.unit].join());
+    check('exchange contacts are in the case log when the report is written',
+      contacts.join(' ') === 'binance,true,true,2,0xin,2024-01-01T10:00:00.000Z,5,ETH binance,true,false,1,0xout,2024-01-02,1,ETH binance (provável depósito),false,true,1,0xelse,2024-01-03,9,ETH', contacts.join(' '));
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
     // A crawl that ends while another tab is open is added to its own case.
     App.StartCrawl = () => Promise.resolve();
     App.ReadTextFile = (f) => Promise.resolve(f === 'e' ? `from,to\n${A('a')},${A('d')}\n` : '');

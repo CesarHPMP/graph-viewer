@@ -450,6 +450,11 @@ outside it: these are probably that exchange's deposit addresses, which is
 where a court order to the exchange gets results. They are marked as a guess
 (`likely_deposit_of` and an `inference` note), not as a tag.
 
+**Exchange contacts.** When the app writes a case report, it logs the graph's
+transactions with exchanges and likely deposits, crawled or imported, whatever
+the filters hide, and the report lists them in section 5-G with what to ask
+each exchange for. `graph-viewer report` uses the last list the app logged.
+
 Public tags are only as good as their source: each tag says where it came
 from and when, so check it before relying on it.
 
@@ -527,8 +532,9 @@ the report say how many addresses each source answered for, and an empty
 no answer within 6 minutes of retries, is not asked again in that run.
 
 Like a crawl, `--audit` records every lookup with its raw response, and the
-app timestamps the run. The chain-of-custody report of an OSINT run lists the
-notable findings. Every source except OFAC learns which addresses were looked
+app timestamps the run. The chain-of-custody report of an OSINT run, and of
+every case it was added to, lists the notable findings (section 5-A). A run
+whose files no longer match what the case log holds is named, not used. Every source except OFAC learns which addresses were looked
 up.
 
 This replaces `osint_addresses.py`. Two differences: that script's OFAC check

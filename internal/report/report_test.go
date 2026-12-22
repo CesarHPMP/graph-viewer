@@ -43,7 +43,11 @@ func TestReport(t *testing.T) {
 	l.Add("quesito", map[string]any{"number": 2, "question": "Os fundos chegaram à exchange?", "answer": "Sim, ver trilha.", "traces": []string{"Vítima até exchange"}, "entities": []string{}})
 	l.Add("asset seized", map[string]any{"address": "TSTATE", "asset": "USDT", "amount": 1500.5, "watched": true, "txid": "0xh1", "txid_in_graph": "in the graph, not touching this address", "date": "2024-02-15", "brl": "R$ 7.456,50", "ptax": "4.971 (boletim 2024-02-15 15:48:58)", "depositary": "Banco X"})
 	l.Add("exchange reply", map[string]any{"file": "resposta.csv", "rows": [][]string{{"0xh1", "0xseed", "confirmed", "ANA (***.456.789-**)"}, {"0xzz", "0xelse", "not_in_graph", ""}}})
-	l.Add("tags applied", map[string]any{"entities": 1, "values": []any{"0xtagged"}, "exchanges": []any{[]any{"0xnext", "binance"}}})
+	l.Add("tags applied", map[string]any{"entities": 1, "values": []any{"0xtagged"}})
+	l.Add("exchange contacts", map[string]any{"rows": []any{map[string]any{"exchange": "removida", "unit": "ETH"}}})
+	l.Add("exchange contacts", map[string]any{"btc_capped": true, "more": 7, "rows": []any{
+		map[string]any{"exchange": "binance", "address": "0xnext", "received": true, "other": "0xpath", "others": 3, "tx": "0xt1", "date": "2018-12-01T02:00:00.000Z", "amount": 5.5, "unit": "USDT"},
+		map[string]any{"exchange": "kucoin", "address": "0xk", "other": "0xpath", "others": 1, "date": "2019-01-02", "amount": nil, "unit": "BTC"}}})
 	l.Add("finding rejected", map[string]any{"entity": "0xexch", "finding": "Binance deposit", "basis": "ofício 12/2026"})
 	l.Close(map[string]any{"status": "finished"})
 
@@ -74,8 +78,15 @@ func TestReport(t *testing.T) {
 	if !strings.Contains(page, "5-F. Anexos") || !strings.Contains(page, "resposta.pdf") || !strings.Contains(page, "dados pessoais") || !r.OK() {
 		t.Errorf("attachment not listed, or the log fails: %v", r.Problems)
 	}
-	if !strings.Contains(page, "5-G. Contatos com exchanges") || !strings.Contains(page, "<td>binance</td><td class=\"hash\">0xnext</td><td class=\"hash\">0xt1</td><td>2018-12-01 02:00:00</td><td>2018-12-01 00:00:00</td><td>5 USDT</td>") {
-		t.Error("exchange touchpoint missing or wrong")
+	for _, want := range []string{"5-G. Contatos com exchanges", "E mais 7 no grafo",
+		`<td>binance</td><td class="hash">0xnext</td><td>entrou na exchange, vindo de</td><td class="hash">0xpath e mais 2</td><td class="hash">0xt1</td><td>2018-12-01 02:00:00</td><td>2018-12-01 00:00:00</td><td>5,5 USDT</td>`,
+		`<td>kucoin</td><td class="hash">0xk</td><td>saiu da exchange para</td><td class="hash">0xpath</td><td class="hash">—</td><td>2019-01-02</td><td>—</td><td>—</td>`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("exchange contacts lack %q", want)
+		}
+	}
+	if strings.Contains(page, "<td>removida") {
+		t.Error("only the latest exchange contacts describe the graph of this report")
 	}
 	for _, want := range []string{"5-E. Pendências", "0xnext</td><td>além da profundidade", "0xwait</td><td>encontrado e não expandido", "0xfail</td><td>consulta falhou", "0xstop</td><td>coleta interrompida"} {
 		if !strings.Contains(page, want) {
@@ -101,7 +112,7 @@ func TestReport(t *testing.T) {
 	if !strings.Contains(page, "FALHA") {
 		t.Error("changed output not reported")
 	}
-	if !strings.Contains(page, "e.csv: SHA-256 diferente") || strings.Contains(page, "0xnext</td><td>além") || strings.Contains(page, "5-G.") {
+	if !strings.Contains(page, "e.csv: SHA-256 diferente") || strings.Contains(page, "0xnext</td><td>além") {
 		t.Error("a changed edges CSV was still used")
 	}
 	// A proof that doesn't belong to the log is a problem.
@@ -212,19 +223,44 @@ func TestReportBCBLists(t *testing.T) {
 	}
 }
 
-// A Bitcoin transaction has a row per input and output, so what an exchange
-// put in or got is the sum of its rows, not the first one.
-func TestBitcoinAmount(t *testing.T) {
-	tb := table{role: "edges", col: map[string]int{"tx_hash": 0, "from": 1, "to": 2, "from_value_btc": 3, "to_value_btc": 4, "fee_btc": 5, "node_address": 6}}
-	for _, node := range []string{"n1", "n2"} { // the crawl expanded two addresses of the transaction
-		for _, in := range [][2]string{{"ex", "0.5"}, {"ex", "0.5"}, {"b", "1"}} {
-			for _, out := range [][2]string{{"x", "0.7"}, {"x", "0.7"}, {"y", "0.59"}} {
-				tb.rows = append(tb.rows, []string{"t1", in[0], out[0], in[1], out[1], "0.01", node})
-			}
+// A case report has the findings of every OSINT run added to its graph, and
+// names a run whose files are gone or no longer match what the case log holds.
+func TestCaseReportOSINT(t *testing.T) {
+	root := t.TempDir()
+	run := func(name, address string) map[string]any {
+		dir := filepath.Join(root, name)
+		l, _ := audit.Create(dir, nil, false)
+		l.Add("start", map[string]any{"tool": "graph-viewer", "chain": "osint"})
+		file := filepath.Join(dir, "osint.json")
+		os.WriteFile(file, []byte(`{"metadata":{"run_at":"2026-12-22T10:00:00Z","per_source":true},"results":[{"address":"`+address+`","flags":["NAMED"],"etherscan_tag":"Tag of `+address+`","checked":["etherscan tags"]}]}`), 0o644)
+		l.File("output", "osint json", file)
+		hash, _ := l.Close(nil)
+		return map[string]any{"run_folder": dir, "audit_final_hash": hash}
+	}
+	caseDir := filepath.Join(root, "case")
+	l, _ := audit.Create(filepath.Join(caseDir, "s1"), nil, false)
+	l.Add("start", map[string]any{"session": "viewer"})
+	l.Add("osint loaded", run("one", "0xone"))
+	l.Add("osint loaded", run("two", "0xtwo"))
+	l.Add("osint loaded", run("changed", "0xchanged"))
+	l.Add("osint loaded", map[string]any{"run_folder": filepath.Join(root, "gone"), "audit_final_hash": "x"})
+	replaced := run("replaced", "0xreplaced")
+	replaced["audit_final_hash"] = strings.Repeat("0", 64)
+	l.Add("osint loaded", replaced)
+	l.Close(nil)
+	os.WriteFile(filepath.Join(root, "changed", "osint.json"), []byte(`{"results":[{"address":"0xforged","flags":["NAMED"]}]}`), 0o644)
+	page, _, err := Build(context.Background(), caseDir, Case{}, false, "test")
+	if err != nil || strings.Contains(page, "%!") {
+		t.Fatal(err, "or a format verb does not match its value")
+	}
+	for _, want := range []string{"(UTC) (entrada 2 do registro)", "Tag of 0xone", "(UTC) (entrada 3 do registro)", "Tag of 0xtwo",
+		"Consulta (entrada 4 do registro) não incluída", "Consulta (entrada 5 do registro) não incluída", "Consulta (entrada 6 do registro) não incluída"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %q", want)
 		}
 	}
-	if spent, got := amountOf(tb, 4, "from"), amountOf(tb, 13, "to"); spent != "1 BTC" || got != "1.4 BTC" { // were 0.5 and 0.7
-		t.Errorf("spent %s, got %s", spent, got)
+	if strings.Contains(page, "0xforged") || strings.Contains(page, "Tag of 0xreplaced") || strings.Count(page, "<h2>5-A.") != 1 {
+		t.Error("findings that don't match the case log were used, or the section repeats")
 	}
 }
 
@@ -281,6 +317,8 @@ func TestOldBitcoinAmounts(t *testing.T) {
 		{"routes between", map[string]any{"max_flow": flow("BTC")}, 1},
 		{"routes between", map[string]any{"max_flow": flow("BTC"), "btc_capped": true}, 0},
 		{"routes between", map[string]any{"max_flow": flow("ETH")}, 0},
+		{"exchange contacts", map[string]any{"rows": []any{map[string]any{"unit": "BTC"}}, "btc_capped": false}, 1},
+		{"exchange contacts", map[string]any{"rows": []any{map[string]any{"unit": "BTC"}}, "btc_capped": true}, 0},
 	} {
 		dir := t.TempDir()
 		l, _ := audit.Create(dir, nil, false)
