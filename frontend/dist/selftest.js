@@ -334,7 +334,20 @@
       && (await kinds(own, 'crawl loaded')) === 1 && !texts.join().includes('suspect'), texts.join());
     openCrawler('btc'); $('cResume').checked = true; $('cAdd').checked = false; const count = tabs.length;
     runCrawler(); await wait(300);
-    check('Continue stays in its case', tabs.length === count && caseId() === own && (await kinds(own, 'crawl started')) === 2);
+    crawlEnd({ stopped: true }); $('dCrawl').close();
+    // Continue brings back the options of the crawl it continues, also after a
+    // restart, when the boxes are at their defaults again.
+    for (const chain of ['btc', 'tron']) {
+      await GV.app.LogStep(own, 'crawl started', { chain, run_folder: '/deep-' + chain, args: ['--depth', '6', '--window-days', '90', '--direction', 'backward'] });
+      const kept = runs[own]; runs[own] = { chain, nodes: 'n', edges: 'e', dir: '/deep-' + chain };
+      $('cResume').checked = false; $('cDepth').value = 3; $('cWin').value = 270; $('cDir').value = 'forward';
+      openCrawler(chain); $('cResume').click(); await wait(300);
+      check(`Continue keeps the depth of the ${chain} crawl`, /--depth 6 .*--window-days 90 --direction backward/.test($('cCmd').textContent), $('cCmd').textContent);
+      $('dCrawl').close(); runs[own] = kept;
+    }
+    $('cDepth').value = 3; $('cWin').value = 270; $('cDir').value = 'forward';
+    openCrawler('btc'); $('cResume').checked = true; runCrawler(); await wait(300);
+    check('Continue stays in its case', tabs.length === count && caseId() === own && (await kinds(own, 'crawl started')) === 5);
     crawlEnd({ stopped: true }); $('dCrawl').close(); $('cResume').checked = false; $('cAdd').checked = true;
     // A crawl that failed halfway loads what it found and says it is not complete.
     openCrawler('btc', '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'); runCrawler(); await wait(300);
@@ -461,6 +474,11 @@
     const kept0 = noteOf(A('b'));
     sanctions = { found: new Map(), asOf: '2026-12-23T00:00:00Z', sha256: 'newer' }; applyChecks();
     check('an address a newer OFAC list leaves out is not sanctioned', /^OFAC/.test(kept0) && noteOf(A('b')) === 'my note' && !propsOf(A('b')).has('ofac_entity') && !propsOf(A('b')).has('osint_flags'), kept0 + ' then ' + noteOf(A('b')) + JSON.stringify([...propsOf(A('b'))]));
+    // A list saved earlier on the day OSINT found the address says nothing newer.
+    osint(labelled, `${A('b')},OFAC SANCTIONED: BAD,SANCTIONED,BAD (SDN 1),,ofac 2026-12-24T15:00:00Z`);
+    const listAt = (time) => { sanctions = { found: new Map(), asOf: `2026-12-24T${time}Z`, sha256: time }; applyChecks(); return propsOf(A('b')).has('ofac_entity'); };
+    const sameDay = [listAt('09:00:00'), listAt('16:00:00')].join();
+    check('the OFAC list is compared by its time', sameDay === 'true,false', sameDay);
     sanctions = wasSanctions; graph.getNodeAttribute(key(A('b')), 'd').notes = '';
     // EXCHANGE goes when the source that said it answers with nothing, and an
     // OSINT label joins the local check's note of an old blacklist.

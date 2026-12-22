@@ -474,7 +474,7 @@ function applyChecks() {
     const value = (h) => (d.props.find((p) => (p[2] || p[0]) === h) || [])[1] || '';
     const list = value('sanctions_list'), since = (list.match(/ as saved (\S+)/) || [])[1] || osintChecked(d.props).get('ofac');
     if (!value('ofac_entity') || sanctions.found.has(d.label) || !/^[\w:]{24,}$/.test(d.label)) return;
-    if (!since || !sanctions.asOf || sanctions.asOf.slice(0, 10) < since.slice(0, 10) || list.includes(sanctions.sha256)) return;
+    if (!since || !sanctions.asOf || sanctions.asOf < since || list.includes(sanctions.sha256)) return;
     const was = JSON.parse(JSON.stringify(d));
     before.push([k, was]);
     d.props = d.props.filter((p) => !OSINT_SOURCES.ofac[0].includes(p[2] || p[0]))

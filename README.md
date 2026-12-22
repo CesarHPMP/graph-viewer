@@ -174,7 +174,8 @@ into the graph and are saved in `~/.graph-viewer/runs/`. **Stop** keeps what
 was found so far, and **Continue the last crawl** picks up the addresses it was
 still going to expand, including the one it was in the middle of. It doesn't
 open hubs, contracts or change outputs, or go past the depth limit, which still
-counts from the seed. Each tab remembers its own last crawl, so Continue never
+counts from the seed. Ticking it brings back that crawl's depth, window and
+direction. Each tab remembers its own last crawl, so Continue never
 resumes another case's. Stopping and continuing gives the same graph as one
 uninterrupted crawl.
 

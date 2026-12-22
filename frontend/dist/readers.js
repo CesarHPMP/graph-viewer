@@ -727,13 +727,17 @@
     if (names.length) flags.push(names.some(([, exchange]) => exchange) ? 'EXCHANGE' : 'NAMED');
     return flags;
   }
+  // Whether a part of a label is a name as the app writes it: alone, or with one
+  // of its details in brackets. Anything else is the examiner's own text.
+  const wroteName = (s, name, details) => s === name || details.some((x) => s === `${name} (${x})`);
   const NAME_FLAGS = ['LABEL_CONFLICT', 'EXCHANGE', 'NAMED'];
   // Graphs saved by v0.53.0 and earlier may name and flag as an exchange an address
   // whose source contradicts itself: corrects both on the entity.
   function correctConflict(n) {
     for (const of of ['owner', 'entity']) {
       const conflict = conflictOf(n.props, of), name = propValue(n.props, of + '_name') || propValue(n.props, of + '_label');
-      if (conflict) n.notes = n.notes.split(' · ').map((s) => (s === name || s.startsWith(name + ' (') ? 'conflicting labels: ' + conflict : s)).join(' · ');
+      const details = [propValue(n.props, of + '_category'), propValue(n.props, of + '_label')];
+      if (conflict) n.notes = n.notes.split(' · ').map((s) => (wroteName(s, name, details) ? 'conflicting labels: ' + conflict : s)).join(' · ');
     }
     const flags = n.props.find((p) => (p[2] || p[0]) === 'osint_flags');
     if (flags && conflictOf(n.props)) flags[1] = [...flags[1].split(' ').filter((f) => f && !NAME_FLAGS.includes(f)), ...nameFlags(n.props)].join(' ');
@@ -748,7 +752,8 @@
     const gone = (list) => { const left = list(now); return list(was).filter((x) => !left.includes(x)); };
     const flags = gone((props) => propValue(props, 'osint_flags').split(' '));
     const names = gone((props) => [...attributions(props).map(([name]) => name), 'conflicting labels: ' + conflictOf(props)]);
-    const stale = (s) => NOTE_FLAGS.some(([re, f]) => re.test(s) && flags.includes(f)) || names.some((n) => s === n || s.startsWith(n + ' ('));
+    const categories = [...propValue(was, 'tag_category').split('\n'), propValue(was, 'owner_category')];
+    const stale = (s) => NOTE_FLAGS.some(([re, f]) => re.test(s) && flags.includes(f)) || names.some((n) => wroteName(s.replace(/ \+\d+ more$/, ''), n, categories));
     return (notes || '').split(' · ').filter((s) => !stale(s)).join(' · ');
   }
 

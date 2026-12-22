@@ -2682,6 +2682,17 @@ function updateCmd() {
   const args = crawlArgs(null).map((a) => (a === '__KEY__' ? (chain === 'tron' ? '"$TRONGRID_KEY"' : blockscoutOn() ? '"$BLOCKSCOUT_KEY"' : '"$ETHERSCAN_KEY"') : shq(a)));
   $('cCmd').textContent = 'graph-viewer ' + chain + ' ' + args.join(' ');
 }
+// Continue starts from the options of the crawl it continues, as its case log has
+// them: another depth, window or direction would not give the same graph.
+async function resumeOptions() {
+  const cid = caseId(), run = lastRun();
+  if (!$('cResume').checked || run?.chain !== $('cChain').value) return;
+  const started = (await GV.app.CaseSteps(cid, ['crawl started']).catch(() => [])) || [];
+  const args = started.find((e) => e.data.run_folder === run.dir)?.data.args;
+  if (!args || caseId() !== cid) return;
+  for (const [option, id] of [['--depth', 'cDepth'], ['--window-days', 'cWin'], ['--direction', 'cDir']]) $(id).value = args[args.indexOf(option) + 1];
+  updateCmd();
+}
 function openCrawler(chain, seed) {
   if (blocked('crawl')) return;
   if (chain) $('cChain').value = chain;
@@ -2696,12 +2707,13 @@ function openCrawler(chain, seed) {
   $('cIdent').checked = store.get('identContracts', '1') === '1';
   $('cRemember').checked = !!store.get('ethKey', '');
   $('cTronRemember').checked = !!store.get('tronKey', '');
-  updateCmd();
+  updateCmd(); resumeOptions();
   $('dCrawl').showModal();
 }
 $('crawlBtn').onclick = () => { const v = selected ? graph.getNodeAttribute(selected, 'd').label : null; openCrawler(v ? chainOf(v) : null, v && chainOf(v) ? v : null); };
 $('dCrawl').addEventListener('input', updateCmd);
 $('dCrawl').addEventListener('change', updateCmd);
+['cResume', 'cChain'].forEach((id) => $(id).addEventListener('change', resumeOptions));
 $('cCopy').onclick = async (ev) => {
   ev.preventDefault();
   try { await navigator.clipboard.writeText($('cCmd').textContent); ev.target.textContent = 'Copied'; }

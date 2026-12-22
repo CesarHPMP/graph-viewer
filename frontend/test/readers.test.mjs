@@ -101,6 +101,15 @@ test('a graph saved with the exchange name and flag opens with the conflict', ()
   assert.deepEqual([flags(good), good.notes], ['EXCHANGE MENTIONED', 'Binance']);
 });
 
+test('a label the examiner added to stays when the source behind the name changes', () => {
+  const typed = 'Binance (confirmado pelo ofício 12/2026)', was = [...owner('Exchange Cold Wallet'), ['tag_label', 'kraken 2'], ['tag_category', 'exchange']];
+  for (const [notes, want] of [[typed, typed], ['Binance · my note', 'my note'], ['kraken 2 (exchange) +1 more', ''], ['kraken 2 (exchange) da vítima', 'kraken 2 (exchange) da vítima']]) {
+    assert.equal(R.currentNotes(notes, was, []), want);
+  }
+  const saved = (notes) => R.readJson({ n: [['bc1a', 'Address', 0, 0, owner('Blackmail'), notes]], e: [] }).nodes[0].notes;
+  assert.deepEqual([saved(typed), saved('Binance (Blackmail)')], [typed, 'conflicting labels: Binance (Exchange) / Blackmail']);
+});
+
 test('a crawl CSV names the conflict, not the exchange', () => {
   const rows = R.parseCsv('address,role,entity_name,entity_category,entity_label\nbc1a,PATH,Binance,Exchange,Blackmail\nbc1b,PATH,Kraken,Exchange,Exchange Cold Wallet\n');
   const { nodes } = R.readCsvs([{ name: 'n.csv', rows, map: R.guessMapping(rows[0], 'n.csv') }]);
