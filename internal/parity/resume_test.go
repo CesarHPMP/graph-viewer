@@ -80,8 +80,9 @@ func TestResumeUnexpanded(t *testing.T) {
 // Stopping a crawl in the middle of an address and continuing with
 // --resume-unexpanded must give the same edges as one uninterrupted run.
 func TestStopThenContinue(t *testing.T) {
-	for _, chain := range []string{"eth", "btc"} {
-		t.Run(chain, func(t *testing.T) {
+	for _, c := range [][2]string{{"eth", "1"}, {"eth", "2"}, {"btc", "1"}, {"btc", "2"}} { // the mock chains go on past depth 1
+		chain, depth := c[0], c[1]
+		t.Run(chain+" depth "+depth, func(t *testing.T) {
 			var srv http.Handler = mockchain.NewETH()
 			seed, base := mockchain.ESeed, []string{"--api-key", "test"}
 			if chain == "btc" {
@@ -103,7 +104,7 @@ func TestStopThenContinue(t *testing.T) {
 				dir = d
 			}
 			args := func(extra ...string) []string {
-				return append(append([]string{"--rate-sleep", "0", "--depth", "2", "--max-addresses", "50"}, base...), extra...)
+				return append(append([]string{"--rate-sleep", "0", "--depth", depth, "--max-addresses", "50"}, base...), extra...)
 			}
 			runOnce := func(ctx context.Context, a []string) error {
 				p, err := crawl.Parse("t", a, map[string][]crawl.Opt{"eth": eth.Options, "btc": btc.Options}[chain])

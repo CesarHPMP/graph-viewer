@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -111,6 +112,21 @@ func TestContinueFollowsPaidChange(t *testing.T) {
 	}
 	if roles, log, err := runCrawl(t, t.TempDir(), url, resumeArgs(dir)...); err != nil || roles["W"] == "" {
 		t.Errorf("continuing did not find W: %v %v\n%s", roles, err, log)
+	}
+}
+
+// Continuing keeps the depth limit counted from the seed.
+func TestContinueKeepsDepth(t *testing.T) {
+	url := serveChain(t, []payment{{[]string{"S"}, []string{"A"}}, {[]string{"A"}, []string{"B"}}, {[]string{"B"}, []string{"C"}}, {[]string{"C"}, []string{"D"}}}, nil)
+	full, part, more := t.TempDir(), t.TempDir(), t.TempDir()
+	runCrawl(t, full, url, "--seed", "S", "--depth", "2")
+	runCrawl(t, part, url, "--seed", "S", "--depth", "2", "--max-addresses", "2")
+	runCrawl(t, more, url, append(resumeArgs(part), "--depth", "2")...)
+	for _, f := range []string{"e.csv", "n.csv"} {
+		want, _ := os.ReadFile(filepath.Join(full, f))
+		if got, _ := os.ReadFile(filepath.Join(more, f)); string(got) != string(want) || len(want) == 0 {
+			t.Errorf("%s after continuing:\n%s\nin one run:\n%s", f, got, want)
+		}
 	}
 }
 

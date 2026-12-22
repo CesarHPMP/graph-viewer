@@ -249,9 +249,9 @@ type Node struct {
 }
 
 type frontierItem struct {
-	addr string
-	role string
-	base int64 // depth of this address in the earlier run
+	addr        string
+	role        string
+	depth, base int64 // it is queued at depth, plus base in the files
 }
 
 type queued struct {
@@ -484,7 +484,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 		k.recordNode(seed, "SEED", 0, nil, map[bool]string{true: "history_possibly_truncated"}[truncated], nil, nil)
 		queue = append(queue, queued{seed, 0, txs, true, 0})
 	} else {
-		k.log.Printf("[resume] re-queuing %d frontier address(es) as new depth 0 (depth_offset=%d)\n", len(frontier), k.depthOffset)
+		k.log.Printf("[resume] re-queuing %d frontier address(es)\n", len(frontier))
 		for _, f := range frontier {
 			a := strings.ToLower(f.addr)
 			if f.role == "HUB_TERMINAL" && !k.cfg.ReexpandHubs {
@@ -495,7 +495,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 			if f.role == "HUB_TERMINAL" || f.role == "FETCH_FAILED" {
 				recheck[a] = true
 			}
-			queue = append(queue, queued{a, 0, nil, false, f.base})
+			queue = append(queue, queued{a, f.depth, nil, false, f.base})
 		}
 	}
 
@@ -686,7 +686,7 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 	for _, a := range k.nodeOrder {
 		n := k.nodes[a]
 		if n.MinDepth == deepest {
-			frontier = append(frontier, frontierItem{n.Address, n.Role, deepest})
+			frontier = append(frontier, frontierItem{n.Address, n.Role, 0, deepest})
 		}
 	}
 	k.depthOffset = deepest
@@ -977,7 +977,7 @@ var Options = []crawl.Opt{
 	{Name: "--terminal-mode", Kind: "str", Default: "leaf", Choices: []string{"leaf", "inbound_only"}},
 	{Name: "--resume-from-nodes", Kind: "str"},
 	{Name: "--resume-from-edges", Kind: "str"},
-	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level"},
+	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level. --depth still counts from the seed"},
 	{Name: "--reexpand-hubs", Kind: "flag"},
 	{Name: "--label-csv", Kind: "str", Help: "CSV with address,label[,category] columns"},
 	{Name: "--source", Kind: "str", Default: "etherscan", Choices: []string{"etherscan", "blockscout"}, Help: "Where to read the network: Etherscan (needs --api-key) or Blockscout (optimism and celo; a free key is optional but far faster)"},
@@ -1056,7 +1056,7 @@ func (k *crawler) unexpandedFrontier(isExpansion func(*pycsv.Row) bool) []fronti
 		if expanded[a] || n.Role == "HUB_TERMINAL" {
 			continue
 		}
-		frontier = append(frontier, frontierItem{a, n.Role, n.MinDepth})
+		frontier = append(frontier, frontierItem{a, n.Role, n.MinDepth, 0})
 		if k.depthOffset < 0 || n.MinDepth < k.depthOffset {
 			k.depthOffset = n.MinDepth
 		}

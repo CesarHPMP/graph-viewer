@@ -171,10 +171,12 @@ permissions there: your user folder is closed to other accounts by default.
 In the app, click **Run a crawler**, pick the chain, paste a seed address (or a
 Bitcoin transaction hash) and press **Run crawler**. Results load straight
 into the graph and are saved in `~/.graph-viewer/runs/`. **Stop** keeps what
-was found so far, and **Continue the last crawl** picks up every address it
-found but didn't get to, including the one it was in the middle of. Each tab
-remembers its own last crawl, so Continue never resumes another case's. Stopping
-and continuing gives the same graph as one uninterrupted crawl.
+was found so far, and **Continue the last crawl** picks up the addresses it was
+still going to expand, including the one it was in the middle of. It doesn't
+open hubs, contracts or change outputs, or go past the depth limit, which still
+counts from the seed. Each tab remembers its own last crawl, so Continue never
+resumes another case's. Stopping and continuing gives the same graph as one
+uninterrupted crawl.
 
 The same crawlers also run in a terminal, through either the app binary or
 the standalone `gv-crawl` (a static binary that runs on any Linux):
@@ -204,6 +206,7 @@ new in the Go version:
   every address the earlier run found but didn't expand, not only its
   deepest level. A stopped run leaves a `*_nodes_out.csv.unfinished` file
   naming the address it was in the middle of, which this redoes in full.
+  `--depth` still counts from the seed.
 - `--api-base` (Bitcoin) picks the API: `blockstream` (default), `mempool`
   for mempool.space, or the URL of any Esplora server, such as your own.
 

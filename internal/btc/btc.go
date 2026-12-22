@@ -336,9 +336,9 @@ type queued struct {
 }
 
 type frontierItem struct {
-	addr string
-	role string
-	base int64 // depth of this address in the earlier run
+	addr        string
+	role        string
+	depth, base int64 // it is queued at depth, plus base in the files
 }
 
 type crawler struct {
@@ -501,7 +501,7 @@ func (k *crawler) resolveSeedTx(txid string) ([]frontierItem, error) {
 	for _, p := range outs {
 		k.log.Printf("  -> output: %s  (%.8f BTC)", p.addr, satToBTC(p.sat))
 		k.reached.Add(p.addr, ts)
-		f = append(f, frontierItem{p.addr, "SEED", 0})
+		f = append(f, frontierItem{p.addr, "SEED", 0, 0})
 	}
 	if len(f) == 0 {
 		k.log.Errorf("  [!] no spendable output addresses found in %s", txid)
@@ -635,7 +635,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 			queue = append(queue, queued{seed, 0, txs, true, map[string]bool{seed: true}, truncated, 0})
 		}
 	} else {
-		k.log.Printf("[resume] re-queuing %d frontier address(es) as new depth 0 (depth_offset=%d)\n", len(frontier), k.depthOffset)
+		k.log.Printf("[resume] re-queuing %d frontier address(es)\n", len(frontier))
 		for _, f := range frontier {
 			if f.role == "HUB_TERMINAL" {
 				k.log.Printf("  [skip] %s is a frozen HUB_TERMINAL", f.addr)
@@ -645,7 +645,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				delete(k.visited, f.addr)
 				k.visitedN--
 			}
-			queue = append(queue, queued{f.addr, 0, nil, false, map[string]bool{f.addr: true}, false, f.base})
+			queue = append(queue, queued{f.addr, f.depth, nil, false, map[string]bool{f.addr: true}, false, f.base})
 		}
 	}
 
@@ -879,7 +879,7 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 	frontier := []frontierItem{}
 	for _, a := range k.nodeOrder {
 		if n := k.nodes[a]; n.MinDepth == deepest {
-			frontier = append(frontier, frontierItem{a, n.Role, deepest})
+			frontier = append(frontier, frontierItem{a, n.Role, 0, deepest})
 		}
 	}
 	k.depthOffset = deepest
@@ -1145,7 +1145,7 @@ var Options = []crawl.Opt{
 	{Name: "--tsa", Kind: "str", Help: "With --audit, get an RFC 3161 timestamp of the log's final hash from this authority URL (in Brazil, an ICP-Brasil ACT; 'freetsa' for the free test service). Credentials, if needed, come from GV_TSA_USER and GV_TSA_PASSWORD"},
 	{Name: "--resume-from-nodes", Kind: "str"},
 	{Name: "--resume-from-edges", Kind: "str"},
-	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level"},
+	{Name: "--resume-unexpanded", Kind: "flag", Help: "On resume, continue from every address the earlier run found but did not expand (e.g. after stopping it), not just its deepest level. --depth still counts from the seed"},
 	{Name: "--api-base", Kind: "str", Help: "Bitcoin data source: blockstream (default), mempool, or the URL of an Esplora API"},
 }
 
@@ -1244,7 +1244,7 @@ func (k *crawler) unexpandedFrontier() []frontierItem {
 		if k.expanded[a] || n.Role == "HUB_TERMINAL" || n.ChangeCandidate == true {
 			continue // change outputs are never expanded, by design
 		}
-		frontier = append(frontier, frontierItem{a, n.Role, n.MinDepth})
+		frontier = append(frontier, frontierItem{a, n.Role, n.MinDepth, 0})
 		if k.depthOffset < 0 || n.MinDepth < k.depthOffset {
 			k.depthOffset = n.MinDepth
 		}

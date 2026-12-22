@@ -1,7 +1,7 @@
 [resume] loading previous run from ../eth_forward/eth_nodes_out.csv / ../eth_forward/eth_graph.csv ...
 [resume] loaded 7 addresses, 22 edge rows. Previous deepest frontier = depth 2 (3 address(es)).
 
-[resume] re-queuing 3 frontier address(es) as new depth 0 (depth_offset=2)
+[resume] re-queuing 3 frontier address(es)
 
 [depth 0] 0xb0b0000000000000000000000000000000000004  received_at=2023-11-15T00:13:20+00:00  window=[2023-11-15T00:13:20+00:00 .. 2024-08-11T00:13:20+00:00]  (5/80 visited)
   [recheck] 0x4ab0000000000000000000000000000000000007 is not a hub, expanding
