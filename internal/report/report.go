@@ -59,7 +59,13 @@ func Build(ctx context.Context, dir string, c Case, online bool, version string)
 	if online {
 		hops = checkHops(ctx, r.Dir(), entries)
 	}
-	return render(r, entries, c, version, time.Now().UTC(), hops, osintRuns(ctx, dir, entries), loadBridge(dir)), r, nil
+	var crossChain []bridge.Hop
+	if err := asLogged(dir, "bridge.json", entries); err == nil {
+		crossChain = loadBridge(dir)
+	} else {
+		r.Notes = append(r.Notes, "Transferências entre redes (5-L) não incluídas: "+err.Error())
+	}
+	return render(r, entries, c, version, time.Now().UTC(), hops, osintRuns(ctx, dir, entries), crossChain), r, nil
 }
 
 // checkHops asks a second Bitcoin server whether each saved-trace hop's
@@ -215,6 +221,21 @@ func coverage(fs []*osint.Finding) [][3]string {
 	return out
 }
 
+// asLogged says why a results file next to the log can't be used: its SHA-256
+// is not the one the log has for it. Without such a file there is no error.
+func asLogged(dir, name string, es []audit.Entry) error {
+	sum, _, err := audit.HashFile(filepath.Join(dir, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	for _, e := range es {
+		if err == nil && e.Kind == "output" && strings.HasSuffix(str(e.Data["path"]), name) && str(e.Data["sha256"]) == sum {
+			return nil
+		}
+	}
+	return cmp.Or(err, fmt.Errorf("%s não confere com o SHA-256 registrado; o arquivo mudou depois da consulta", name))
+}
+
 // loadBridge reads a bridge run's links (bridge.json next to the log), if
 // this folder is one.
 func loadBridge(dir string) []bridge.Hop {
@@ -234,7 +255,9 @@ func loadBridge(dir string) []bridge.Hop {
 // the case log holds, and files that match its own log.
 func osintRuns(ctx context.Context, dir string, es []audit.Entry) []osintRun {
 	var out []osintRun
-	if _, err := os.Stat(filepath.Join(dir, "osint.json")); err == nil {
+	if err := asLogged(dir, "osint.json", es); err != nil {
+		out = append(out, osintRun{Problem: err.Error()})
+	} else if _, err := os.Stat(filepath.Join(dir, "osint.json")); err == nil {
 		out = append(out, loadOSINT(dir))
 	}
 	for _, e := range es {

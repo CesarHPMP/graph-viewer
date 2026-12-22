@@ -128,8 +128,10 @@ func TestCrossChainSection(t *testing.T) {
 	dir := t.TempDir()
 	l, _ := audit.Create(dir, nil, false)
 	l.Add("start", map[string]any{"tool": "graph-viewer", "chain": "bridge"})
+	file := filepath.Join(dir, "bridge.json")
+	os.WriteFile(file, []byte(`{"results":[{"tx":"0xs","hops":[{"bridge":"deBridge","src_chain":"arbitrum","src_tx":"0xs","dst_chain":"tron","dst_tx":"t1","status":"Fulfilled","matched_by":"deBridge orderId 0xord"}]}]}`), 0o644)
+	l.File("output", "bridge results", file)
 	l.Close(nil)
-	os.WriteFile(filepath.Join(dir, "bridge.json"), []byte(`{"results":[{"tx":"0xs","hops":[{"bridge":"deBridge","src_chain":"arbitrum","src_tx":"0xs","dst_chain":"tron","dst_tx":"t1","status":"Fulfilled","matched_by":"deBridge orderId 0xord"}]}]}`), 0o644)
 	page, _, err := Build(context.Background(), dir, Case{}, false, "test")
 	if err != nil || !strings.Contains(page, "5-L. Transferências entre redes") || !strings.Contains(page, "<td>confirmada</td><td>deBridge orderId 0xord</td>") {
 		t.Errorf("cross-chain section missing (%v)", err)
@@ -318,8 +320,10 @@ func TestOSINTCoverage(t *testing.T) {
 		dir := t.TempDir()
 		l, _ := audit.Create(dir, nil, false)
 		l.Add("start", map[string]any{"tool": "graph-viewer", "chain": "osint"})
+		file := filepath.Join(dir, "osint.json")
+		os.WriteFile(file, []byte(`{"metadata":{"run_at":"2026-12-22T10:00:00Z"`+meta+`},"results":[`+results+`]}`), 0o644)
+		l.File("output", "osint json", file)
 		l.Close(nil)
-		os.WriteFile(filepath.Join(dir, "osint.json"), []byte(`{"metadata":{"run_at":"2026-12-22T10:00:00Z"`+meta+`},"results":[`+results+`]}`), 0o644)
 		p, _, err := Build(context.Background(), dir, Case{}, false, "test")
 		if err != nil || strings.Contains(p, "%!") {
 			t.Fatal(err, "or a format verb does not match its value")
@@ -469,11 +473,13 @@ func TestReportNamesSources(t *testing.T) {
 	l, _ := audit.Create(dir, nil, false)
 	l.Add("start", map[string]any{"session": "viewer"})
 	l.Add("exchange contacts", map[string]any{"rows": []any{map[string]any{"exchange": "kraken", "source": "CryptoLabel", "unit": "BTC"}}, "btc_capped": true})
-	l.Close(nil)
-	os.WriteFile(filepath.Join(dir, "osint.json"), []byte(`{"metadata":{"run_at":"2026-12-22T10:00:00Z","per_source":true},"results":[
+	file := filepath.Join(dir, "osint.json")
+	os.WriteFile(file, []byte(`{"metadata":{"run_at":"2026-12-22T10:00:00Z","per_source":true},"results":[
 		{"address":"bc1a","flags":["EXCHANGE"],"cryptolabel":{"Name":"Binance","Category":"Exchange","Label":"Blackmail"},
 		"mentions":{"total":1,"counts":{"web":1},"items":[{"source":"web","url":"https://e/1","title":"Ransom <address>","excerpt":"bc1a"}]}},
 		{"address":"bc1b","flags":["EXCHANGE"],"cryptolabel":{"Name":"Kraken","Category":"Exchange","Label":"Exchange Cold Wallet"}}]}`), 0o644)
+	l.File("output", "osint json", file)
+	l.Close(nil)
 	page, _, err := Build(context.Background(), dir, Case{}, false, "test")
 	if err != nil {
 		t.Fatal(err)
@@ -511,6 +517,32 @@ func TestEventLogMasksIDs(t *testing.T) {
 	for _, full := range []string{"12345678901", "1234567890", "12345678000195", "987.654.321-00", "98.765.432/0001-10"} {
 		if strings.Contains(page, full) {
 			t.Errorf("has %q", full)
+		}
+	}
+}
+
+// A run's own results that are not the ones its log recorded are named, not
+// printed: changed after the run, or never written by it.
+func TestChangedResultsAreNotUsed(t *testing.T) {
+	for _, logged := range []bool{true, false} {
+		dir := t.TempDir()
+		l, _ := audit.Create(dir, nil, false)
+		l.Add("start", map[string]any{"tool": "graph-viewer"})
+		for name, forged := range map[string]string{
+			"osint.json":  `{"metadata":{"per_source":true},"results":[{"address":"0xa","flags":["NAMED"],"cryptolabel":{"Name":"FORGED"}}]}`,
+			"bridge.json": `{"results":[{"tx":"0xs","hops":[{"bridge":"FORGED","src_tx":"0xs"}]}]}`,
+		} {
+			file := filepath.Join(dir, name)
+			if logged {
+				os.WriteFile(file, []byte(`{"results":[]}`), 0o644)
+				l.File("output", name, file)
+			}
+			os.WriteFile(file, []byte(forged), 0o644)
+		}
+		l.Close(nil)
+		page, _, err := Build(context.Background(), dir, Case{}, false, "test")
+		if err != nil || strings.Contains(page, "FORGED") || !strings.Contains(page, "não incluída: osint.json não confere") || !strings.Contains(page, "(5-L) não incluídas: bridge.json não confere") {
+			t.Errorf("logged %v: forged results used, or not named (%v)", logged, err)
 		}
 	}
 }
