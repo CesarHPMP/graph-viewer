@@ -101,16 +101,16 @@ func TestFreezeCheckRateLimit(t *testing.T) {
 		r.freezes(f)
 		return f
 	}
-	if f := run(); f.Unchecked != nil || f.FrozenAsOf == "" || f.FrozenList() != "" {
+	if f := run(); len(f.Unchecked) != 0 || f.FrozenAsOf == "" || f.FrozenList() != "" {
 		t.Fatalf("after one rate-limit answer: %+v", f)
 	}
 	broken = true
-	if f := run(); f.FrozenAsOf != "" || !strings.Contains(f.FrozenList(), "inconclusive") || !strings.HasPrefix(f.BlacklistText(), "inconclusive") {
-		t.Fatalf("a failed check reads as %q / %q, checked at %q", f.FrozenList(), f.BlacklistText(), f.FrozenAsOf)
+	if f := run(); f.FrozenAsOf != "" || !slices.Equal(f.Unchecked, []string{"blacklist history", "freeze"}) || len(f.Checked) != 0 {
+		t.Fatalf("a failed check: checked %v, unchecked %v, at %q", f.Checked, f.Unchecked, f.FrozenAsOf)
 	}
 	// A freeze confirmed before a later token's call failed stays, with its read time.
 	f := &Finding{Frozen: []Frozen{{"USDT", 25}}}
-	(&runner{}).freezeFailed(f, "2026-12-20T00:00:00Z", nil, nil)
+	(&runner{ctx: context.Background()}).freezeFailed(f, "2026-12-20T00:00:00Z", errSkipped)
 	if f.FrozenList() != "USDT 25.00; other tokens inconclusive: the check failed" || f.FrozenAsOf == "" {
 		t.Errorf("partial check: %q at %q", f.FrozenList(), f.FrozenAsOf)
 	}
@@ -137,8 +137,8 @@ func TestEthStablecoins(t *testing.T) {
 	}
 	broken = true
 	f.Balance.TxCount = 3 // an empty-looking address with activity would be EMPTIED
-	if err := r.ethStablecoins(f); err == nil || !slices.Contains(f.Unchecked, "stablecoin balance") {
-		t.Errorf("a failed read was taken as a balance: %v %v", err, f.Unchecked)
+	if r.check(f, "stablecoin balance", r.ethStablecoins(f)); !slices.Contains(f.Unchecked, "stablecoin balance") {
+		t.Errorf("a failed read was taken as a balance: %v", f.Errors)
 	}
 	if r.flag(f); len(f.Flags) != 0 {
 		t.Errorf("flags from an unread balance: %v", f.Flags)

@@ -847,7 +847,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		if cfg.Net.ID != "1" {
 			log.Errorf("  [labels] CryptoLabel covers Ethereum mainnet only; no lookups on %s", cfg.Net.Name)
 		} else {
-			k.entities = labels.Lookup(lctx, "ethereum", k.nodeOrder, cfg.LookupLimit, cfg.Transport, log)
+			k.entities, _, _ = labels.Lookup(lctx, "ethereum", k.nodeOrder, cfg.LookupLimit, cfg.Transport, log)
 		}
 	}
 	if cfg.Identify {

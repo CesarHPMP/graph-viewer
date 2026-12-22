@@ -39,7 +39,7 @@ func (f *Finding) FrozenList() string {
 	for _, z := range f.Frozen {
 		p = append(p, fmt.Sprintf("%s %.2f", z.Token, z.Balance))
 	}
-	if slices.Contains(f.Unchecked, "freeze") { // what was confirmed stays; the rest is unknown
+	if len(p) > 0 && slices.Contains(f.Unchecked, "freeze") { // what was confirmed stays; the rest is unknown
 		p = append(p, "other tokens inconclusive: the check failed")
 	}
 	return strings.Join(p, "; ")
@@ -47,55 +47,55 @@ func (f *Finding) FrozenList() string {
 
 // freezes asks each freezable stablecoin whether it froze the address and,
 // if so, what it holds there. The state can change, so the read time is kept.
-func (r *runner) freezes(f *Finding) error {
+func (r *runner) freezes(f *Finding) {
 	call := r.tronCall
 	word := ""
 	switch f.Chain {
 	case "eth":
 		if r.cfg.EtherscanKey == "" {
-			return nil
+			return
 		}
 		call, word = r.ethCall, strings.TrimPrefix(strings.ToLower(f.Address), "0x")
 	case "tron":
 		word = strings.TrimPrefix(tron.ToHex(f.Address), "0x")
 	}
 	if len(word) != 40 {
-		return nil
+		return
 	}
 	word = strings.Repeat("0", 24) + word // the address as one ABI word
 	var history error
-	if f.Blacklist, history = r.blacklistHistory(f); history != nil {
-		f.Unchecked = append(f.Unchecked, "blacklist history")
-	}
+	f.Blacklist, history = r.blacklistHistory(f)
+	r.check(f, "blacklist history", history)
 	asOf := time.Now().UTC().Format(time.RFC3339)
 	for _, s := range freezable[f.Chain] {
 		frozen, err := call(s.contract, s.isFrozen+word)
 		if err != nil {
-			return r.freezeFailed(f, asOf, fmt.Errorf("%s: %w", s.token, err), history)
+			r.freezeFailed(f, asOf, fmt.Errorf("%s: %w", s.token, err))
+			return
 		}
 		if frozen.Sign() == 0 {
 			continue
 		}
 		held, err := call(s.contract, balanceOf+word)
 		if err != nil {
-			return r.freezeFailed(f, asOf, fmt.Errorf("%s balance: %w", s.token, err), history)
+			r.freezeFailed(f, asOf, fmt.Errorf("%s balance: %w", s.token, err))
+			return
 		}
 		amount, _ := new(big.Float).Quo(new(big.Float).SetInt(held), big.NewFloat(1e6)).Float64()
 		f.Frozen = append(f.Frozen, Frozen{s.token, amount})
 		r.log.Errorf("  [!] FROZEN: %s %s at %s (%.2f held)", f.Chain, s.token, f.Address, amount)
 	}
 	f.FrozenAsOf = asOf // only a complete check has a read time
-	return history
+	r.check(f, "freeze", nil)
 }
 
 // freezeFailed records a freeze check that stopped partway: inconclusive,
 // though a freeze already confirmed keeps its read time.
-func (r *runner) freezeFailed(f *Finding, asOf string, err, history error) error {
-	f.Unchecked = append(f.Unchecked, "freeze")
+func (r *runner) freezeFailed(f *Finding, asOf string, err error) {
+	r.check(f, "freeze", err)
 	if len(f.Frozen) > 0 {
 		f.FrozenAsOf = asOf
 	}
-	return errors.Join(err, history)
 }
 
 // ethCall runs a read-only contract call through Etherscan.
@@ -114,10 +114,10 @@ func (r *runner) tronCall(contract, data string) (*big.Int, error) {
 	hdr := r.tronHeader()
 	hdr["Content-Type"] = "application/json"
 	b, code, err := r.send("POST", TronGridAPI+"/wallet/triggerconstantcontract", body, hdr)
-	r.pause()
 	if err != nil {
 		return nil, err
 	}
+	r.pause()
 	var res struct {
 		Result         struct{ Result bool } `json:"result"`
 		ConstantResult []string              `json:"constant_result"`

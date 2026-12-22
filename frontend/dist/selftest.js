@@ -250,6 +250,15 @@
     check('export mask is a checkbox, not a stretched box', rect($('expMask')).width < 40, rect($('expMask')).width);
     $('dExport').close();
 
+    // OSINT: a source that did not answer is named, with how far it got.
+    csv(`from,to\n${A('a')},${A('b')}\n`, 'osint.csv'); await wait(300);
+    const osint = (header, ...rows) => applyOsint(R.parseCsv([header, ...rows].join('\n')));
+    osint('address,osint_checked,osint_unchecked,osint_errors', `${A('a')},cryptolabel,ofac,ofac: HTTP 500`, `${A('b')},,"ofac, cryptolabel",cryptolabel: HTTP 429: Daily limit`);
+    showPanel('findings');
+    check('findings name what was not checked', !$('fGaps').hidden && /ofac: 0 of 2 answered \(HTTP 500\)/.test($('fGaps').textContent)
+      && /cryptolabel: 1 of 2 answered \(HTTP 429: Daily limit\)/.test($('fGaps').textContent), $('fGaps').textContent);
+    showPanel('');
+
     // Findings: grey-out ends when the panel closes or on Esc.
     showPanel('findings'); $('fDim').checked = true; $('fDim').oninput();
     showPanel('filters');

@@ -36,9 +36,10 @@ type Entity struct {
 // Lookup names up to limit addresses of chain ("bitcoin", "ethereum",
 // "tron"). Addresses with no known owner are left out of the result. It
 // stops early, keeping what it has, when the service refuses (for example
-// past the daily limit).
-func Lookup(ctx context.Context, chain string, addrs []string, limit int, transport http.RoundTripper, log crawl.Log) map[string]Entity {
-	out := map[string]Entity{}
+// past the daily limit): answered says how many addresses it got through,
+// and err why the next one failed.
+func Lookup(ctx context.Context, chain string, addrs []string, limit int, transport http.RoundTripper, log crawl.Log) (out map[string]Entity, answered int, err error) {
+	out = map[string]Entity{}
 	if limit <= 0 {
 		limit = 200
 	}
@@ -49,25 +50,25 @@ func Lookup(ctx context.Context, chain string, addrs []string, limit int, transp
 	hc := &http.Client{Timeout: 20 * time.Second, Transport: transport}
 	key := os.Getenv("GV_CRYPTOLABEL_KEY")
 	found := 0
-	for i, a := range addrs {
-		e, err := one(ctx, hc, key, chain, a)
-		if err != nil {
-			if ctx.Err() != nil {
-				break
+	for _, a := range addrs {
+		var e Entity
+		if e, err = one(ctx, hc, key, chain, a); err != nil {
+			if ctx.Err() == nil {
+				log.Errorf("  [labels] stopped after %d lookup(s): %v", answered, err)
 			}
-			log.Errorf("  [labels] stopped after %d lookup(s): %v", i, err)
 			break
 		}
+		answered++
 		if e.Name != "" || e.Label != "" {
 			out[a] = e
 			found++
 		}
-		if err := crawl.Sleep(ctx, 0.2); err != nil {
+		if err = crawl.Sleep(ctx, 0.2); err != nil {
 			break
 		}
 	}
 	log.Printf("[labels] %d of %d address(es) have a known owner (cryptolabel.io)", found, len(addrs))
-	return out
+	return out, answered, err
 }
 
 type answer struct {

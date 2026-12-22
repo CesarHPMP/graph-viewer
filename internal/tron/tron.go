@@ -780,7 +780,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		if stopped {
 			lctx = context.Background()
 		}
-		k.entities = labels.Lookup(lctx, "tron", k.order, cfg.LookupLimit, cfg.Transport, log)
+		k.entities, _, _ = labels.Lookup(lctx, "tron", k.order, cfg.LookupLimit, cfg.Transport, log)
 	}
 	if cfg.Identify {
 		k.identify(stopped)

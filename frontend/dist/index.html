@@ -52,7 +52,7 @@ main{position:relative;display:grid;grid-template-columns:44px auto minmax(0,1fr
 #rail svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #rail [data-p=help]{margin-top:auto}
 aside{width:260px;grid-column:2}#stage{grid-column:3}#details{grid-column:4}aside>[data-p]{display:none}aside>[data-p].on{display:block}
-.chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}#fList{max-height:none}#fSrc,#fText{width:100%;margin:4px 0}
+#fGaps ul{margin:6px 0;padding-left:16px;overflow-wrap:anywhere}.chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}#fList{max-height:none}#fSrc,#fText{width:100%;margin:4px 0}
 #cmdList{max-height:50dvh;overflow:auto;padding:4px}#cmdList .nb:hover{background:none}#cmdList .nb[aria-selected=true]{background:var(--hover)}
 #cmdQ{width:100%;border:0;border-bottom:1px solid var(--line);padding:14px 16px;font-size:15px;background:none;color:var(--ink);outline:0}
 .col{display:flex;flex-direction:column;gap:6px;align-items:stretch}
@@ -279,6 +279,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
       <label class="check" id="widthAmtL" hidden><input type="checkbox" id="widthAmt" checked> Thicker links for bigger amounts</label>
       <label class="fl">Link values<select id="edgeLabelMode"><option value="select">On the selected entity</option><option value="always">Always</option><option value="off">Never</option></select></label></details></div>
       <div data-p="findings"><h2>Findings</h2>
+        <details id="fGaps" class="small" open hidden></details>
         <div id="fChips" class="chips"></div>
         <select id="fSrc" aria-label="Source"></select>
         <input id="fText" type="search" placeholder="Filter findings…" aria-label="Filter findings">

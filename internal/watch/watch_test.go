@@ -68,7 +68,7 @@ func TestSend(t *testing.T) {
 
 func TestFailed(t *testing.T) {
 	ok := osint.Finding{Balance: &osint.Balance{Unit: "ETH"}}
-	partial := osint.Finding{Balance: &osint.Balance{Unit: "ETH"}, Errors: []string{"balance: USDT balance: HTTP 500"}}
+	partial := osint.Finding{Balance: &osint.Balance{Unit: "ETH"}, Unchecked: []string{"stablecoin balance"}}
 	if failed(ok) || !failed(partial) || !failed(osint.Finding{}) {
 		t.Error("a check with a failed balance read must keep the last state")
 	}

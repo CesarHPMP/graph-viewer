@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,7 +59,11 @@ func clean(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func (r *runner) mentions(items []*Finding) {
+// mentionSources lists the mention searches this run was asked to make.
+func (r *runner) mentionSources() []string {
+	if r.cfg.Skip["mentions"] {
+		return nil
+	}
 	srcs := []string{"bitcointalk", "hackernews"}
 	if r.cfg.RedditID != "" && r.cfg.RedditSecret != "" {
 		srcs = append(srcs, "reddit")
@@ -66,17 +71,15 @@ func (r *runner) mentions(items []*Finding) {
 	if r.cfg.WebKey != "" {
 		srcs = append(srcs, "web")
 	}
-	var active []string
-	for _, s := range srcs {
-		if !r.cfg.Skip[s] {
-			active = append(active, s)
-		}
-	}
+	return slices.DeleteFunc(srcs, func(s string) bool { return r.cfg.Skip[s] })
+}
+
+func (r *runner) mentions(items []*Finding) {
+	active := r.mentionSources()
 	if len(active) == 0 {
 		return
 	}
 	r.log.Printf("[mentions] searching %s for each value ...", strings.Join(active, ", "))
-	dead := map[string]bool{}
 	found := 0
 	for i, f := range items {
 		if r.ctx.Err() != nil {
@@ -84,9 +87,6 @@ func (r *runner) mentions(items []*Finding) {
 		}
 		m := &Mentions{Counts: map[string]int{}}
 		for _, s := range active {
-			if dead[s] {
-				continue
-			}
 			var n int
 			var got []Mention
 			var err error
@@ -100,17 +100,10 @@ func (r *runner) mentions(items []*Finding) {
 			case "web":
 				n, got, err = r.web(f.Address)
 			}
-			if err != nil {
-				if r.ctx.Err() != nil {
-					return
-				}
-				f.Errors = append(f.Errors, s+": "+err.Error())
-				if strings.Contains(err.Error(), "HTTP 401") || strings.Contains(err.Error(), "HTTP 403") || strings.Contains(err.Error(), "HTTP 402") {
-					dead[s] = true
-					r.log.Errorf("  [!] %s refused the request (%v); skipping it for the rest of this run", s, err)
-				}
+			if r.check(f, s, err); err != nil {
 				continue
 			}
+			f.Mentions = m
 			if n > 0 {
 				m.Counts[s] = n
 				m.Total += n
@@ -121,7 +114,6 @@ func (r *runner) mentions(items []*Finding) {
 				}
 			}
 		}
-		f.Mentions = m
 		if m.Total > 0 {
 			found++
 			r.log.Printf("  [mentions] %s: %d (%s)", f.Address, m.Total, CountList(m.Counts))
@@ -159,9 +151,12 @@ func (r *runner) bitcointalk(v string) (int, []Mention, error) {
 		} `json:"data"`
 	}
 	err := r.getJSON(NinjasticAPI+"/posts?"+url.Values{"content": {v}, "limit": {"5"}}.Encode(), nil, &d)
-	_ = crawl.Sleep(r.ctx, 1.05) // 60 a minute
 	if err != nil {
 		return 0, nil, err
+	}
+	_ = crawl.Sleep(r.ctx, 1.05) // 60 a minute
+	if d.Result != "success" {
+		return 0, nil, fmt.Errorf("ninjastic.space answered %q", d.Result)
 	}
 	var out []Mention
 	for _, p := range d.Data.Posts {
@@ -183,10 +178,10 @@ func (r *runner) hackernews(v string) (int, []Mention, error) {
 		} `json:"hits"`
 	}
 	err := r.getJSON(HNAPI+"/search?"+url.Values{"query": {`"` + v + `"`}, "hitsPerPage": {"5"}}.Encode(), nil, &d)
-	r.pause()
 	if err != nil {
 		return 0, nil, err
 	}
+	r.pause()
 	var out []Mention
 	for _, h := range d.Hits {
 		t := h.Title
@@ -242,10 +237,10 @@ func (r *runner) reddit(v string) (int, []Mention, error) {
 	}
 	err = r.getJSON(RedditAPI+"/search?"+url.Values{"q": {`"` + v + `"`}, "limit": {"25"}, "sort": {"relevance"}}.Encode(),
 		map[string]string{"Authorization": "Bearer " + tok, "User-Agent": "graph-viewer/osint (github.com/CesarHPMP/graph-viewer)"}, &d)
-	_ = crawl.Sleep(r.ctx, 1) // 100 a minute
 	if err != nil {
 		return 0, nil, err
 	}
+	_ = crawl.Sleep(r.ctx, 1) // 100 a minute
 	var out []Mention
 	for _, c := range d.Data.Children {
 		x := c.Data

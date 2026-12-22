@@ -144,14 +144,58 @@ func confirmHop(ctx context.Context, rt http.RoundTripper, base, src, from, to, 
 	return "confirmado em " + src
 }
 
-// osintRow is one notable OSINT finding for the report.
 // osintRow is one address's findings, split into facts a reader can check
 // against the named source as of the check time, and leads: third-party
 // attributions and mentions that still need confirming.
 type osintRow struct {
 	Address, Chain, Flags string
 	Facts, Leads          []string
-	AsOf                  string
+}
+
+// osintRun is an OSINT run for the report: its notable findings, and for each
+// source it was asked to check how many addresses got an answer and which did
+// not, so that no answer never reads as nothing found.
+type osintRun struct {
+	AsOf     string
+	Rows     []osintRow
+	Coverage [][3]string // source, answered, not answered and why
+}
+
+// ptSource names OSINT's sources (osint.Sources).
+var ptSource = map[string]string{"ofac": "Lista SDN da OFAC", "library": "Biblioteca de etiquetas", "balance": "Saldo e atividade", "contract code": "Código do contrato",
+	"stablecoin balance": "Saldo em USDT e USDC", "freeze": "Congelamento de USDT e USDC", "blacklist history": "Histórico na lista negra do USDT", "activator": "Ativação da conta Tron",
+	"etherscan tags": "Etiquetas do Etherscan", "cryptolabel": "CryptoLabel", "github": "GitHub", "chainabuse": "Chainabuse",
+	"bitcointalk": "BitcoinTalk (ninjastic.space)", "hackernews": "Hacker News", "reddit": "Reddit", "web": "Busca na web"}
+
+// coverage says, per source, how many addresses it answered for.
+func coverage(fs []*osint.Finding) [][3]string {
+	var out [][3]string
+	for _, s := range osint.Sources {
+		answered, why := 0, ""
+		var missing []string
+		for _, f := range fs {
+			if slices.Contains(f.Checked, s) {
+				answered++
+			} else if slices.Contains(f.Unchecked, s) {
+				missing = append(missing, f.Address)
+			}
+			for _, e := range f.Errors {
+				if msg, ok := strings.CutPrefix(e, s+": "); ok && why == "" {
+					why = " (primeiro erro: " + msg + ")"
+				}
+			}
+		}
+		if answered+len(missing) == 0 {
+			continue
+		}
+		const shown = 5
+		text := strings.Join(missing[:min(len(missing), shown)], ", ")
+		if len(missing) > shown {
+			text += fmt.Sprintf(" e mais %d", len(missing)-shown)
+		}
+		out = append(out, [3]string{ptSource[s], fmt.Sprintf("%d de %d", answered, answered+len(missing)), orDash(text + why)})
+	}
+	return out
 }
 
 // loadBridge reads a bridge run's links (bridge.json next to the log), if
@@ -170,22 +214,26 @@ func loadBridge(dir string) []bridge.Hop {
 
 // loadOSINT reads an OSINT run's findings (osint.json next to the log), if
 // this folder is one, keeping the addresses worth a look.
-func loadOSINT(dir string) []osintRow {
+func loadOSINT(dir string) osintRun {
 	data, err := os.ReadFile(filepath.Join(dir, "osint.json"))
 	if err != nil {
-		return nil
+		return osintRun{}
 	}
 	var d struct {
 		Metadata struct {
-			RunAt    string `json:"run_at"`
-			OFACAsOf string `json:"ofac_as_of"`
+			RunAt     string `json:"run_at"`
+			OFACAsOf  string `json:"ofac_as_of"`
+			PerSource bool   `json:"per_source"`
 		} `json:"metadata"`
 		Results []*osint.Finding
 	}
 	if json.Unmarshal(data, &d) != nil {
-		return nil
+		return osintRun{}
 	}
-	var out []osintRow
+	out := osintRun{AsOf: d.Metadata.RunAt}
+	if d.Metadata.PerSource { // earlier versions did not record who answered
+		out.Coverage = coverage(d.Results)
+	}
 	for _, f := range d.Results {
 		if !f.Notable() {
 			continue
@@ -209,10 +257,10 @@ func loadOSINT(dir string) []osintRow {
 		if len(f.Unchecked) > 0 {
 			var p []string
 			for _, u := range f.Unchecked {
-				p = append(p, map[string]string{"freeze": "congelamento", "blacklist history": "histórico da lista negra"}[u])
+				p = append(p, ptSource[u])
 			}
-			facts = append(facts, "Verificação inconclusiva, a consulta falhou: "+strings.Join(p, ", ")+
-				" (não indica ausência de congelamento nem de inclusão na lista negra)")
+			facts = append(facts, "Não verificado, sem resposta da fonte nesta consulta: "+strings.Join(p, ", ")+
+				" (não indica ausência de registro)")
 		}
 		if len(f.Blacklist) > 0 {
 			var p []string
@@ -280,7 +328,7 @@ func loadOSINT(dir string) []osintRow {
 		if f.GitHub != nil && f.GitHub.Total > 0 {
 			leads = append(leads, fmt.Sprintf("GitHub: citado em %d arquivo(s) de código público", f.GitHub.Total))
 		}
-		out = append(out, osintRow{f.Address, f.Chain, strings.Join(f.Flags, " "), facts, leads, d.Metadata.RunAt})
+		out.Rows = append(out.Rows, osintRow{f.Address, f.Chain, strings.Join(f.Flags, " "), facts, leads})
 	}
 	return out
 }
@@ -662,7 +710,7 @@ func str(v any) string {
 
 var h = html.EscapeString
 
-func render(r audit.Report, es []audit.Entry, c Case, version string, now time.Time, hopChecks map[string]string, osintRows []osintRow, crossChain []bridge.Hop) string {
+func render(r audit.Report, es []audit.Entry, c Case, version string, now time.Time, hopChecks map[string]string, open osintRun, crossChain []bridge.Hop) string {
 	f := gather(es)
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
@@ -818,12 +866,21 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 		w(`</table>`)
 	}
 
-	if len(osintRows) > 0 {
-		asOf := fmtTime(osintRows[0].AsOf)
+	if len(open.Rows)+len(open.Coverage) > 0 {
 		w(`<h2>5-A. Achados de fontes abertas (OSINT)</h2>
-<p class="small">Consulta feita em %s (UTC). As respostas brutas de cada fonte estão preservadas como evidência e registradas acima. <b>Fatos</b> são dados que qualquer pessoa pode conferir na fonte indicada, valendo para o momento da consulta (saldos mudam; a lista da OFAC é atualizada). <b>Indícios</b> são atribuições de terceiros (etiquetas, rótulos de titularidade, denúncias, menções) e devem ser confirmados por outros meios antes de servirem de conclusão.</p>
-<table><tr><th>Endereço ou transação</th><th>Rede</th><th>Fatos (na data da consulta)</th><th>Indícios a confirmar</th></tr>`, h(asOf))
-		for _, o := range osintRows {
+<p class="small">Consulta feita em %s (UTC). As respostas brutas de cada fonte estão preservadas como evidência e registradas acima. <b>Fatos</b> são dados que qualquer pessoa pode conferir na fonte indicada, valendo para o momento da consulta (saldos mudam; a lista da OFAC é atualizada). <b>Indícios</b> são atribuições de terceiros (etiquetas, rótulos de titularidade, denúncias, menções) e devem ser confirmados por outros meios antes de servirem de conclusão.</p>`, h(fmtTime(open.AsOf)))
+	}
+	if len(open.Coverage) > 0 {
+		w(`<p class="small">O que cada fonte respondeu. <b>Sem resposta</b> não significa que nada exista: a fonte falhou, recusou ou não chegou a ser consultada. Fontes que não aparecem não foram pedidas nesta consulta.</p>
+<table><tr><th>Fonte</th><th>Com resposta</th><th>Sem resposta</th></tr>`)
+		for _, c := range open.Coverage {
+			w(`<tr><td>%s</td><td>%s</td><td class="hash">%s</td></tr>`, h(c[0]), h(c[1]), h(c[2]))
+		}
+		w(`</table>`)
+	}
+	if len(open.Rows) > 0 {
+		w(`<table><tr><th>Endereço ou transação</th><th>Rede</th><th>Fatos (na data da consulta)</th><th>Indícios a confirmar</th></tr>`)
+		for _, o := range open.Rows {
 			w(`<tr><td class="hash">%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`, h(o.Address), h(o.Chain), list(o.Facts), list(o.Leads))
 		}
 		w(`</table>`)

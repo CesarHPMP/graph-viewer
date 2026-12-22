@@ -982,7 +982,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 			if stopped {
 				lctx = context.Background()
 			}
-			k.an.entity = labels.Lookup(lctx, "bitcoin", k.labelCandidates(), cfg.LookupLimit, cfg.Transport, log)
+			k.an.entity, _, _ = labels.Lookup(lctx, "bitcoin", k.labelCandidates(), cfg.LookupLimit, cfg.Transport, log)
 			k.an.propagate()
 			for c, owners := range k.an.conflict {
 				log.Errorf("[analyze] cluster %s holds addresses labelled as different owners (%s): common inputs may join different owners, so no owner was inferred for it", c, owners)

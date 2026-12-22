@@ -295,7 +295,7 @@ func Check(ctx context.Context, s *Store, o Options, log crawl.Log) (Result, err
 // failed says whether a check could not read the address's balance, in part
 // or whole; its last state is then kept.
 func failed(f osint.Finding) bool {
-	return f.Balance == nil || slices.ContainsFunc(f.Errors, func(s string) bool { return strings.HasPrefix(s, "balance:") })
+	return f.Balance == nil || slices.Contains(f.Unchecked, "stablecoin balance")
 }
 
 func diff(a, b State) string {

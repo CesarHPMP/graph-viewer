@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,7 +64,11 @@ func (r *runner) blacklistHistory(f *Finding) ([]BlackEvent, error) {
 			r.log.Printf("[osint] USDT blacklist events on %s: AddedBlackList %d, RemovedBlackList %d, DestroyedBlackFunds %d",
 				f.Chain, total["AddedBlackList"], total["RemovedBlackList"], total["DestroyedBlackFunds"])
 		}
-		r.black[f.Chain], r.blackErr[f.Chain] = bl, err
+		r.black[f.Chain] = bl
+		if err != nil {
+			r.blackErr[f.Chain] = errSkipped // for every address after this one
+			return nil, err
+		}
 	}
 	return r.black[f.Chain][strings.ToLower(f.Address)], r.blackErr[f.Chain]
 }
@@ -132,10 +135,10 @@ func (r *runner) tronBlacklist() (map[string][]BlackEvent, error) {
 				Meta struct{ Fingerprint string }
 			}
 			err := r.getJSON(TronGridAPI+"/v1/contracts/"+tron.USDT+"/events?"+q.Encode(), r.tronHeader(), &d)
-			r.pause()
 			if err != nil {
 				return nil, fmt.Errorf("USDT blacklist history (Tron): %w", err)
 			}
+			r.pause()
 			for _, x := range d.Data {
 				who := cmp.Or(x.Result["_user"], x.Result["_blackListedUser"])
 				if !strings.HasPrefix(who, "T") {
@@ -181,9 +184,6 @@ func hexInt(s string) int64 {
 
 // BlacklistText describes the history, like "added 2023-05-01, removed 2024-02-03".
 func (f *Finding) BlacklistText() string {
-	if slices.Contains(f.Unchecked, "blacklist history") {
-		return "inconclusive: the history could not be read"
-	}
 	var p []string
 	for _, e := range f.Blacklist {
 		s := map[string]string{"AddedBlackList": "added", "RemovedBlackList": "removed", "DestroyedBlackFunds": "funds destroyed"}[e.Event] + " " + e.Time[:10]

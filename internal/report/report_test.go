@@ -227,3 +227,30 @@ func TestBitcoinAmount(t *testing.T) {
 		t.Errorf("spent %s, got %s", spent, got)
 	}
 }
+
+// What an OSINT source did not answer is in the report, even when no address
+// has a finding, and never as a blank or as nothing found.
+func TestOSINTCoverage(t *testing.T) {
+	page := func(meta, results string) string {
+		dir := t.TempDir()
+		l, _ := audit.Create(dir, nil, false)
+		l.Add("start", map[string]any{"tool": "graph-viewer", "chain": "osint"})
+		l.Close(nil)
+		os.WriteFile(filepath.Join(dir, "osint.json"), []byte(`{"metadata":{"run_at":"2026-12-22T10:00:00Z"`+meta+`},"results":[`+results+`]}`), 0o644)
+		p, _, err := Build(context.Background(), dir, Case{}, false, "test")
+		if err != nil || strings.Contains(p, "%!") {
+			t.Fatal(err, "or a format verb does not match its value")
+		}
+		return p
+	}
+	failed := `{"address":"0xa","checked":["cryptolabel"],"inconclusive":["freeze"],"errors":["freeze: USDT: HTTP 500"]},{"address":"0xb","inconclusive":["freeze","cryptolabel"]}`
+	p := page(`,"per_source":true`, failed)
+	for _, want := range []string{"5-A.", `<td>Congelamento de USDT e USDC</td><td>0 de 2</td><td class="hash">0xa, 0xb (primeiro erro: USDT: HTTP 500)</td>`, `<td>CryptoLabel</td><td>1 de 2</td><td class="hash">0xb</td>`} {
+		if !strings.Contains(p, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if p := page("", `{"address":"0xa","flags":["NAMED"],"inconclusive":["stablecoin balance"]}`); !strings.Contains(p, "sem resposta da fonte nesta consulta: Saldo em USDT e USDC (") || strings.Contains(p, "Com resposta") {
+		t.Error("a run of an earlier version: the failed balance must be named, without counts it did not record")
+	}
+}

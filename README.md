@@ -491,7 +491,7 @@ about Bitcoin, Ethereum and Tron addresses:
 | Tron activator | Who created a Tron address, when its oldest incoming transaction is a TRX transfer and no TRC20 transfer came earlier (a TRC10 or TRC20 transfer can create an account too, and then nothing is named) (`tron_activator`, `tron_activated_at`, `tron_activation_tx`; a lead in the report). Hubs, tagged addresses and funders with 200 or more outgoing transactions are left out, since services activate countless accounts | none |
 | USDT blacklist history | Fetches every `AddedBlackList`, `RemovedBlackList` and `DestroyedBlackFunds` event of USDT on Ethereum (Etherscan) and on Tron (TronGrid, 200 a page), once per run and only for a chain the run has addresses on (the address is not an indexed topic, so events can't be filtered by it), keeps them as evidence and matches them here: `usdt_blacklist_history` shows when Tether added or removed the address and what it destroyed, even if it is not frozen now. Flag: `BLACKLIST_HISTORY` | Etherscan key for Ethereum |
 | EIP-7702 delegation | Ethereum mainnet only. Reads the account's code (`eth_getCode`, already part of the balance check) for an EIP-7702 delegation and records `delegated_to` with its read time. With the Etherscan key it also asks, once per contract, whether the delegate's source is verified (`delegate_unverified`). `possible_sweeper` is set only when the tag library flags the delegate with abuse; smart wallets use delegation too, so the app never says "compromised". Flag: `DELEGATED` | Etherscan key |
-| Etherscan name tags | The public name tag shown on the address page (best effort: Etherscan often refuses automated page requests, then the run stops asking) | nothing |
+| Etherscan name tags | The public name tag shown on the address page (best effort: Etherscan often refuses automated page requests) | nothing |
 | CryptoLabel | Known owners (exchanges, services) | nothing (1,000 a day) |
 | GitHub | The address in public code (`--github-token`; about 10 searches a minute) | token |
 | Mentions | Where the address or transaction hash appears: BitcoinTalk (ninjastic.space archive) and Hacker News free; Reddit with a free app (`--reddit-id`, `--reddit-secret`); the whole web with a Brave Search or Tavily key (`--web-search-key`, `--web-search`). `--txs EDGES.csv` adds a crawl's transaction hashes. Flag: `MENTIONED` | nothing for BitcoinTalk and Hacker News |
@@ -503,6 +503,13 @@ Each address gets flags: `SANCTIONED`, `FROZEN`, `BLACKLIST_HISTORY`, `DELEGATED
 address, which the viewer adds to the entities as properties and a label such
 as "OFAC SANCTIONED: …") and `osint.json`. In the app, findings can be undone
 like any edit, and a search for a flag finds the entities that have it.
+
+A source that fails, refuses or runs out of lookups never reads as "nothing
+found". Each address lists the sources that answered (`osint_checked`) and
+those that failed or were not asked (`osint_unchecked`), the Findings panel and
+the report say how many addresses each source answered for, and an empty
+`ofac_sanctioned` means the list was not checked. A site that refuses, or gives
+no answer within 2 minutes of retries, is not asked again in that run.
 
 Like a crawl, `--audit` records every lookup with its raw response, and the
 app timestamps the run. The chain-of-custody report of an OSINT run lists the

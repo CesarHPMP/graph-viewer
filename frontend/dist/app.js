@@ -2222,6 +2222,20 @@ function findings() {
   });
   return out;
 }
+// How many addresses each OSINT source answered for, where some got no
+// answer: "cryptolabel: 120 of 300 answered (HTTP 429: …)".
+function unanswered() {
+  const sources = new Map();
+  graph.forEachNode((k, a) => {
+    const p = new Map(a.d.props.map((x) => [x[2] || x[0], x[1]])), errors = (p.get('osint_errors') || '').split('; ');
+    for (const [col, i] of [['osint_checked', 0], ['osint_unchecked', 1]]) for (const s of (p.get(col) || '').split(', ').filter(Boolean)) {
+      const c = sources.get(s) || [0, 0, ''];
+      c[i]++; c[2] = c[2] || (errors.find((e) => e.startsWith(s + ': ')) || '').slice(s.length + 2);
+      sources.set(s, c);
+    }
+  });
+  return [...sources].filter(([, c]) => c[1]).map(([s, [yes, no, why]]) => `${s}: ${fmt(yes)} of ${fmt(yes + no)} answered${why ? ` (${why})` : ''}`);
+}
 function renderFindings() {
   if (railOn !== 'findings' && !findSet) return;
   const all = graph ? findings() : [], src = $('fSrc').value, q = $('fText').value.trim().toLowerCase();
@@ -2235,6 +2249,9 @@ function renderFindings() {
   const shown = all.filter((f) => (!findFlag || f.flags.includes(findFlag)) && (!src || f.sources.includes(src)) && (!$('fErr').checked || f.errors)
     && (!q || [f.a.d.label, f.a.d.notes, ...f.flags, f.errors].join(' ').toLowerCase().includes(q)));
   findSet = $('fDim').checked ? new Set(shown.map((f) => f.k)) : null;
+  const gaps = graph ? unanswered() : [];
+  $('fGaps').innerHTML = gaps.length ? `<summary><h2>Not fully checked</h2></summary>No answer doesn't mean nothing was found.<ul>${gaps.map((g) => `<li>${esc(g)}</li>`).join('')}</ul>` : '';
+  $('fGaps').hidden = !gaps.length;
   $('fList').innerHTML = !all.length ? '<p class="small">No OSINT results yet: run OSINT from ⋯ or on an entity.</p>'
     : shown.slice(0, 300).map((f) => `<button class="nb" data-k="${esc(f.k)}"><span class="dot" style="background:${f.a.color}"></span>`
       + `<span class="l">${esc(f.a.d.label)}</span><span class="e">${esc(f.flags.join(' ') || 'lookup failed')}</span></button>`).join('')

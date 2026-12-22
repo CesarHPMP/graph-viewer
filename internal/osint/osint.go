@@ -158,7 +158,8 @@ type Finding struct {
 	Delegation *Delegation    `json:"eip7702,omitempty"`
 	Blacklist  []BlackEvent   `json:"usdt_blacklist_history,omitempty"`
 	Activator  *Activator     `json:"tron_activator,omitempty"`
-	Unchecked  []string       `json:"inconclusive,omitempty"` // checks that failed: "freeze", "blacklist history"; never read as clean
+	Checked    []string       `json:"checked,omitempty"`      // sources that answered
+	Unchecked  []string       `json:"inconclusive,omitempty"` // sources that failed or were not asked; never read as clean
 	Errors     []string       `json:"errors,omitempty"`
 }
 
@@ -210,16 +211,17 @@ func ChainOf(a string) string {
 var txRe = regexp.MustCompile(`^(0x)?[0-9a-fA-F]{64}$`)
 
 type runner struct {
-	ofacAsOf  string
-	redditTok string
-	redditExp time.Time
-	cfg       Config
-	log       crawl.Log
-	hc        *http.Client
-	ctx       context.Context
-	ofac      map[string][]Sanction
-	// Etherscan blocks scraping at times; stop asking after the first refusal.
-	tagsRefused bool
+	ofacAsOf    string
+	redditTok   string
+	redditExp   time.Time
+	cfg         Config
+	log         crawl.Log
+	hc          *http.Client
+	ctx         context.Context
+	ofac        map[string][]Sanction
+	ofacErr     error           // why the list was not loaded; errSkipped once told
+	libErr      error           // the same for the tag library
+	dead        map[string]bool // hosts that refused or stopped answering in this run
 	lib         *tags.Library
 	sources     map[string]string                  // contract (hex, no 0x) -> "yes", "no" or "unknown": source verified on Etherscan
 	black       map[string]map[string][]BlackEvent // chain -> address (lower case) -> USDT blacklist events
@@ -240,11 +242,11 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		r.hubs[f.Address] = f.Role == "HUB_TERMINAL"
 	}
 	if !cfg.Skip["ofac"] {
-		if err := r.loadOFAC(); err != nil {
+		if r.ofacErr = r.loadOFAC(); r.ofacErr != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			log.Errorf("  [!] OFAC list not loaded: %v (sanctions NOT checked)", err)
+			log.Errorf("  [!] OFAC list not loaded: %v (sanctions NOT checked)", r.ofacErr)
 		}
 	}
 	if !cfg.Skip["library"] {
@@ -270,12 +272,8 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 			stopErr = ctx.Err()
 		}
 	}
-	lctx := ctx
-	if stopErr != nil {
-		lctx = context.Background()
-	}
 	if !cfg.Skip["cryptolabel"] && stopErr == nil {
-		r.owners(lctx, items)
+		r.owners(items)
 	}
 	if cfg.GitHubToken != "" && !cfg.Skip["github"] && stopErr == nil {
 		r.github(items)
@@ -285,6 +283,11 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	}
 	for _, f := range items {
 		r.flag(f)
+		for _, s := range r.wanted(f) {
+			if !slices.Contains(f.Checked, s) && !slices.Contains(f.Unchecked, s) {
+				f.Unchecked = append(f.Unchecked, s)
+			}
+		}
 	}
 	if len(items) == 0 {
 		return stopErr
@@ -370,14 +373,46 @@ func (r *runner) get(u string, hdr map[string]string) ([]byte, int, error) {
 	return r.send("GET", u, nil, hdr)
 }
 
-// send makes a request, retrying failures (see crawl.Fetch).
 func (r *runner) send(method, u string, body []byte, hdr map[string]string) ([]byte, int, error) {
 	return r.fetch(method, u, body, hdr, nil)
 }
 
+// errSkipped is a lookup not made, because its source already failed in this run.
+var errSkipped = errors.New("not asked")
+
+// giveUpAfter is how long one lookup may take, retries included.
+var giveUpAfter = 2 * time.Minute
+
+// fetch makes a request, retrying failures (see crawl.Fetch). A host that
+// refuses or never answers is not asked again in this run.
 func (r *runner) fetch(method, u string, body []byte, hdr map[string]string, limited func([]byte) bool) ([]byte, int, error) {
-	return crawl.Fetch(r.ctx, r.hc, func() (*http.Request, error) {
-		req, err := http.NewRequestWithContext(r.ctx, method, u, bytes.NewReader(body))
+	p, err := url.Parse(u)
+	if err != nil {
+		return nil, 0, err
+	}
+	if r.dead[p.Host] {
+		return nil, 0, errSkipped
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, giveUpAfter)
+	defer cancel()
+	b, code, err := r.request(ctx, method, u, body, hdr, limited)
+	if r.ctx.Err() != nil || err == nil && code != 401 && code != 402 && code != 403 {
+		return b, code, err
+	}
+	if r.dead == nil {
+		r.dead = map[string]bool{}
+	}
+	r.dead[p.Host] = true
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = fmt.Errorf("no answer in %s, retries included", giveUpAfter)
+	}
+	r.log.Errorf("  [!] %s refused or did not answer (HTTP %d, %v); it is not asked again in this run, and what it did not answer is marked as not checked", p.Host, code, err)
+	return b, code, err
+}
+
+func (r *runner) request(ctx context.Context, method, u string, body []byte, hdr map[string]string, limited func([]byte) bool) ([]byte, int, error) {
+	return crawl.Fetch(ctx, r.hc, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
 		if err == nil {
 			req.Header.Set("User-Agent", "graph-viewer (github.com/CesarHPMP/graph-viewer)")
 			for k, v := range hdr {
@@ -490,48 +525,84 @@ func ParseSDN(data []byte) (map[string][]Sanction, int, error) {
 
 // ---- per-address lookups ----------------------------------------------------
 
+// check records whether a source answered for an address. What was not asked
+// is no error, but it is unchecked all the same.
+func (r *runner) check(f *Finding, source string, err error) {
+	if err == nil {
+		f.Checked = append(f.Checked, source)
+		return
+	}
+	f.Unchecked = append(f.Unchecked, source)
+	if !errors.Is(err, errSkipped) && r.ctx.Err() == nil {
+		f.Errors = append(f.Errors, source+": "+err.Error())
+	}
+}
+
+// Sources are the names check uses, in the order the report lists them.
+var Sources = []string{"ofac", "library", "balance", "contract code", "stablecoin balance", "freeze", "blacklist history", "activator",
+	"etherscan tags", "cryptolabel", "github", "chainabuse", "bitcointalk", "hackernews", "reddit", "web"}
+
+// wanted lists the sources this run was asked to check for f.
+func (r *runner) wanted(f *Finding) []string {
+	eth, tron, address := f.Chain == "eth", f.Chain == "tron", f.Chain != "tx"
+	balance := address && !r.cfg.Skip["balance"]
+	on := map[string]bool{
+		"ofac": address && !r.cfg.Skip["ofac"], "library": address && !r.cfg.Skip["library"],
+		"balance": balance, "contract code": balance && eth, "stablecoin balance": balance && eth,
+		"freeze": balance && (eth || tron), "blacklist history": balance && (eth || tron), "activator": balance && tron,
+		"etherscan tags": eth && !r.cfg.Skip["tags"], "cryptolabel": address && !r.cfg.Skip["cryptolabel"],
+		"github": r.cfg.GitHubToken != "" && !r.cfg.Skip["github"], "chainabuse": address && r.cfg.ChainabuseKey != "" && !r.cfg.Skip["chainabuse"],
+	}
+	for _, s := range r.mentionSources() {
+		on[s] = true
+	}
+	var out []string
+	for _, s := range Sources {
+		if on[s] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func (r *runner) basic(f *Finding) {
 	if f.Chain == "tx" {
 		return // sanctions, balances and tags are about addresses
 	}
-	if r.ofac != nil {
+	if !r.cfg.Skip["library"] {
+		if r.check(f, "library", r.libErr); r.libErr != nil {
+			r.libErr = errSkipped
+		}
+	}
+	if !r.cfg.Skip["ofac"] {
+		if r.check(f, "ofac", r.ofacErr); r.ofacErr != nil {
+			r.ofacErr = errSkipped
+		}
 		f.Sanctions = r.ofac[f.Address]
 		if len(f.Sanctions) > 0 {
 			r.log.Errorf("  [!] SANCTIONED: %s is on the OFAC SDN list (%s)", f.Address, f.Sanctions[0].Name)
 		}
 	}
 	if !r.cfg.Skip["balance"] {
-		var err error
-		switch f.Chain {
-		case "btc":
-			err = r.btcBalance(f)
-		case "eth":
-			if r.cfg.EtherscanKey != "" {
-				err = r.ethBalance(f)
+		switch {
+		case f.Chain == "btc":
+			r.check(f, "balance", r.btcBalance(f))
+		case f.Chain == "eth" && r.cfg.EtherscanKey != "":
+			err := r.ethBalance(f)
+			if r.check(f, "balance", err); err == nil {
+				r.check(f, "contract code", r.contractCode(f))
+				r.check(f, "stablecoin balance", r.ethStablecoins(f))
 			}
-		case "tron":
-			if err = r.tronBalance(f); err == nil {
-				if err := r.activator(f); err != nil {
-					f.Errors = append(f.Errors, "activator: "+err.Error())
-				}
+		case f.Chain == "tron":
+			err := r.tronBalance(f)
+			if r.check(f, "balance", err); err == nil {
+				r.check(f, "activator", r.activator(f))
 			}
 		}
-		if err != nil {
-			f.Errors = append(f.Errors, "balance: "+err.Error())
-		}
-		if err := r.freezes(f); err != nil {
-			f.Errors = append(f.Errors, "freeze check: "+err.Error())
-			r.log.Errorf("  [!] freeze check inconclusive for %s: %v", f.Address, err)
-		}
+		r.freezes(f)
 	}
-	if f.Chain == "eth" && !r.cfg.Skip["tags"] && !r.tagsRefused {
-		if err := r.ethTag(f); err != nil {
-			f.Errors = append(f.Errors, "etherscan tag: "+err.Error())
-			if strings.Contains(err.Error(), "HTTP 403") {
-				r.tagsRefused = true
-				r.log.Errorf("  [!] Etherscan refused its address page (HTTP 403); name tags skipped for the rest of this run")
-			}
-		}
+	if f.Chain == "eth" && !r.cfg.Skip["tags"] {
+		r.check(f, "etherscan tags", r.ethTag(f))
 	}
 }
 
@@ -554,10 +625,10 @@ func (r *runner) btcBalance(f *Finding) error {
 		} `json:"chain_stats"`
 	}
 	err := r.getJSON(esplora(r.cfg.APIBase)+"/address/"+url.PathEscape(f.Address), nil, &d)
-	r.pause()
 	if err != nil {
 		return err
 	}
+	r.pause()
 	c := d.Chain
 	f.Balance = &Balance{Amount: float64(c.Funded-c.Spent) / 1e8, Unit: "BTC", TxCount: c.TxCount, Received: float64(c.Funded) / 1e8}
 	return nil
@@ -567,10 +638,10 @@ func (r *runner) etherscan(params url.Values, v any) error {
 	params.Set("chainid", "1")
 	params.Set("apikey", r.cfg.EtherscanKey)
 	body, code, err := r.fetch("GET", EtherscanAPI+"?"+params.Encode(), nil, nil, crawl.EtherscanRateLimited)
-	r.pause()
 	if err != nil {
 		return err
 	}
+	r.pause()
 	if code != 200 {
 		return fmt.Errorf("HTTP %d", code)
 	}
@@ -590,19 +661,31 @@ func (r *runner) ethBalance(f *Finding) error {
 		return fmt.Errorf("bad balance %q", b.Result)
 	}
 	eth, _ := new(big.Float).Quo(wei, big.NewFloat(1e18)).Float64()
-	f.Balance = &Balance{Amount: eth, Unit: "ETH"}
-	var c struct{ Result string }
-	if err := r.etherscan(url.Values{"module": {"proxy"}, "action": {"eth_getCode"}, "address": {f.Address}, "tag": {"latest"}}, &c); err == nil {
-		r.delegation(f, c.Result)
-		f.Balance.IsContract = f.Delegation == nil && c.Result != "" && c.Result != "0x" && c.Result != "0x0"
-	}
 	var n struct{ Result string }
-	if err := r.etherscan(url.Values{"module": {"proxy"}, "action": {"eth_getTransactionCount"}, "address": {f.Address}, "tag": {"latest"}}, &n); err == nil && strings.HasPrefix(n.Result, "0x") {
-		if v, err := strconv.ParseInt(n.Result[2:], 16, 64); err == nil {
-			f.Balance.TxCount = v // transactions sent
-		}
+	if err := r.etherscan(url.Values{"module": {"proxy"}, "action": {"eth_getTransactionCount"}, "address": {f.Address}, "tag": {"latest"}}, &n); err != nil {
+		return err
 	}
-	return r.ethStablecoins(f)
+	sent, err := strconv.ParseInt(strings.TrimPrefix(n.Result, "0x"), 16, 64)
+	if err != nil {
+		return fmt.Errorf("bad transaction count %q", n.Result)
+	}
+	f.Balance = &Balance{Amount: eth, Unit: "ETH", TxCount: sent}
+	return nil
+}
+
+// contractCode reads whether the address is a contract or an account that
+// delegated to one.
+func (r *runner) contractCode(f *Finding) error {
+	var c struct{ Result string }
+	if err := r.etherscan(url.Values{"module": {"proxy"}, "action": {"eth_getCode"}, "address": {f.Address}, "tag": {"latest"}}, &c); err != nil {
+		return err
+	}
+	if !strings.HasPrefix(c.Result, "0x") {
+		return fmt.Errorf("etherscan: %s", c.Result)
+	}
+	r.delegation(f, c.Result)
+	f.Balance.IsContract = f.Delegation == nil && c.Result != "0x" && c.Result != "0x0"
+	return nil
 }
 
 // ethStablecoins reads the address's USDT and USDC (one call each). A failed
@@ -613,7 +696,6 @@ func (r *runner) ethStablecoins(f *Finding) error {
 		held, err := r.ethCall(s.contract, balanceOf+word)
 		if err != nil {
 			f.Balance.USDT, f.Balance.USDC = 0, 0
-			f.Unchecked = append(f.Unchecked, "stablecoin balance")
 			return fmt.Errorf("%s balance: %w", s.token, err)
 		}
 		v, _ := new(big.Float).Quo(new(big.Float).SetInt(held), big.NewFloat(1e6)).Float64()
@@ -631,10 +713,10 @@ var tagRe = regexp.MustCompile(`^(.*?)\s*\|\s*Address`)
 
 func (r *runner) ethTag(f *Finding) error {
 	body, code, err := r.get(EtherscanPage+f.Address, map[string]string{"Accept": "text/html", "User-Agent": "Mozilla/5.0 (compatible; graph-viewer)"})
-	_ = crawl.Sleep(r.ctx, 1)
 	if err != nil {
 		return err
 	}
+	_ = crawl.Sleep(r.ctx, 1)
 	if code != 200 {
 		return fmt.Errorf("HTTP %d (Etherscan may refuse automated page requests)", code)
 	}
@@ -670,10 +752,10 @@ func (r *runner) tronBalance(f *Finding) error {
 		} `json:"data"`
 	}
 	err := r.getJSON(TronGridAPI+"/v1/accounts/"+url.PathEscape(f.Address), hdr, &d)
-	r.pause()
 	if err != nil {
 		return err
 	}
+	r.pause()
 	b := &Balance{Unit: "TRX"}
 	if len(d.Data) > 0 {
 		b.Amount = float64(d.Data[0].Balance) / 1e6
@@ -689,26 +771,28 @@ func (r *runner) tronBalance(f *Finding) error {
 	return nil
 }
 
-func (r *runner) owners(ctx context.Context, items []*Finding) {
-	by := map[string][]string{}
-	for _, f := range items {
-		if ch := map[string]string{"btc": "bitcoin", "eth": "ethereum", "tron": "tron"}[f.Chain]; ch != "" {
-			by[ch] = append(by[ch], f.Address)
+func (r *runner) owners(items []*Finding) {
+	for _, ch := range [][2]string{{"btc", "bitcoin"}, {"eth", "ethereum"}, {"tron", "tron"}} {
+		var fs []*Finding
+		var addrs []string
+		for _, f := range items {
+			if f.Chain == ch[0] {
+				fs, addrs = append(fs, f), append(addrs, f.Address)
+			}
 		}
-	}
-	found := map[string]labels.Entity{}
-	for _, ch := range []string{"bitcoin", "ethereum", "tron"} {
-		if len(by[ch]) == 0 {
+		if len(fs) == 0 {
 			continue
 		}
-		for a, e := range labels.Lookup(ctx, ch, by[ch], len(by[ch]), r.cfg.Transport, r.log) {
-			found[a] = e
-		}
-	}
-	for _, f := range items {
-		if e, ok := found[f.Address]; ok {
-			e := e
-			f.Owner = &e
+		found, answered, err := labels.Lookup(r.ctx, ch[1], addrs, len(addrs), r.cfg.Transport, r.log)
+		for i, f := range fs[:min(answered+1, len(fs))] { // the one after the last answer failed
+			if i == answered {
+				r.check(f, "cryptolabel", err)
+				break
+			}
+			r.check(f, "cryptolabel", nil)
+			if e, ok := found[f.Address]; ok {
+				f.Owner = &e
+			}
 		}
 	}
 }
@@ -725,16 +809,11 @@ func (r *runner) github(items []*Finding) {
 		}
 		q := url.Values{"q": {`"` + f.Address + `"`}, "per_page": {"5"}}
 		err := r.getJSON(GitHubAPI+"/search/code?"+q.Encode(), map[string]string{"Authorization": "Bearer " + r.cfg.GitHubToken, "Accept": "application/vnd.github+json"}, &d)
-		if err != nil {
-			if r.ctx.Err() != nil {
-				return
-			}
-			f.Errors = append(f.Errors, "github: "+err.Error())
-			if strings.Contains(err.Error(), "401") {
-				r.log.Errorf("  [!] GitHub refused the token; skipping the rest")
-				return
-			}
-		} else {
+		r.check(f, "github", err)
+		if errors.Is(err, errSkipped) {
+			return
+		}
+		if err == nil {
 			g := &GitHubHits{Total: d.Total}
 			for _, it := range d.Items {
 				g.URLs = append(g.URLs, it.HTMLURL)
@@ -824,8 +903,9 @@ func (r *runner) chainabuse(items []*Finding) {
 		return nil
 	}
 	for _, f := range order {
-		if err := req(f); err != nil {
-			f.Errors = append(f.Errors, "chainabuse: "+err.Error())
+		err := req(f)
+		r.check(f, "chainabuse", err)
+		if err != nil {
 			r.log.Errorf("  [chainabuse] %s: %v", f.Address, err)
 			if strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "403") {
 				return
@@ -953,7 +1033,7 @@ func (f *Finding) Summary() string {
 	return strings.Join(p, " · ")
 }
 
-var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "tron_activator", "tron_activated_at", "tron_activation_tx", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "usdc_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_errors"}
+var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "tron_activator", "tron_activated_at", "tron_activation_tx", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "usdc_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "mentions", "mention_sources", "mention_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_checked", "osint_unchecked", "osint_errors"}
 
 func (r *runner) write(items []*Finding) error {
 	var rows []*pycsv.Row
@@ -973,7 +1053,11 @@ func (r *runner) write(items []*Finding) error {
 		set("chain", f.Chain)
 		set("label", f.Summary())
 		set("osint_flags", strings.Join(f.Flags, " "))
-		set("ofac_sanctioned", len(f.Sanctions) > 0)
+		if slices.Contains(f.Checked, "ofac") {
+			set("ofac_sanctioned", len(f.Sanctions) > 0)
+		} else {
+			set("ofac_sanctioned", "")
+		}
 		set("frozen", f.FrozenList())
 		set("frozen_checked_at", f.FrozenAsOf)
 		set("usdt_blacklist_history", f.BlacklistText())
@@ -1014,6 +1098,9 @@ func (r *runner) write(items []*Finding) error {
 				set("tx_count", b.TxCount)
 			}
 			set("is_contract", b.IsContract)
+			if slices.Contains(f.Unchecked, "contract code") {
+				set("is_contract", "")
+			}
 		} else {
 			for _, k := range []string{"balance", "balance_unit", "usdt_balance", "usdc_balance", "tx_count", "is_contract"} {
 				set(k, "")
@@ -1069,33 +1156,23 @@ func (r *runner) write(items []*Finding) error {
 		for k, v := range map[string][]string{"tag_label": tl, "tag_category": tc, "tag_abuse": ta, "tag_source": ts, "tag_pack": tp, "tag_confidence": tf, "tag_lastmod": tm} {
 			set(k, strings.Join(v, "\n"))
 		}
+		set("osint_checked", strings.Join(f.Checked, ", "))
+		set("osint_unchecked", strings.Join(f.Unchecked, ", "))
 		set("osint_errors", strings.Join(f.Errors, "; "))
 		rows = append(rows, row)
 	}
 	if err := pycsv.WriteFile(r.cfg.Out, csvFields, rows); err != nil {
 		return err
 	}
-	sources := []string{}
-	for _, s := range []struct {
-		name string
-		on   bool
-	}{
-		{"ofac", r.ofac != nil},
-		{"balance", !r.cfg.Skip["balance"]},
-		{"etherscan_tags", !r.cfg.Skip["tags"]},
-		{"cryptolabel", !r.cfg.Skip["cryptolabel"]},
-		{"github", r.cfg.GitHubToken != "" && !r.cfg.Skip["github"]},
-		{"chainabuse", r.cfg.ChainabuseKey != "" && !r.cfg.Skip["chainabuse"]},
-		{"mentions", !r.cfg.Skip["mentions"]},
-		{"tag_library", r.lib != nil},
-	} {
-		if s.on {
-			sources = append(sources, s.name)
+	sources := []string{} // those that answered at least once
+	for _, s := range Sources {
+		if slices.ContainsFunc(items, func(f *Finding) bool { return slices.Contains(f.Checked, s) }) {
+			sources = append(sources, s)
 		}
 	}
 	data, err := json.MarshalIndent(map[string]any{
 		"metadata": map[string]any{
-			"run_at": time.Now().UTC().Format(time.RFC3339), "address_count": len(items), "sources": sources,
+			"run_at": time.Now().UTC().Format(time.RFC3339), "address_count": len(items), "sources": sources, "per_source": true, // checked and inconclusive are complete
 			"nodes_input": r.cfg.Nodes, "tag_packs": r.libPacks(), "ofac_as_of": r.ofacAsOf,
 		},
 		"results": items,
@@ -1141,10 +1218,12 @@ func (r *runner) library(items []*Finding) {
 	}
 	lib, err := tags.Load(dir)
 	if err != nil {
+		r.libErr = err
 		r.log.Errorf("  [!] tag library not loaded: %v", err)
 		return
 	}
 	if len(lib.Packs) == 0 {
+		r.libErr = errors.New("the tag library is empty")
 		r.log.Errorf("  [!] the tag library is empty, so it adds nothing to this run (Tags → Download GraphSense's tags in the app, or \"graph-viewer tags update\")")
 		return
 	}
