@@ -346,6 +346,19 @@
     App.StartCrawl = real.StartCrawl; crawlEnd({ stopped: true }); $('oMent').checked = true;
     check('mentions can be left out', /BitcoinTalk.*Hacker News/.test($('dOsint').textContent) && sent.includes('mentions'), sent.join(' '));
     $('dOsint').close();
+    // Each address goes with its links' networks, and what is only true on one
+    // network says which; an earlier answer about Ethereum stays, named.
+    csv(`from,to,hash,network\n${A('a')},${A('b')},h1,polygon\n${A('c')},${A('a')},h2,polygon\n${A('a')},${A('c')},h3,arbitrum\n`, 'networks.csv'); await wait(300);
+    let list = '';
+    App.StartCrawl = () => Promise.resolve(); App.WriteTextFile = (path, text) => { list = text; return Promise.resolve(); };
+    openOsint(null); $('oRun').click(); await wait(500);
+    App.StartCrawl = real.StartCrawl; App.WriteTextFile = real.WriteTextFile; crawlEnd({ stopped: true }); $('dOsint').close();
+    check('OSINT gets the networks of each address', list.includes(`${A('a')},Address,polygon;arbitrum\n`) && list.includes(`${A('b')},Address,polygon\n`), list);
+    osint('address,chain,frozen,balance,balance_unit,osint_flags,osint_checked', `${A('a')},eth,USDT 5.00,1,ETH,FROZEN,${day(20, 'freeze', 'balance')}`);
+    osint('address,chain,network,balance,balance_unit,osint_checked,osint_unchecked', `${A('a')},eth,polygon,2,POL,${day(21, 'balance')},"network arbitrum, freeze"`);
+    const p4 = graph.getNodeAttribute(key(A('a')), 'd').props.map((p) => p[0] + '=' + p[1]);
+    check('balances and freezes name their network', p4.includes('balance (POL) on polygon=2') && p4.includes('frozen on ethereum=USDT 5.00') && p4.includes('osint_flags=FROZEN')
+      && !p4.some((p) => p.startsWith('balance (ETH)')), p4.join(' | '));
 
     // Findings: grey-out ends when the panel closes or on Esc.
     showPanel('findings'); $('fDim').checked = true; $('fDim').oninput();

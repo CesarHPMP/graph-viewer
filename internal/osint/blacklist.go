@@ -167,7 +167,7 @@ func (r *runner) usdtLogs(topic string, from int64, n int) ([]usdtLog, error) {
 	}
 	q := url.Values{"module": {"logs"}, "action": {"getLogs"}, "address": {freezable["eth"][0].contract}, "topic0": {topic},
 		"fromBlock": {strconv.FormatInt(from, 10)}, "toBlock": {"latest"}, "page": {"1"}, "offset": {strconv.Itoa(n)}}
-	if err := r.etherscan(q, &res); err != nil {
+	if err := r.etherscan("ethereum", q, &res); err != nil {
 		return nil, err
 	}
 	var logs []usdtLog

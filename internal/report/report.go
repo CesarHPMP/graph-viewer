@@ -265,6 +265,7 @@ func loadOSINT(dir string) osintRun {
 		if !f.Notable() {
 			continue
 		}
+		network := cmp.Or(f.Network, map[string]string{"btc": "bitcoin", "eth": "ethereum"}[f.Chain], f.Chain)
 		var facts, leads []string
 		for _, s := range f.Sanctions {
 			l := "Consta da lista SDN da OFAC"
@@ -278,15 +279,15 @@ func loadOSINT(dir string) osintRun {
 			for _, z := range f.Frozen {
 				p = append(p, fmt.Sprintf("%s %.2f", z.Token, z.Balance))
 			}
-			facts = append(facts, "Congelado pelo emissor da stablecoin, conforme o próprio contrato do token: "+strings.Join(p, ", ")+
+			facts = append(facts, "Congelado pelo emissor da stablecoin na rede "+network+", conforme o próprio contrato do token: "+strings.Join(p, ", ")+
 				" (leitura em "+fmtTime(f.FrozenAsOf)+"; a situação pode mudar depois)")
 		}
 		if len(f.Unchecked) > 0 {
 			var p []string
 			for _, u := range f.Unchecked {
-				p = append(p, ptSource[u])
+				p = append(p, cmp.Or(ptSource[u], strings.Replace(u, "network ", "rede ", 1)))
 			}
-			facts = append(facts, "Não verificado, sem resposta da fonte nesta consulta: "+strings.Join(p, ", ")+
+			facts = append(facts, "Não verificado, sem resposta da fonte ou não consultado nesta consulta: "+strings.Join(p, ", ")+
 				" (não indica ausência de registro)")
 		}
 		if len(f.Blacklist) > 0 {
@@ -298,7 +299,7 @@ func loadOSINT(dir string) osintRun {
 				}
 				p = append(p, s)
 			}
-			facts = append(facts, "Histórico na lista negra do USDT ("+map[string]string{"eth": "Ethereum", "tron": "Tron"}[f.Chain]+"), conforme os eventos do próprio contrato: "+strings.Join(p, "; "))
+			facts = append(facts, "Histórico na lista negra do USDT (rede "+network+"), conforme os eventos do próprio contrato: "+strings.Join(p, "; "))
 		}
 		if a := f.Activator; a != nil {
 			leads = append(leads, "Conta Tron ativada por "+a.Address+" (primeiro envio de TRX, em "+fmtTime(a.Time)+", tx "+a.Tx+"): pista de quem a criou; serviços e grandes remetentes ficam de fora")
@@ -314,7 +315,7 @@ func loadOSINT(dir string) osintRun {
 			}
 		}
 		if b := f.Balance; b != nil {
-			t := fmt.Sprintf("Saldo: %g %s", b.Amount, b.Unit)
+			t := fmt.Sprintf("Saldo na rede %s: %g %s", network, b.Amount, b.Unit)
 			if b.USDT != 0 {
 				t += fmt.Sprintf(", %g USDT", b.USDT)
 			}
@@ -363,7 +364,7 @@ func loadOSINT(dir string) osintRun {
 		if f.GitHub != nil && f.GitHub.Total > 0 {
 			leads = append(leads, fmt.Sprintf("GitHub: citado em %d arquivo(s) de código público", f.GitHub.Total))
 		}
-		out.Rows = append(out.Rows, osintRow{f.Address, f.Chain, strings.Join(f.Flags, " "), facts, leads})
+		out.Rows = append(out.Rows, osintRow{f.Address, network, strings.Join(f.Flags, " "), facts, leads})
 	}
 	return out
 }

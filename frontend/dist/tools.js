@@ -28,6 +28,17 @@ function openOsint(keys) {
 }
 $('osintBtn').onclick = () => openOsint(null);
 $('oClose').onclick = (ev) => { ev.preventDefault(); $('dOsint').close(); };
+// The networks of an entity's links, most used first and joined by ";". A
+// bridge link names the chain at each end.
+function linkNetworks(k) {
+  const uses = new Map();
+  graph.forEachEdge(k, (e, a, s) => {
+    const names = ['network', s === k ? 'From chain' : 'To chain'];
+    const name = String(((a.p || []).find((p) => names.includes(p[2] || p[0])) || [])[1] || '').toLowerCase().replace(/[,;]/g, ' ');
+    if (name) uses.set(name, (uses.get(name) || 0) + 1);
+  });
+  return [...uses].sort((x, y) => y[1] - x[1]).map(([name]) => name).join(';');
+}
 $('oRun').onclick = async (ev) => {
   ev.preventDefault();
   if (proc) { GV.app.StopCrawl(); return; }
@@ -40,8 +51,8 @@ $('oRun').onclick = async (ev) => {
   const setRun = (on) => { $('oRun').textContent = on ? 'Stop' : 'Run OSINT'; $('oRun').classList.toggle('danger', on); };
   try {
     const dir = await GV.app.NewRunDir('osint');
-    const rows = ['address,role'];
-    for (const k of targets) { const d = graph.getNodeAttribute(k, 'd'); rows.push(csvCell(d.label) + ',' + csvCell(d.type)); }
+    const rows = ['address,role,network'];
+    for (const k of targets) { const d = graph.getNodeAttribute(k, 'd'); rows.push([d.label, d.type, linkNetworks(k)].map(csvCell).join(',')); }
     await GV.app.WriteTextFile(dir + '/addresses.csv', rows.join('\n') + '\n');
     const A = ['--nodes', dir + '/addresses.csv', '--out', dir + '/osint.csv', '--limit', v('oLimit') || '300', '--chainabuse-limit', v('oCaLimit') || '5'];
     const keys = [];
@@ -104,6 +115,8 @@ const OSINT_SOURCES = {
   library: [['tag_label', 'tag_category', 'tag_abuse', 'tag_source', 'tag_pack', 'tag_confidence', 'tag_lastmod'], ['ABUSE', 'BLACKLIST_TAG', 'MIXER', 'DEFI']],
   'earlier mentions': [['mentions', 'mention_sources', 'mention_links'], ['MENTIONED']],
 };
+// What only holds on the network it was read from, so its name says which.
+const ON_NETWORK = ['freeze', 'blacklist history', 'balance', 'stablecoin balance'];
 // An entity's OSINT properties after a run. found reads a column of the run's
 // row. A source's results are replaced only where it answered or found
 // something; the rest stay, with their flags and the date they were found.
@@ -114,12 +127,15 @@ function mergeOsint(props, found) {
   const answers = (source) => (source === 'earlier mentions' ? answered.has('bitcointalk') && answered.has('hackernews') : answered.has(source));
   for (const [source, [cols, raises]] of Object.entries(OSINT_SOURCES)) {
     if (answers(source) || cols.some(found)) {
-      for (const h of cols) if (found(h)) results.push([h === 'balance' ? `balance (${found('balance_unit')})` : h, found(h), h]);
+      const on = ON_NETWORK.includes(source) && found('network') ? ' on ' + found('network') : '';
+      for (const h of cols) if (found(h)) results.push([(h === 'balance' ? `balance (${found('balance_unit')})` : h) + on, found(h), h]);
       continue;
     }
     const kept = cols.filter((h) => old.has(h));
     if (!kept.length) continue;
-    results.push(...kept.map((h) => old.get(h)));
+    // Earlier versions asked only Ethereum, and didn't say so.
+    const unnamed = (p) => found('network') && ON_NETWORK.includes(source) && !p[0].includes(' on ');
+    results.push(...kept.map((h) => old.get(h)).map((p) => (unnamed(p) ? [p[0] + ' on ethereum', p[1], p[2]] : p)));
     if (!dates.has(source)) dates.set(source, 'unknown'); // found before dates were kept
     // A count of 0, or links alone (possible mentions), raises no flag.
     if (kept.some((h) => !h.endsWith('_links') && +was(h) !== 0)) was('osint_flags').split(' ').filter((f) => raises.includes(f)).forEach((f) => flags.add(f));
@@ -127,7 +143,7 @@ function mergeOsint(props, found) {
   const names = R.attributions(results);
   ['EXCHANGE', 'NAMED'].forEach((f) => flags.delete(f));
   if (names.length) flags.add(names.some(([, exchange]) => exchange) ? 'EXCHANGE' : 'NAMED');
-  const missing = new Set([was('osint_unchecked'), found('osint_unchecked')].join(', ').split(', ').filter((s) => s && !answered.has(s)));
+  const missing = new Set([was('osint_unchecked').replace(/network [^,]*/g, ''), found('osint_unchecked')].join(', ').split(', ').filter((s) => s && !answered.has(s)));
   const summary = [['osint_flags', [...flags].join(' ').trim()], ['osint_checked', [...dates].map((d) => d.join(' ')).join('\n')],
     ['osint_unchecked', [...missing].join(', ')], ['osint_errors', found('osint_errors')]];
   const mine = new Set([...summary.map(([h]) => h), ...Object.values(OSINT_SOURCES).flatMap(([cols]) => cols)]);

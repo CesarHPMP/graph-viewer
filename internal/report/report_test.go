@@ -294,8 +294,16 @@ func TestOSINTCoverage(t *testing.T) {
 	if !strings.Contains(old, "3 (bitcointalk 3): https://e/3. Esta consulta não conferiu") || strings.Contains(old, "o texto recebido não traz") {
 		t.Error("a run of an earlier version did not check the text of its mentions")
 	}
-	if p := page("", `{"address":"0xa","flags":["NAMED"],"inconclusive":["stablecoin balance"]}`); !strings.Contains(p, "sem resposta da fonte nesta consulta: Saldo em USDT e USDC (") || strings.Contains(p, "Com resposta") {
+	if p := page("", `{"address":"0xa","flags":["NAMED"],"inconclusive":["stablecoin balance"]}`); !strings.Contains(p, "sem resposta da fonte ou não consultado nesta consulta: Saldo em USDT e USDC (") || strings.Contains(p, "Com resposta") {
 		t.Error("a run of an earlier version: the failed balance must be named, without counts it did not record")
+	}
+	other := page("", `{"address":"0xa","chain":"eth","network":"polygon","flags":["HIGH_BALANCE"],"balance":{"amount":5,"unit":"POL"},"inconclusive":["network arbitrum"]}`)
+	if !strings.Contains(other, "Saldo na rede polygon: 5 POL") || !strings.Contains(other, "nesta consulta: rede arbitrum (") {
+		t.Error("a balance must name its network, and the networks not asked must be named")
+	}
+	eth := page("", `{"address":"0xa","chain":"eth","flags":["FROZEN"],"frozen":[{"token":"USDT","balance":7}]}`)
+	if !strings.Contains(eth, "stablecoin na rede ethereum") {
+		t.Error("a run that names no network asked Ethereum")
 	}
 }
 

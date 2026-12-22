@@ -506,13 +506,13 @@ about Bitcoin, Ethereum and Tron addresses:
 | Source | What | Needs |
 | --- | --- | --- |
 | OFAC SDN list | Exact match against every "Digital Currency Address" on the US Treasury's sanctions list (downloaded once per run; `--ofac-file` to use a saved copy) | nothing |
-| Balances | Current balance and activity: Esplora (Bitcoin), Etherscan (Ethereum: ETH, USDT and USDC), TronGrid (Tron, TRX and USDT) | Etherscan key for Ethereum |
+| Balances | Current balance and activity: Esplora (Bitcoin), Etherscan (Ethereum: ETH, USDT and USDC; other EVM networks: their own coin only), TronGrid (Tron, TRX and USDT) | Etherscan key for Ethereum |
 | Stablecoin freezes | Asks the USDT and USDC contracts on Ethereum and Tron whether their issuer froze the address (`isBlackListed`, `isBlacklisted`) and, if so, what it still holds. A snapshot: the read time is kept as `frozen_checked_at`. Flag: `FROZEN` | Etherscan key for Ethereum |
 | Tron activator | Who created a Tron address, when its oldest incoming transaction is a TRX transfer and no TRC20 transfer came earlier (a TRC10 or TRC20 transfer can create an account too, and then nothing is named) (`tron_activator`, `tron_activated_at`, `tron_activation_tx`; a lead in the report). Hubs, tagged addresses and funders with 200 or more outgoing transactions are left out, since services activate countless accounts | none |
 | USDT blacklist history | Fetches every `AddedBlackList`, `RemovedBlackList` and `DestroyedBlackFunds` event of USDT on Ethereum (Etherscan) and on Tron (TronGrid, 200 a page), once per run and only for a chain the run has addresses on (the address is not an indexed topic, so events can't be filtered by it), keeps them as evidence and matches them here: `usdt_blacklist_history` shows when Tether added or removed the address and what it destroyed, even if it is not frozen now. Flag: `BLACKLIST_HISTORY` | Etherscan key for Ethereum |
-| EIP-7702 delegation | Ethereum mainnet only. Reads the account's code (`eth_getCode`, already part of the balance check) for an EIP-7702 delegation and records `delegated_to` with its read time. With the Etherscan key it also asks, once per contract, whether the delegate's source is verified (`delegate_unverified`). `possible_sweeper` is set only when the tag library flags the delegate with abuse; smart wallets use delegation too, so the app never says "compromised". Flag: `DELEGATED` | Etherscan key |
-| Etherscan name tags | The public name tag shown on the address page (best effort: Etherscan often refuses automated page requests) | nothing |
-| CryptoLabel | Known owners (exchanges, services) | nothing (1,000 a day) |
+| EIP-7702 delegation | Reads the account's code (`eth_getCode`, already part of the balance check) for an EIP-7702 delegation and records `delegated_to` with its read time. With the Etherscan key it also asks, once per contract, whether the delegate's source is verified (`delegate_unverified`). `possible_sweeper` is set only when the tag library flags the delegate with abuse; smart wallets use delegation too, so the app never says "compromised". Flag: `DELEGATED` | Etherscan key |
+| Etherscan name tags | Ethereum only. The public name tag shown on the address page (best effort: Etherscan often refuses automated page requests) | nothing |
+| CryptoLabel | Known owners (exchanges, services) on Bitcoin, Ethereum and Tron | nothing (1,000 a day) |
 | GitHub | The address in public code (`--github-token`; about 10 searches a minute) | token |
 | Mentions | Where the address or transaction hash appears: BitcoinTalk (ninjastic.space archive) and Hacker News free (a checkbox in the app); Reddit with a free app (`--reddit-id`, `--reddit-secret`); the whole web with a Brave Search or Tavily key (`--web-search-key`, `--web-search`). `--txs EDGES.csv` adds a crawl's transaction hashes. Only a post or page whose returned text holds the address counts, and an excerpt is kept; the others are listed as possible mentions, not confirmed. Flag: `MENTIONED` | nothing for BitcoinTalk and Hacker News |
 | Chainabuse | Scam reports (`--chainabuse-key`; the free key allows 10 calls a month, so `--chainabuse-limit` picks sanctioned and seed addresses first) | key |
@@ -523,6 +523,15 @@ Each address gets flags: `SANCTIONED`, `FROZEN`, `BLACKLIST_HISTORY`, `DELEGATED
 address, which the viewer adds to the entities as properties and a label such
 as "OFAC SANCTIONED: …") and `osint.json`. In the app, findings can be undone
 like any edit, and a search for a flag finds the entities that have it.
+
+An EVM address is asked about on its own network. The app takes it from the
+address's links, and in the terminal it comes from a `network` column in the
+nodes file or from `--network`. Results name the network they were read from.
+An address used on several networks is asked about on the one most of its links
+are on, and the others are listed in `osint_unchecked`. So is all that can't be asked on a
+network: Etherscan's free key doesn't cover BNB Smart Chain, Base, Optimism
+and Avalanche, and stablecoin balances, freezes, the USDT blacklist, name tags
+and CryptoLabel are asked only on Ethereum. Ethereum is never asked instead.
 
 Running OSINT again replaces a source's results only when that source answers.
 Otherwise the earlier ones stay, with their flags, and `osint_checked` shows

@@ -52,7 +52,7 @@ func (r *runner) freezes(f *Finding) {
 	word := ""
 	switch f.Chain {
 	case "eth":
-		if r.cfg.EtherscanKey == "" {
+		if r.cfg.EtherscanKey == "" || !f.onEthereum() {
 			return
 		}
 		call, word = r.ethCall, strings.TrimPrefix(strings.ToLower(f.Address), "0x")
@@ -98,10 +98,10 @@ func (r *runner) freezeFailed(f *Finding, asOf string, err error) {
 	}
 }
 
-// ethCall runs a read-only contract call through Etherscan.
+// ethCall runs a read-only contract call on Ethereum through Etherscan.
 func (r *runner) ethCall(contract, data string) (*big.Int, error) {
 	var res struct{ Result string }
-	if err := r.etherscan(url.Values{"module": {"proxy"}, "action": {"eth_call"}, "to": {contract}, "data": {"0x" + data}, "tag": {"latest"}}, &res); err != nil {
+	if err := r.etherscan("ethereum", url.Values{"module": {"proxy"}, "action": {"eth_call"}, "to": {contract}, "data": {"0x" + data}, "tag": {"latest"}}, &res); err != nil {
 		return nil, err
 	}
 	return word(strings.TrimPrefix(res.Result, "0x"))

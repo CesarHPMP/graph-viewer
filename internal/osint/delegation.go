@@ -27,7 +27,7 @@ func (r *runner) delegation(f *Finding, code string) {
 	if !ok || len(to) != 40 {
 		return
 	}
-	verified, known := r.verified(to)
+	verified, known := r.verified(f.Network, to)
 	if !known {
 		f.Errors = append(f.Errors, "verificação do código do contrato delegado indisponível")
 	}
@@ -43,21 +43,22 @@ func (r *runner) delegation(f *Finding, code string) {
 	}
 }
 
-// verified asks Etherscan, once per contract, whether its source is verified;
+// verified asks Etherscan, once per network and contract, whether its source is verified;
 // known is false when it couldn't say, which is cached too.
-func (r *runner) verified(to string) (verified, known bool) {
-	if v, ok := r.sources[to]; ok {
+func (r *runner) verified(network, to string) (verified, known bool) {
+	key := network + to
+	if v, ok := r.sources[key]; ok {
 		return v == "yes", v != "unknown"
 	}
 	var res struct{ Result []struct{ SourceCode string } }
-	err := r.etherscan(url.Values{"module": {"contract"}, "action": {"getsourcecode"}, "address": {"0x" + to}}, &res)
+	err := r.etherscan(network, url.Values{"module": {"contract"}, "action": {"getsourcecode"}, "address": {"0x" + to}}, &res)
 	switch {
 	case err != nil:
-		r.sources[to] = "unknown"
+		r.sources[key] = "unknown"
 	case len(res.Result) > 0 && res.Result[0].SourceCode != "":
-		r.sources[to] = "yes"
+		r.sources[key] = "yes"
 	default:
-		r.sources[to] = "no"
+		r.sources[key] = "no"
 	}
-	return r.verified(to)
+	return r.verified(network, to)
 }

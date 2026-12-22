@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+	"github.com/CesarHPMP/graph-viewer/internal/eth"
 	"github.com/CesarHPMP/graph-viewer/internal/labels"
 	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
 	"github.com/CesarHPMP/graph-viewer/internal/tron"
@@ -59,7 +60,8 @@ const usdtTron = tron.USDT
 
 // Options is the osint command's option list.
 var Options = []crawl.Opt{
-	{Name: "--nodes", Kind: "list", Required: true, Help: "Nodes CSV(s) from a crawl (eth, btc or tron); each address's chain is taken from its format"},
+	{Name: "--nodes", Kind: "list", Required: true, Help: "Nodes CSV(s) from a crawl (eth, btc or tron); each address's chain is taken from its format, and an EVM address's network from a network column, if there is one"},
+	{Name: "--network", Kind: "str", Default: "ethereum", Help: "Network of the EVM addresses whose row names none (see eth --network)"},
 	{Name: "--out", Kind: "str", Default: "osint.csv", Help: "One row per address: flags and findings (the viewer adds them to the entities)"},
 	{Name: "--json-out", Kind: "str", Default: "", Help: "Full findings as JSON (default: the --out name with .json)"},
 	{Name: "--limit", Kind: "int", Default: 300, Help: "Most addresses to look up"},
@@ -94,6 +96,7 @@ const Desc = "Look up what is publicly known about a crawl's addresses: OFAC san
 // Config holds the options.
 type Config struct {
 	Nodes, Txs                 []string
+	Network                    string
 	RedditID, RedditSecret     string
 	WebKey, WebProvider        string
 	Out, JSONOut               string
@@ -114,7 +117,7 @@ type Config struct {
 // ConfigFrom converts parsed options.
 func ConfigFrom(a crawl.Args) Config {
 	c := Config{
-		Nodes: a.List("--nodes"), Txs: a.List("--txs"), RedditID: a.Str("--reddit-id"), RedditSecret: a.Str("--reddit-secret"),
+		Nodes: a.List("--nodes"), Network: a.Str("--network"), Txs: a.List("--txs"), RedditID: a.Str("--reddit-id"), RedditSecret: a.Str("--reddit-secret"),
 		WebKey: a.Str("--web-search-key"), WebProvider: a.Str("--web-search"), Out: a.Str("--out"), JSONOut: a.Str("--json-out"), Limit: a.Int("--limit"), Only: a.List("--only"),
 		EtherscanKey: a.Str("--etherscan-key"), TronGridKey: a.Str("--trongrid-key"), GitHubToken: a.Str("--github-token"),
 		ChainabuseKey: a.Str("--chainabuse-key"), ChainabuseLimit: a.Int("--chainabuse-limit"), APIBase: a.Str("--api-base"),
@@ -144,6 +147,7 @@ func (c Config) Secrets() []string {
 type Finding struct {
 	Address    string         `json:"address"`
 	Chain      string         `json:"chain"`
+	Network    string         `json:"network,omitempty"` // the EVM network asked, "ethereum" or another
 	Role       string         `json:"role,omitempty"`
 	Flags      []string       `json:"flags"`
 	Sanctions  []Sanction     `json:"ofac,omitempty"`
@@ -283,12 +287,12 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		r.chainabuse(items)
 	}
 	for _, f := range items {
-		r.flag(f)
 		for _, s := range r.wanted(f) {
 			if !slices.Contains(f.Checked, s) && !slices.Contains(f.Unchecked, s) {
 				f.Unchecked = append(f.Unchecked, s)
 			}
 		}
+		r.flag(f) // reads what is unchecked
 	}
 	if len(items) == 0 {
 		return stopErr
@@ -328,7 +332,7 @@ func (r *runner) addresses() ([]*Finding, error) {
 				continue
 			}
 			seen[a] = true
-			out = append(out, &Finding{Address: a, Chain: ch, Role: row.String("role")})
+			out = append(out, r.finding(a, row.String("role"), row.String("network")))
 		}
 	}
 	for _, p := range r.cfg.Txs {
@@ -355,7 +359,7 @@ func (r *runner) addresses() ([]*Finding, error) {
 		}
 		if a != "" && !seen[a] {
 			seen[a] = true
-			out = append(out, &Finding{Address: a, Chain: ChainOf(a)})
+			out = append(out, r.finding(a, "", ""))
 		}
 	}
 	if len(out) == 0 {
@@ -367,6 +371,30 @@ func (r *runner) addresses() ([]*Finding, error) {
 	}
 	return out, nil
 }
+
+// finding starts an address's finding. networks lists the EVM networks its
+// links are on, separated by ";": the first is asked, the others are not.
+func (r *runner) finding(address, role, networks string) *Finding {
+	f := &Finding{Address: address, Chain: ChainOf(address), Role: role}
+	if f.Chain != "eth" {
+		return f
+	}
+	for i, name := range strings.Split(cmp.Or(networks, r.cfg.Network), ";") {
+		if n, err := eth.FindNetwork(name); err == nil {
+			name = n.Name
+		}
+		if i == 0 {
+			f.Network = name
+		} else {
+			f.Unchecked = append(f.Unchecked, "network "+name)
+		}
+	}
+	return f
+}
+
+// onEthereum says whether f can be asked about in the sources that only know
+// Ethereum: the stablecoin contracts, name tags and CryptoLabel.
+func (f *Finding) onEthereum() bool { return f.Network == eth.Networks[0].Name }
 
 // ---- HTTP --------------------------------------------------------------------
 
@@ -593,7 +621,9 @@ func (r *runner) basic(f *Finding) {
 			err := r.ethBalance(f)
 			if r.check(f, "balance", err); err == nil {
 				r.check(f, "contract code", r.contractCode(f))
-				r.check(f, "stablecoin balance", r.ethStablecoins(f))
+				if f.onEthereum() {
+					r.check(f, "stablecoin balance", r.ethStablecoins(f))
+				}
 			}
 		case f.Chain == "tron":
 			err := r.tronBalance(f)
@@ -603,7 +633,7 @@ func (r *runner) basic(f *Finding) {
 		}
 		r.freezes(f)
 	}
-	if f.Chain == "eth" && !r.cfg.Skip["tags"] {
+	if f.onEthereum() && !r.cfg.Skip["tags"] {
 		r.check(f, "etherscan tags", r.ethTag(f))
 	}
 }
@@ -636,8 +666,14 @@ func (r *runner) btcBalance(f *Finding) error {
 	return nil
 }
 
-func (r *runner) etherscan(params url.Values, v any) error {
-	params.Set("chainid", "1")
+// etherscan asks Etherscan about one network. One it doesn't know is an
+// error, never a question about Ethereum.
+func (r *runner) etherscan(network string, params url.Values, v any) error {
+	n, err := eth.FindNetwork(network)
+	if err != nil {
+		return err
+	}
+	params.Set("chainid", n.ID)
 	params.Set("apikey", r.cfg.EtherscanKey)
 	body, code, err := r.fetch("GET", EtherscanAPI+"?"+params.Encode(), nil, nil, crawl.EtherscanRateLimited)
 	if err != nil {
@@ -652,7 +688,7 @@ func (r *runner) etherscan(params url.Values, v any) error {
 
 func (r *runner) ethBalance(f *Finding) error {
 	var b struct{ Status, Message, Result string }
-	if err := r.etherscan(url.Values{"module": {"account"}, "action": {"balance"}, "address": {f.Address}, "tag": {"latest"}}, &b); err != nil {
+	if err := r.etherscan(f.Network, url.Values{"module": {"account"}, "action": {"balance"}, "address": {f.Address}, "tag": {"latest"}}, &b); err != nil {
 		return err
 	}
 	if b.Status != "1" {
@@ -662,16 +698,17 @@ func (r *runner) ethBalance(f *Finding) error {
 	if !ok {
 		return fmt.Errorf("bad balance %q", b.Result)
 	}
-	eth, _ := new(big.Float).Quo(wei, big.NewFloat(1e18)).Float64()
+	amount, _ := new(big.Float).Quo(wei, big.NewFloat(1e18)).Float64()
 	var n struct{ Result string }
-	if err := r.etherscan(url.Values{"module": {"proxy"}, "action": {"eth_getTransactionCount"}, "address": {f.Address}, "tag": {"latest"}}, &n); err != nil {
+	if err := r.etherscan(f.Network, url.Values{"module": {"proxy"}, "action": {"eth_getTransactionCount"}, "address": {f.Address}, "tag": {"latest"}}, &n); err != nil {
 		return err
 	}
 	sent, err := strconv.ParseInt(strings.TrimPrefix(n.Result, "0x"), 16, 64)
 	if err != nil {
 		return fmt.Errorf("bad transaction count %q", n.Result)
 	}
-	f.Balance = &Balance{Amount: eth, Unit: "ETH", TxCount: sent}
+	network, _ := eth.FindNetwork(f.Network) // known: it just answered
+	f.Balance = &Balance{Amount: amount, Unit: network.Native, TxCount: sent}
 	return nil
 }
 
@@ -679,7 +716,7 @@ func (r *runner) ethBalance(f *Finding) error {
 // delegated to one.
 func (r *runner) contractCode(f *Finding) error {
 	var c struct{ Result string }
-	if err := r.etherscan(url.Values{"module": {"proxy"}, "action": {"eth_getCode"}, "address": {f.Address}, "tag": {"latest"}}, &c); err != nil {
+	if err := r.etherscan(f.Network, url.Values{"module": {"proxy"}, "action": {"eth_getCode"}, "address": {f.Address}, "tag": {"latest"}}, &c); err != nil {
 		return err
 	}
 	if !strings.HasPrefix(c.Result, "0x") {
@@ -778,7 +815,7 @@ func (r *runner) owners(items []*Finding) {
 		var fs []*Finding
 		var addrs []string
 		for _, f := range items {
-			if f.Chain == ch[0] {
+			if f.Chain == ch[0] && (ch[0] != "eth" || f.onEthereum()) {
 				fs, addrs = append(fs, f), append(addrs, f.Address)
 			}
 		}
@@ -986,9 +1023,9 @@ func (r *runner) flag(f *Finding) {
 		if b.IsContract {
 			add("CONTRACT")
 		}
-		known := !slices.Contains(f.Unchecked, "stablecoin balance") // else neither high nor emptied is known
+		known := !slices.Contains(f.Unchecked, "stablecoin balance") // else it may hold some
 		high := (b.Unit == "BTC" && b.Amount > r.cfg.FlagBTC) || (b.Unit == "ETH" && b.Amount > r.cfg.FlagETH) || b.USDT+b.USDC > r.cfg.FlagUSDT
-		if known && high {
+		if high {
 			add("HIGH_BALANCE")
 		} else if known && b.Amount == 0 && b.USDT == 0 && b.USDC == 0 && (b.Received > 0 || b.TxCount > 0) {
 			add("EMPTIED")
@@ -1053,7 +1090,7 @@ func (f *Finding) Summary() string {
 	return strings.Join(p, " · ")
 }
 
-var csvFields = []string{"address", "chain", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "tron_activator", "tron_activated_at", "tron_activation_tx", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "usdc_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "bitcointalk_mentions", "bitcointalk_links", "hackernews_mentions", "hackernews_links", "reddit_mentions", "reddit_links", "web_mentions", "web_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_checked", "osint_unchecked", "osint_errors"}
+var csvFields = []string{"address", "chain", "network", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "tron_activator", "tron_activated_at", "tron_activation_tx", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "usdc_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "bitcointalk_mentions", "bitcointalk_links", "hackernews_mentions", "hackernews_links", "reddit_mentions", "reddit_links", "web_mentions", "web_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_checked", "osint_unchecked", "osint_errors"}
 
 func (r *runner) write(items []*Finding) error {
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -1072,6 +1109,7 @@ func (r *runner) write(items []*Finding) error {
 		}
 		set("address", f.Address)
 		set("chain", f.Chain)
+		set("network", f.Network)
 		set("label", f.Summary())
 		set("osint_flags", strings.Join(f.Flags, " "))
 		if slices.Contains(f.Checked, "ofac") {

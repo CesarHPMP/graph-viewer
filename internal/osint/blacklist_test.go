@@ -35,11 +35,11 @@ func TestBlacklistHistory(t *testing.T) {
 	EtherscanAPI = srv.URL
 	defer func() { EtherscanAPI = old }()
 	r := &runner{log: crawl.Log{Out: io.Discard, Err: io.Discard}, black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{}, ctx: context.Background(), hc: srv.Client()}
-	got, err := r.blacklistHistory(&Finding{Chain: "eth", Address: "0xAB" + strings.Repeat("0", 38)})
+	got, err := r.blacklistHistory(&Finding{Chain: "eth", Network: "ethereum", Address: "0xAB" + strings.Repeat("0", 38)})
 	if err != nil || len(got) != 2 || got[0].Event != "AddedBlackList" || got[1].Amount != 2.5 || got[1].Tx != "0xd1" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	r.blacklistHistory(&Finding{Chain: "eth", Address: "0x" + strings.Repeat("1", 40)})
+	r.blacklistHistory(&Finding{Chain: "eth", Network: "ethereum", Address: "0x" + strings.Repeat("1", 40)})
 	if calls != 3 {
 		t.Errorf("events fetched %d times, want once per event type", calls)
 	}
@@ -97,7 +97,7 @@ func TestFreezeCheckRateLimit(t *testing.T) {
 	run := func() *Finding {
 		r := &runner{log: crawl.Log{Out: io.Discard, Err: io.Discard}, black: map[string]map[string][]BlackEvent{}, blackErr: map[string]error{},
 			ctx: context.Background(), hc: srv.Client(), cfg: Config{EtherscanKey: "k"}}
-		f := &Finding{Chain: "eth", Address: "0x" + strings.Repeat("1", 40)}
+		f := &Finding{Chain: "eth", Network: "ethereum", Address: "0x" + strings.Repeat("1", 40)}
 		r.freezes(f)
 		return f
 	}
@@ -131,7 +131,7 @@ func TestEthStablecoins(t *testing.T) {
 	EtherscanAPI, crawl.RetryScale = srv.URL, 0
 	defer func() { EtherscanAPI, crawl.RetryScale = old, wait }()
 	r := &runner{log: crawl.Log{Out: io.Discard, Err: io.Discard}, ctx: context.Background(), hc: srv.Client(), cfg: Config{EtherscanKey: "k"}}
-	f := &Finding{Chain: "eth", Address: "0x" + strings.Repeat("1", 40), Balance: &Balance{Unit: "ETH"}}
+	f := &Finding{Chain: "eth", Network: "ethereum", Address: "0x" + strings.Repeat("1", 40), Balance: &Balance{Unit: "ETH"}}
 	if err := r.ethStablecoins(f); err != nil || f.Balance.USDT != 20 || f.Balance.USDC != 5 {
 		t.Fatalf("got USDT %v, USDC %v, %v", f.Balance.USDT, f.Balance.USDC, err)
 	}
