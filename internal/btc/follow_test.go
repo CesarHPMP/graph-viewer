@@ -145,6 +145,28 @@ func TestSeedTransactionIsInResults(t *testing.T) {
 	}
 }
 
+// The nodes say which addresses were read, even one with nothing to follow,
+// and continuing reads only the others.
+func TestNodesSayWhatWasRead(t *testing.T) {
+	url := serveChain(t, []payment{{[]string{"F"}, []string{"S"}}, {[]string{"S"}, []string{"A", "B"}}}, nil)
+	dir := t.TempDir()
+	read := func(dir string) string {
+		_, nodes, _ := pycsv.ReadFile(filepath.Join(dir, "n.csv"))
+		var got []string
+		for _, n := range nodes {
+			got = append(got, n.String("address")+"="+n.String("expanded"))
+		}
+		return strings.Join(got, " ")
+	}
+	if _, _, err := runCrawl(t, dir, url, "--seed", "S", "--max-addresses", "2"); err != nil || read(dir) != "S=True A=True B=False" {
+		t.Errorf("capped: %s (%v)", read(dir), err)
+	}
+	more := t.TempDir()
+	if _, log, err := runCrawl(t, more, url, resumeArgs(dir)...); err != nil || read(more) != "S=True A=True B=True" || strings.Contains(log, "] A ") {
+		t.Errorf("continued: %s (%v)\n%s", read(more), err, log)
+	}
+}
+
 // One unreadable answer fails that address only: the rest is saved, the log
 // says so, and continuing finds what was missing.
 func TestUnreadableAnswer(t *testing.T) {

@@ -196,7 +196,7 @@ already expanded, from another at the same depth or deeper, doesn't widen its wi
 
 The options and output CSVs (`*_graph.csv`, `*_nodes_out.csv`) are the same
 as the original Python crawlers, plus a `last_received_at` column for each
-address. Anything written for those files, such as
+address and, for Bitcoin, an `expanded` one. Anything written for those files, such as
 resume runs, label CSVs or Maltego imports, keeps working. A few options are
 new in the Go version:
 

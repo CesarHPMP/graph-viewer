@@ -508,6 +508,10 @@ func openLeads(tables []table, direction string) [][]string {
 		if stoppedAt != "" {
 			notExpanded = "encontrado e não expandido: coleta interrompida"
 		}
+		_, bitcoin := t.col["change_candidate"]
+		if _, saved := t.col["expanded"]; bitcoin && !saved && direction != "both" { // a crawl from before v0.54.1
+			notExpanded = "sem transações listadas: não expandido ou sem movimentação a seguir"
+		}
 		for _, r := range t.rows {
 			a, role := t.get(r, "address"), t.get(r, "role")
 			switch {
@@ -515,7 +519,7 @@ func openLeads(tables []table, direction string) [][]string {
 				add(a, "consulta falhou")
 			case strings.HasPrefix(t.get(r, "hub_reason"), "history_"): // any chain's cut-short history
 				add(a, "histórico talvez maior que o limite da API: só as primeiras transações foram lidas")
-			case !expanded[a] && role != "HUB_TERMINAL" && t.get(r, "change_candidate") != "True":
+			case !expanded[a] && t.get(r, "expanded") != "True" && role != "HUB_TERMINAL" && t.get(r, "change_candidate") != "True":
 				add(a, notExpanded)
 			}
 			seen[a] = true

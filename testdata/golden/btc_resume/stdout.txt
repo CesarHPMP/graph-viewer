@@ -7,7 +7,7 @@
   [skip] 3HugeExchangeHotWallet111111111111 is a frozen HUB_TERMINAL
 
 Wrote 18 edge rows (17 in-window, 2 change-flagged) -> btc_graph.csv
-  expanded: 5   hub/terminal: 3   found but not expanded: 1
+  expanded: 6   hub/terminal: 3   found but not expanded: 0
 Node summary -> btc_nodes_out.csv
 
 No strongly regular timing patterns detected.

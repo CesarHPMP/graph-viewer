@@ -62,6 +62,21 @@ func TestOpenLeadsStopped(t *testing.T) {
 	}
 }
 
+// An address that was read and has nothing to follow is no lead. A Bitcoin
+// crawl that didn't save which ones were read doesn't blame a limit.
+func TestOpenLeadsRead(t *testing.T) {
+	nodes := table{role: "nodes", col: map[string]int{"address": 0, "role": 1, "change_candidate": 2, "expanded": 3}, rows: [][]string{{"unspent", "PATH", "False", "True"}, {"waiting", "PATH", "False", "False"}}}
+	if got := openLeads([]table{nodes}, "forward"); !reflect.DeepEqual(got, [][]string{{"waiting", "encontrado e não expandido: limite de endereços"}}) {
+		t.Errorf("leads: %v", got)
+	}
+	delete(nodes.col, "expanded")
+	for _, l := range openLeads([]table{nodes}, "forward") {
+		if strings.Contains(l[1], "limite") {
+			t.Errorf("older crawl: %v", l)
+		}
+	}
+}
+
 // The coins whose old amounts get a warning are every network's, and the same
 // in the page and in the report.
 func TestCoinsWithOldAmounts(t *testing.T) {

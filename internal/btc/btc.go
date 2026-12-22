@@ -823,6 +823,9 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 		if s := r.String("change_candidate"); s != "" && s != "None" {
 			change = s == "True" || s == "true" || s == "1"
 		}
+		if r.String("expanded") == "True" { // even with no transactions to list
+			k.expanded[a] = true
+		}
 		if _, seen := k.nodes[a]; !seen {
 			k.nodeOrder = append(k.nodeOrder, a)
 		}
@@ -856,6 +859,7 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 			}
 		}
 		k.rows = append(k.rows, r)
+		k.expanded[r.String("node_address")] = true
 	}
 	for _, a := range k.nodeOrder {
 		k.visit(a)
@@ -864,7 +868,7 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 		return []frontierItem{}, nil
 	}
 	if k.cfg.ResumeUnexpanded {
-		return k.unexpandedFrontier(func(r *pycsv.Row) bool { return true }), nil
+		return k.unexpandedFrontier(), nil
 	}
 	var deepest int64 = -1 << 62
 	for _, n := range k.nodes {
@@ -1009,7 +1013,7 @@ func (k *crawler) write(interrupted bool) error {
 	if err := pycsv.WriteFile(cfg.Out, fields, rows); err != nil {
 		return err
 	}
-	nodeFields := []string{"address", "role", "min_depth_seen", "received_at", "hub_reason", "distinct_senders", "distinct_recipients", "change_candidate", "last_received_at"}
+	nodeFields := []string{"address", "role", "min_depth_seen", "received_at", "hub_reason", "distinct_senders", "distinct_recipients", "change_candidate", "expanded", "last_received_at"}
 	if len(labels) > 0 {
 		nodeFields = append(nodeFields, "label", "category")
 	}
@@ -1020,15 +1024,12 @@ func (k *crawler) write(interrupted bool) error {
 		nodeFields = append(nodeFields, "entity_name", "entity_category", "entity_label", "entity_source", "cluster_owner_conflict")
 	}
 	var nrows []*pycsv.Row
-	for _, r := range k.rows { // those of an earlier run, when continuing one
-		k.expanded[r.String("node_address")] = true
-	}
 	hubs, expanded, waiting, failed := 0, 0, 0, 0
 	for _, a := range k.nodeOrder {
 		n := k.nodes[a]
 		r := pycsv.NewRow()
 		first, last := k.reached.Cells(a)
-		for i, v := range []pycsv.Value{n.Address, n.Role, n.MinDepth, first, n.HubReason, n.DistinctSenders, n.DistinctRecipients, n.ChangeCandidate, last} {
+		for i, v := range []pycsv.Value{n.Address, n.Role, n.MinDepth, first, n.HubReason, n.DistinctSenders, n.DistinctRecipients, n.ChangeCandidate, k.expanded[a] && a != k.unfinished, last} {
 			r.Set(nodeFields[i], v)
 		}
 		if len(labels) > 0 {
@@ -1203,17 +1204,18 @@ func ConfigFrom(a crawl.Args) Config {
 // earlier run found but never expanded (for example because it was stopped or
 // hit --max-addresses), each continuing from its own depth. Hubs stay frozen;
 // addresses that failed to fetch are retried.
-func (k *crawler) unexpandedFrontier(isExpansion func(*pycsv.Row) bool) []frontierItem {
+func (k *crawler) unexpandedFrontier() []frontierItem {
 	// An address the earlier run was stopped in the middle of is expanded
 	// again from scratch, so its partial rows go.
 	// Addresses only that one had found are forgotten too: expanding it
 	// again finds them, as an uninterrupted run would have.
 	unfinished := crawl.ReadUnfinished(k.cfg.ResumeFromNodes)
 	if _, known := k.nodes[unfinished]; unfinished != "" && known {
+		delete(k.expanded, unfinished)
 		kept := k.rows[:0]
 		found, stillSeen := map[string]bool{}, map[string]bool{}
 		for _, r := range k.rows {
-			if isExpansion(r) && r.String("node_address") == unfinished {
+			if r.String("node_address") == unfinished {
 				found[r.String("from")], found[r.String("to")] = true, true
 				continue
 			}
@@ -1235,17 +1237,11 @@ func (k *crawler) unexpandedFrontier(isExpansion func(*pycsv.Row) bool) []fronti
 		}
 		k.nodeOrder = order
 	}
-	expanded := map[string]bool{}
-	for _, r := range k.rows {
-		if isExpansion(r) {
-			expanded[r.String("node_address")] = true
-		}
-	}
 	frontier := []frontierItem{}
 	k.depthOffset = -1
 	for _, a := range k.nodeOrder {
 		n := k.nodes[a]
-		if expanded[a] || n.Role == "HUB_TERMINAL" || n.ChangeCandidate == true {
+		if k.expanded[a] || n.Role == "HUB_TERMINAL" || n.ChangeCandidate == true {
 			continue // change outputs are never expanded, by design
 		}
 		frontier = append(frontier, frontierItem{a, n.Role, n.MinDepth})
