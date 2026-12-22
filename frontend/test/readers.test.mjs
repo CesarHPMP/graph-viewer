@@ -90,6 +90,9 @@ test('a graph saved with the exchange name and flag opens with the conflict', ()
   assert.equal(flags(bad), 'MENTIONED LABEL_CONFLICT');
   assert.equal(bad.notes, 'conflicting labels: Binance (Exchange) / Blackmail · mentioned: bitcointalk 3');
   assert.equal(open('Blackmail', 'my own label').notes, 'my own label');
+  const both = 'Binance Hot Wallet (Centralized Exchange), Blackmail (Crime)';
+  const nameless = R.readJson({ n: [['bc1a', 'Address', 0, 0, [['owner_label', both], ['osint_flags', 'EXCHANGE']], both]], e: [] }).nodes[0];
+  assert.deepEqual([flags(nameless), nameless.notes], ['LABEL_CONFLICT', 'conflicting labels: ' + both]);
   const good = open('Exchange Cold Wallet', 'Binance');
   assert.deepEqual([flags(good), good.notes], ['EXCHANGE MENTIONED', 'Binance']);
 });

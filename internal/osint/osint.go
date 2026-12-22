@@ -981,8 +981,15 @@ var crimeRe = regexp.MustCompile(`(?i)crime|blackmail|extortion|ransom|scam|frau
 // testdata/owner-conflicts.json checks both.
 func (f *Finding) OwnerConflict() string {
 	o := f.Owner
-	if o == nil || !isExchange(o.Category, o.Name) || !crimeRe.MatchString(o.Label) {
+	if o == nil || !crimeRe.MatchString(o.Label) {
 		return ""
+	}
+	// By the name alone too: in name + label, "scam" would hide the exchange.
+	if !isExchange(o.Category, o.Name) && !isExchange(o.Category, o.Name+" "+o.Label) {
+		return ""
+	}
+	if o.Name == "" {
+		return o.Label
 	}
 	return o.Name + " (" + cmp.Or(o.Category, "name only") + ") / " + o.Label
 }

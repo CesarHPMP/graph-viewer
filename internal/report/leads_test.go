@@ -2,10 +2,13 @@ package report
 
 import (
 	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/eth"
 )
 
@@ -39,6 +42,22 @@ func TestOpenLeadsFailed(t *testing.T) {
 		got = append(got, l[0])
 	}
 	if !slices.Equal(got, []string{"paid", "token"}) {
+		t.Errorf("leads: %v", got)
+	}
+}
+
+// What a stopped crawl had not reached is no matter of depth or address limit.
+func TestOpenLeadsStopped(t *testing.T) {
+	nodes := table{role: "nodes", path: filepath.Join(t.TempDir(), "nodes.csv"), col: map[string]int{"address": 0, "role": 1}, rows: [][]string{{"seed", "PATH"}, {"last", "PATH"}, {"waiting", "PATH"}}}
+	edges := table{role: "edges", col: map[string]int{"from": 0, "to": 1, "node_address": 2, "in_window": 3}, rows: [][]string{
+		{"seed", "last", "seed", "True"}, {"seed", "deep", "seed", "True"}, {"last", "next", "last", "True"},
+	}}
+	if err := crawl.WriteUnfinished(nodes.path, "last"); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"last", "coleta interrompida neste endereço"}, {"waiting", "encontrado e não expandido: coleta interrompida"},
+		{"deep", "além da profundidade máxima"}, {"next", "encontrado quando a coleta foi interrompida"}}
+	if got := openLeads([]table{nodes, edges}, "forward"); !reflect.DeepEqual(got, want) {
 		t.Errorf("leads: %v", got)
 	}
 }

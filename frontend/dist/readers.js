@@ -692,7 +692,11 @@
   // such an address is reported as neither. '' otherwise. OwnerConflict in
   // osint.go is the same rule; testdata/owner-conflicts.json checks both.
   const CRIME = /crime|blackmail|extortion|ransom|scam|fraud|phish|hack|theft|heist|stolen|exploit|darknet|launder|terror|ponzi|abuse|malware/i;
-  const ownerConflict = (name, category, label) => (isExchange(category, name) && CRIME.test(label) ? `${name} (${category || 'name only'}) / ${label}` : '');
+  function ownerConflict(name, category, label) {
+    if (!CRIME.test(label)) return '';
+    if (!isExchange(category, name) && !isExchange(category, name + ' ' + label)) return '';
+    return name ? `${name} (${category || 'name only'}) / ${label}` : label;
+  }
   const propValue = (props, key) => (props.find((p) => (p[2] || p[0]) === key) || [])[1] || '';
   const conflictOf = (props, of = 'owner') => ownerConflict(...['name', 'category', 'label'].map((f) => propValue(props, `${of}_${f}`)));
 
@@ -724,7 +728,7 @@
   // whose source contradicts itself: corrects both on the entity.
   function correctConflict(n) {
     for (const of of ['owner', 'entity']) {
-      const conflict = conflictOf(n.props, of), name = propValue(n.props, of + '_name');
+      const conflict = conflictOf(n.props, of), name = propValue(n.props, of + '_name') || propValue(n.props, of + '_label');
       if (conflict) n.notes = n.notes.split(' · ').map((s) => (s === name || s.startsWith(name + ' (') ? 'conflicting labels: ' + conflict : s)).join(' · ');
     }
     const flags = n.props.find((p) => (p[2] || p[0]) === 'osint_flags');

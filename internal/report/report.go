@@ -483,6 +483,7 @@ func unlabelledServices(tables []table, tagged map[string]bool) [][]string {
 // no nodes CSV lists.
 func openLeads(tables []table, direction string) [][]string {
 	var out [][]string
+	stoppedAt := ""
 	seen, expanded := map[string]bool{}, map[string]bool{}
 	add := func(a, why string) {
 		if a != "" && !seen[a] {
@@ -501,7 +502,12 @@ func openLeads(tables []table, direction string) [][]string {
 		if t.role != "nodes" {
 			continue
 		}
-		add(crawl.ReadUnfinished(t.path), "coleta interrompida neste endereço")
+		stoppedAt = crawl.ReadUnfinished(t.path)
+		add(stoppedAt, "coleta interrompida neste endereço")
+		notExpanded := "encontrado e não expandido: limite de endereços"
+		if stoppedAt != "" {
+			notExpanded = "encontrado e não expandido: coleta interrompida"
+		}
 		for _, r := range t.rows {
 			a, role := t.get(r, "address"), t.get(r, "role")
 			switch {
@@ -510,7 +516,7 @@ func openLeads(tables []table, direction string) [][]string {
 			case strings.HasPrefix(t.get(r, "hub_reason"), "history_"): // any chain's cut-short history
 				add(a, "histórico talvez maior que o limite da API: só as primeiras transações foram lidas")
 			case !expanded[a] && role != "HUB_TERMINAL" && t.get(r, "change_candidate") != "True":
-				add(a, "encontrado e não expandido: limite de endereços")
+				add(a, notExpanded)
 			}
 			seen[a] = true
 		}
@@ -521,11 +527,15 @@ func openLeads(tables []table, direction string) [][]string {
 			if t.role != "edges" || !expansion(t, r) || t.get(r, "in_window") != "True" || failedTx(t, r) {
 				continue
 			}
+			why := "além da profundidade máxima"
+			if node == stoppedAt {
+				why = "encontrado quando a coleta foi interrompida"
+			}
 			if from == node && direction != "backward" {
-				add(to, "além da profundidade máxima")
+				add(to, why)
 			}
 			if to == node && direction != "forward" {
-				add(from, "além da profundidade máxima")
+				add(from, why)
 			}
 		}
 	}
@@ -582,20 +592,20 @@ type facts struct {
 	files              []audit.Entry // viewer: opened/exported files
 	viewer             bool
 	steps              map[string]int
-	runs               []audit.Entry     // viewer: the first step of each crawl or lookup the app made
-	runHash            map[string]string // run folder -> its log's final hash, once its results were loaded
+	runs               []audit.Entry          // viewer: the first step of each crawl or lookup the app made
+	runEnd             map[string]audit.Entry // run folder -> its last step, which has its log's final hash once its results were loaded
 }
 
 func gather(es []audit.Entry) facts {
-	f := facts{hosts: map[string]int{}, steps: map[string]int{}, runHash: map[string]string{}}
+	f := facts{hosts: map[string]int{}, steps: map[string]int{}, runEnd: map[string]audit.Entry{}}
 	for i := range es {
 		e := &es[i]
 		f.steps[e.Kind]++
 		if dir := str(e.Data["run_folder"]); dir != "" {
-			if _, seen := f.runHash[dir]; !seen {
+			if _, seen := f.runEnd[dir]; !seen {
 				f.runs = append(f.runs, *e)
 			}
-			f.runHash[dir] = str(e.Data["audit_final_hash"])
+			f.runEnd[dir] = *e
 		}
 		switch e.Kind {
 		case "start":
@@ -770,7 +780,7 @@ th{background:#eee;overflow-wrap:normal}code,.hash{font:9pt "DejaVu Sans Mono",m
 <tr><th>Registro encerrado</th><td>%s</td></tr>
 </table>
 <p class="small">Cada entrada do registro contém o SHA-256 da entrada anterior; o hash final, portanto, resume todo o registro. Qualquer alteração, inclusão, remoção ou reordenação de entradas muda esse valor e é detectada na verificação.</p>
-`, status, r.Entries, h(r.Head), r.Evidence, r.Responses+f.steps["attachment"], r.Files, yesNo(r.Closed))
+`, status, r.Entries, h(r.Head), r.Evidence, r.Responses+f.steps["attachment"], r.Files, closedPT(r.Closed, f.viewer))
 
 	// 3. Etapas do art. 158-B
 	w(`<h2>3. Etapas da cadeia de custódia (CPP, art. 158-B)</h2>
@@ -974,8 +984,14 @@ func crawlRow(w func(string, ...any), e audit.Entry, f facts) {
 	way := map[string]string{"forward": "seguindo o destino dos fundos", "backward": "seguindo a origem dos fundos", "both": "nos dois sentidos"}[argValue(args, "--direction")]
 	folder := str(e.Data["run_folder"])
 	end := "resultado não carregado no grafo"
-	if hash := f.runHash[folder]; hash != "" {
+	last := f.runEnd[folder].Data
+	if hash := str(last["audit_final_hash"]); hash != "" {
 		end = "hash final do registro " + hash
+	}
+	if why := str(last["error"]); why != "" {
+		end += "; falhou antes do fim: " + why + "; resultado parcial"
+	} else if last["stopped"] == true {
+		end += "; interrompida pelo usuário; resultado parcial"
 	}
 	w(`<tr><th>Coleta (entrada %s)</th><td>%s: %s; profundidade %s; no máximo %s endereços; janela de %s dias; %s.<br>Parâmetros: <code>%s</code><br>Registro próprio em <code>%s</code>; %s.</td></tr>
 `, f.ref[e.Hash], h(strings.ToUpper(str(e.Data["chain"]))), h(seed), h(argValue(args, "--depth")), h(argValue(args, "--max-addresses")), h(argValue(args, "--window-days")), h(way), h(joinArgs(args)), h(folder), h(end))
@@ -1573,9 +1589,12 @@ func endTime(e *audit.Entry) string {
 	return fmtTime(e.Time) + " (" + st + ")"
 }
 
-func yesNo(b bool) string {
-	if b {
+func closedPT(closed, viewer bool) string {
+	if closed {
 		return "sim"
+	}
+	if viewer {
+		return "não (o aplicativo ainda estava aberto, ou foi interrompido, quando este relatório foi gerado)"
 	}
 	return "não (a coleta pode ter sido interrompida)"
 }

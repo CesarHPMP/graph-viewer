@@ -6,5 +6,8 @@
   ["Binance", "Exchange", "Exchange Cold Wallet (Centralized Exchange), High Volume (Flow)", false],
   ["Binance", "Exchange", "", false],
   ["Tornado Cash", "Mixer", "Money Laundering (Crime)", false],
-  ["", "", "Blackmail (Crime)", false]
+  ["", "", "Blackmail (Crime)", false],
+  ["", "", "Binance Hot Wallet (Centralized Exchange), Blackmail (Crime)", true],
+  ["Hot wallet", "", "Binance (Centralized Exchange), Blackmail (Crime)", true],
+  ["", "", "Binance Hot Wallet (Centralized Exchange)", false]
 ]

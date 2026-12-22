@@ -198,6 +198,9 @@ func TestReportCaseChain(t *testing.T) {
 	if !strings.Contains(page, "<b>No máximo 2,5 ETH</b> podem ter ido de <code>0xa</code> a <code>0xb</code> pelas transações do grafo coletado") || !strings.Contains(page, "1 transação(ões) sem data") {
 		t.Error("max flow: want the upper-bound wording and the undated count")
 	}
+	if !strings.Contains(page, "não (o aplicativo ainda estava aberto") || strings.Contains(page, "a coleta pode ter sido interrompida") {
+		t.Error("an open case log is an open session, not an interrupted crawl")
+	}
 	es, _ := audit.ReadEntries(filepath.Join(dir, "s1", audit.FileName))
 	if !strings.Contains(page, "<td>"+fmtTime(es[0].Time)+" — não encerrado</td>") || !strings.Contains(page, "pc-one") || !strings.Contains(page, "pc-two") {
 		t.Error("the header must give the first session's start, no end while open, and every session's computer")
@@ -424,6 +427,11 @@ func TestReportStatementsAreTrue(t *testing.T) {
 	crawled := func(l *audit.Log) {
 		l.Add("crawl started", map[string]any{"chain": "btc", "run_folder": "/runs/b1", "args": []string{"--seed", "bc1seed", "--depth", "2", "--max-addresses", "150", "--window-days", "270", "--direction", "backward"}})
 		l.Add("crawl loaded", map[string]any{"run_folder": "/runs/b1", "audit_final_hash": "f1f1"})
+		for dir, end := range map[string]map[string]any{"/runs/s1": {"stopped": true}, "/runs/f1": {"stopped": false, "error": "daily limit used up"}} {
+			l.Add("crawl started", map[string]any{"chain": "eth", "run_folder": dir})
+			end["run_folder"], end["audit_final_hash"] = dir, "e2e2"
+			l.Add("crawl loaded", end)
+		}
 		l.Add("crawl started", map[string]any{"chain": "eth", "run_folder": "/runs/e1", "args": []string{"--resume-from-nodes", "n.csv", "--depth", "3"}})
 	}
 	for _, c := range []struct {
@@ -436,8 +444,8 @@ func TestReportStatementsAreTrue(t *testing.T) {
 		{page(func(l *audit.Log) { l.File("input", "x", input); write("b") }), []string{nothing, "1 arquivo(s) de entrada mudaram"}, []string{matched}},
 		{page(func(l *audit.Log) { l.Add("export", map[string]any{"path": "/x.csv", "sha256": "aa"}) }), []string{nothing, "exportados não são lidos de novo", "abertos na sessão: 0.", "cada arquivo da seção 5"}, []string{matched}},
 		{page(func(l *audit.Log) { l.Add("file opened", map[string]any{"name": "x.csv", "sha256": "aa"}) }), []string{noCrawl, "abertos na sessão: 1, com o SHA-256 registrado na seção 5"}, nil},
-		{page(crawled), []string{"Feitas pelo próprio aplicativo: coleta iniciada (2)", "BTC: semente bc1seed; profundidade 2; no máximo 150 endereços; janela de 270 dias; seguindo a origem dos fundos",
-			"<code>/runs/b1</code>; hash final do registro f1f1", "ETH: continuação de uma coleta anterior; profundidade 3", "<code>/runs/e1</code>; resultado não carregado no grafo", "Cada coleta ou consulta feita pelo aplicativo tem registro próprio"},
+		{page(crawled), []string{"Feitas pelo próprio aplicativo: coleta iniciada (4)", "BTC: semente bc1seed; profundidade 2; no máximo 150 endereços; janela de 270 dias; seguindo a origem dos fundos",
+			"<code>/runs/b1</code>; hash final do registro f1f1.</td>", "<code>/runs/s1</code>; hash final do registro e2e2; interrompida pelo usuário; resultado parcial", "<code>/runs/f1</code>; hash final do registro e2e2; falhou antes do fim: daily limit used up; resultado parcial", "ETH: continuação de uma coleta anterior; profundidade 3", "<code>/runs/e1</code>; resultado não carregado no grafo", "Cada coleta ou consulta feita pelo aplicativo tem registro próprio"},
 			[]string{noCrawl, "Não se aplica", "seção 4"}},
 	} {
 		for _, s := range c.want {
