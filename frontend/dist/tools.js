@@ -706,9 +706,10 @@ async function saveTrace(name, nodes, edges, how) {
 // Saved traces in the Export dialog. Withdrawing one is a logged step: the
 // report keeps the trace, struck, as the log does.
 async function showSavedTraces() {
+  const opening = $('expList').firstElementChild;
   let traces;
   try { traces = await savedTraces(); } catch (e) { toast('Saved traces unavailable: ' + (e.message || e)); return; }
-  if (!traces.length) return;
+  if (!traces.length || !opening.isConnected) return;
   const box = document.createElement('div'); box.className = 'exp';
   box.innerHTML = '<div style="flex:1"><b>Saved traces</b><p class="small">Each is in the case log, so the report lists its hops, amounts, dates and transaction hashes.</p>'
     + traces.map((t, i) => '<div class="row nw" style="justify-content:space-between;margin-top:4px">'
@@ -853,7 +854,8 @@ async function recordSeizure(k, s) {
 async function quesitoForm() {
   const ents = [];
   graph.forEachNode((k, a) => { if (a.d.props.some((p) => p[0] === 'attachment' || p[0] === 'Examiner finding')) ents.push(a.d.label); });
-  const traces = await savedTraces().catch(() => []);
+  const opening = $('expList').firstElementChild, traces = await savedTraces().catch(() => []);
+  if (!opening.isConnected) return; // the dialog was opened again, maybe on another tab
   // A trace is cited by its log entry's hash: two traces can share a name.
   const opts = [...traces.map((t) => ['trace', `${t.name} (${t.saved_at.slice(0, 16).replace('T', ' ')})`, t.hash]), ...ents.map((v) => ['entity', v])];
   const box = document.createElement('div'); box.className = 'exp';

@@ -194,6 +194,19 @@
     const numbers = [s.args[1].Number, pkg.name, JSON.parse(store.get('caseNos', '{}'))[s.from], await numberIn(s.to), await numberIn(s.from)].join();
     check('a case number stays in its tab', numbers === 'IP 1/2026,IP 1/2026,IP 1/2026,,IP 1/2026', numbers);
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    // Export opened on one tab, closed, then opened on another before the first
+    // answers came: its buttons work on the second case only.
+    const late = [];
+    for (const name of ['CaseLog', 'CaseSteps']) App[name] = (...a) => new Promise((r) => late.push(() => r(real[name](...a))));
+    s.from = await open('a'); $('exportBtn').click(); $('dExport').close();
+    App.CaseLog = real.CaseLog; App.CaseSteps = real.CaseSteps;
+    s.to = await open('b'); $('exportBtn').click(); await wait(400);
+    late.forEach((f) => f()); await wait(400);
+    const forms = document.querySelectorAll('#qF').length;
+    pkg = null; App.MakePackage = (r) => { pkg = r; return Promise.reject(new Error('selftest')); };
+    $('pkMake').click(); await wait(300); App.MakePackage = real.MakePackage;
+    check('a late Export box leaves the open one alone', pkg && pkg.case === s.to && forms === 1, `${pkg && pkg.case} for ${s.to}, ${forms} quesito forms`);
+    $('dExport').close();
     // Imported files are picked again for the package: only the case's own go in.
     s.from = await open('a');
     await GV.app.LogStep(s.from, 'file opened', { name: 'mine.csv', sha256: await sha256Hex(new TextEncoder().encode('mine')) });

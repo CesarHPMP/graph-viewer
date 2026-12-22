@@ -2816,6 +2816,8 @@ async function showCaseLog() {
   const cid = caseId();
   const box = document.createElement('div'); box.className = 'audit';
   $('expList').prepend(box);
+  // Only this box's fields: the dialog may be open again, on another tab, when an answer comes.
+  const own = (id) => box.querySelector('#' + id);
   const run = lastRun();
   let info; try { info = await GV.app.CaseLog(cid); } catch (e) { box.textContent = 'Case log unavailable: ' + (e.message || e); return; }
   const ts = stampSettings(cid);
@@ -2863,14 +2865,14 @@ async function showCaseLog() {
       <div class="row nw"><button class="btn sm" id="pkMake">Make package</button
         ><button class="btn sm" id="pkShow" hidden>Show in folder</button></div></div></details>`;
   const save = () => {
-    store.set('stampOts', $('sOts').checked ? '1' : '');
-    store.set('tsaUrl', $('sTsa').value.trim());
-    caseNos[cid] = $('sCase').value.trim(); store.set('caseNos', JSON.stringify(caseNos));
-    store.set('examiner', $('sExam').value.trim());
-    store.set('org', $('sOrg').value.trim());
+    store.set('stampOts', own('sOts').checked ? '1' : '');
+    store.set('tsaUrl', own('sTsa').value.trim());
+    caseNos[cid] = own('sCase').value.trim(); store.set('caseNos', JSON.stringify(caseNos));
+    store.set('examiner', own('sExam').value.trim());
+    store.set('org', own('sOrg').value.trim());
   };
-  ['sOts', 'sTsa', 'sCase', 'sExam', 'sOrg'].forEach((k) => ($(k).onchange = save));
-  const say = (id, cls, text) => { const o = $(id + 'V'); o.className = 'small ' + cls; o.textContent = text; };
+  ['sOts', 'sTsa', 'sCase', 'sExam', 'sOrg'].forEach((k) => (own(k).onchange = save));
+  const say = (id, cls, text) => { const o = own(id + 'V'); o.className = 'small ' + cls; o.textContent = text; };
   const verify = async (path, id) => {
     say(id, '', 'Checking (and completing pending timestamps)…');
     try {
@@ -2926,26 +2928,26 @@ async function showCaseLog() {
   const originals = new Map(); // SHA-256 -> base64
   const showOriginals = (wrong) => {
     const missing = [...opened].filter(([h]) => !originals.has(h)).map(([, name]) => name);
-    $('fiFiles').textContent = `Imported files in the package: ${originals.size} of ${opened.size}.`
+    own('fiFiles').textContent = `Imported files in the package: ${originals.size} of ${opened.size}.`
       + (missing.length ? ' Not included: ' + missing.join(', ') + '.' : '')
       + (wrong.length ? ' Not a file of this case: ' + wrong.join(', ') + '.' : '');
   };
   // One at a time: a package made while files are read would miss them.
-  const busy = (on) => ['fiAdd', 'fiGo', 'pkMake'].forEach((id) => { $(id).disabled = on; });
-  $('fiAdd').hidden = !opened.size;
+  const busy = (on) => ['fiAdd', 'fiGo', 'pkMake'].forEach((id) => { own(id).disabled = on; });
+  own('fiAdd').hidden = !opened.size;
   if (opened.size) showOriginals([]);
-  $('fiAdd').onclick = () => $('fiPick').click();
-  $('fiPick').onchange = async () => {
+  own('fiAdd').onclick = () => own('fiPick').click();
+  own('fiPick').onchange = async () => {
     const wrong = [];
     busy(true); say('fi', '', 'Reading the files…');
     try {
-      for (const f of $('fiPick').files) {
+      for (const f of own('fiPick').files) {
         const buf = await f.arrayBuffer(), sha256 = await sha256Hex(buf);
         if (opened.has(sha256)) originals.set(sha256, await GV.toB64(new Uint8Array(buf))); else wrong.push(f.name);
       }
       say('fi', '', '');
     } catch (e) { say('fi', 'bad', 'A file could not be read: ' + (e.message || e)); }
-    $('fiPick').value = ''; // so the same file can be picked again
+    own('fiPick').value = ''; // so the same file can be picked again
     showOriginals(wrong);
     busy(false);
   };
@@ -2964,15 +2966,15 @@ async function showCaseLog() {
       if (r.stamp_error) msg += ' · timestamp failed: ' + r.stamp_error;
       if (r.skipped && r.skipped.length) msg += ` · ${r.skipped.length} folder(s) no longer exist and were left out`;
       say(id, r.stamp_error ? 'bad' : 'good', msg);
-      $('pkShow').hidden = false; $('pkShow').onclick = () => GV.app.ShowInFolder(r.path);
+      own('pkShow').hidden = false; own('pkShow').onclick = () => GV.app.ShowInFolder(r.path);
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
-  $('pkMake').onclick = async () => { save(); busy(true); await pack('pk', view()); busy(false); };
+  own('pkMake').onclick = async () => { save(); busy(true); await pack('pk', view()); busy(false); };
   // The package's own log is timestamped and lists the SHA-256 of every file
   // in it, the report and the case log included, so one timestamp covers all.
   // A log with problems stops after the report; a second click packages it anyway.
-  $('fiGo').onclick = async () => {
-    const b = $('fiGo'), anyway = b.dataset.armed, v = view();
+  own('fiGo').onclick = async () => {
+    const b = own('fiGo'), anyway = b.dataset.armed, v = view();
     save(); const s = stampSettings(cid);
     busy(true); b.dataset.armed = ''; say('fi', '', 'Writing the report…');
     try {
@@ -2989,10 +2991,10 @@ async function showCaseLog() {
     busy(false);
   };
   const wire = (id, file, dir) => {
-    $(id + 'F').onclick = () => GV.app.ShowInFolder(file);
-    $(id + 'C').onclick = () => verify(dir, id);
-    $(id + 'T').onclick = () => stamp(file, id); // the open segment
-    $(id + 'R').onclick = () => report(dir, id);
+    own(id + 'F').onclick = () => GV.app.ShowInFolder(file);
+    own(id + 'C').onclick = () => verify(dir, id);
+    own(id + 'T').onclick = () => stamp(file, id); // the open segment
+    own(id + 'R').onclick = () => report(dir, id);
   };
   wire('cl', info.path, info.case);
   if (run) wire('al', run.dir + '/audit.jsonl', run.dir);
