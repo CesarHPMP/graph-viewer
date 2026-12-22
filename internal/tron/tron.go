@@ -215,7 +215,7 @@ func (c *client) get(path string, q url.Values) (map[string]any, error) {
 	}
 	var d map[string]any
 	if err := json.Unmarshal(body, &d); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: unreadable answer: %v", crawl.ErrFetchFailed, err)
 	}
 	if ok, has := d["success"].(bool); has && !ok {
 		return nil, fmt.Errorf("%w: TronGrid error: %v", crawl.ErrFetchFailed, d["error"])
@@ -238,6 +238,9 @@ type Transfer struct {
 	Poisoned bool // looks like address poisoning (crawl.Poisoned)
 }
 
+// failed says that a TRX transfer moved no money.
+func (t Transfer) failed() bool { return t.Kind == "trx" && t.Status != "" && t.Status != "SUCCESS" }
+
 func (t Transfer) id() string {
 	return t.Hash + ":" + t.Kind + ":" + t.From + ":" + t.To + ":" + t.Raw + ":" + t.Contract
 }
@@ -256,6 +259,9 @@ func (c *client) pages(path string, q url.Values, each func(map[string]any)) (ca
 			return false, err // never read a failure as "no transfers"
 		}
 		items, _ := d["data"].([]any)
+		if _, ok := d["data"]; !ok {
+			return false, fmt.Errorf("%w: no list in TronGrid's answer: %v", crawl.ErrFetchFailed, d)
+		}
 		for _, x := range items {
 			if m, ok := x.(map[string]any); ok {
 				each(m)
@@ -542,7 +548,7 @@ func (k *crawler) seedSpan(seed string) (crawl.Span, error) {
 		}
 		for _, t := range list {
 			switch {
-			case t.TS == 0:
+			case t.TS == 0 || t.failed():
 			case t.From == seed:
 				out = append(out, t.TS)
 			default:
@@ -556,7 +562,7 @@ func (k *crawler) seedSpan(seed string) (crawl.Span, error) {
 // next is the address to follow from addr through a transfer, "" for none.
 func (k *crawler) next(addr string, t Transfer) string {
 	switch {
-	case t.From == t.To || t.Kind == "trx" && t.Status != "" && t.Status != "SUCCESS":
+	case t.From == t.To || t.failed():
 	case k.cfg.Direction != "backward" && t.From == addr:
 		return t.To
 	case k.cfg.Direction != "forward" && t.To == addr:

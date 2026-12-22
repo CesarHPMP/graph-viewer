@@ -23,6 +23,10 @@ func TestReuse(t *testing.T) {
 			w.Write([]byte(`{"status":"0","message":"NOTOK","result":"Max rate limit reached"}`))
 			return
 		}
+		if r.URL.Path == "/busy" {
+			w.Write([]byte("<html>busy</html>"))
+			return
+		}
 		w.Write([]byte("answer " + r.URL.Query().Get("q")))
 	}))
 	defer srv.Close()
@@ -64,7 +68,9 @@ func TestReuse(t *testing.T) {
 	c.Get(srv.URL + "/bad")
 	c.Get(srv.URL + "/limited")
 	c.Get(srv.URL + "/limited")
-	if calls != 6 {
+	c.Get(srv.URL + "/busy") // a notice in place of the data
+	c.Get(srv.URL + "/busy")
+	if calls != 8 {
 		t.Fatalf("error answer reused, calls %d", calls)
 	}
 	if d, err := ParseAge("7d"); err != nil || d != 7*24*time.Hour {

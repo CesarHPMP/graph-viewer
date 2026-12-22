@@ -72,9 +72,10 @@
 [depth 1] bc1qpayer5700000000000000000000000000  received_at=2023-09-17T22:13:20+00:00  window=[2022-12-21T22:13:20+00:00 .. 2024-06-13T22:13:20+00:00]  (65/150 visited)
 [depth 1] bc1qpayer5800000000000000000000000000  received_at=2023-09-16T22:13:20+00:00  window=[2022-12-20T22:13:20+00:00 .. 2024-06-12T22:13:20+00:00]  (66/150 visited)
 [depth 1] bc1qpayer5900000000000000000000000000  received_at=2023-09-15T22:13:20+00:00  window=[2022-12-19T22:13:20+00:00 .. 2024-06-11T22:13:20+00:00]  (67/150 visited)
+[depth 1] bc1qfunder00000000000000000000000000000  received_at=2023-11-14T22:13:20+00:00  window=[2023-02-17T22:13:20+00:00 .. 2024-08-10T22:13:20+00:00]  (68/150 visited)
 
-Wrote 155 edge rows (154 in-window, 124 change-flagged) -> g.csv
-  expanded: 67   hub/terminal: 2   found but not expanded: 0
+Wrote 165 edge rows (163 in-window, 130 change-flagged) -> g.csv
+  expanded: 68   hub/terminal: 2   found but not expanded: 0
 Node summary -> n.csv
 
 No strongly regular timing patterns detected.

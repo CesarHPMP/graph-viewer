@@ -1,0 +1,86 @@
+package tron
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+)
+
+// runCrawl crawls the test chain, with answers changing what TronGrid sends,
+// and returns each address's role, the rows and the error.
+func runCrawl(t *testing.T, dir string, xs []xfer, answer func(path, body string) string, args ...string) (map[string]string, []map[string]string, error) {
+	inner := mock(t, xs)
+	defer inner.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		inner.Config.Handler.ServeHTTP(rec, r)
+		fmt.Fprint(w, answer(r.URL.Path, rec.Body.String()))
+	}))
+	defer srv.Close()
+	old := APIBase
+	APIBase = srv.URL
+	defer func() { APIBase = old }()
+	edges, nodes := filepath.Join(dir, "e.csv"), filepath.Join(dir, "n.csv")
+	a, err := crawl.Parse("t", append([]string{"--rate-sleep", "0", "--out", edges, "--nodes-out", nodes}, args...), Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	if err := Run(context.Background(), ConfigFrom(a), crawl.Log{Out: &log, Err: &log}); err != nil {
+		return nil, nil, err
+	}
+	roles := map[string]string{}
+	for _, n := range readCSV(t, nodes) {
+		roles[n["address"]] = n["role"]
+	}
+	return roles, readCSV(t, edges), nil
+}
+
+// One unreadable answer fails that address only: the rest is saved, and
+// continuing finds what was missing.
+func TestUnreadableAnswer(t *testing.T) {
+	xs, S, A, B, H := testChain()
+	for _, bad := range []string{"<html>busy</html>", `{"Error":"busy"}`} {
+		badFor := func(addr string) func(string, string) string {
+			return func(path, body string) string {
+				if strings.Contains(path, addr) {
+					return bad
+				}
+				return body
+			}
+		}
+		dir := t.TempDir()
+		roles, _, err := runCrawl(t, dir, xs, badFor(A), "--seed", S)
+		if err != nil || roles[A] != "FETCH_FAILED" || roles[H] != "HUB_TERMINAL" {
+			t.Errorf("%s: %v %v", bad, roles, err)
+		}
+		roles, _, err = runCrawl(t, t.TempDir(), xs, badFor("nobody"), "--resume-from-nodes", filepath.Join(dir, "n.csv"), "--resume-from-edges", filepath.Join(dir, "e.csv"))
+		if err != nil || roles[A] != "PATH" || roles[B] != "PATH" {
+			t.Errorf("%s: continuing did not find B: %v %v", bad, roles, err)
+		}
+		if _, _, err := runCrawl(t, t.TempDir(), xs, badFor(S), "--seed", S); err == nil {
+			t.Errorf("%s: an unreadable seed must be an error", bad)
+		}
+	}
+}
+
+// A TRX transfer that failed moved no money, so it does not date the seed.
+func TestFailedTransferDatesNoSeed(t *testing.T) {
+	xs, S, _, _, _ := testChain()
+	early := xs[0].ts - 86400
+	xs = append(xs, xfer{from: addr(2), to: S, ts: early, trx: 5_000000})
+	failed := func(_, body string) string {
+		return strings.ReplaceAll(body, "SUCCESS", "OUT_OF_ENERGY")
+	}
+	_, rows, err := runCrawl(t, t.TempDir(), xs, failed, "--seed", S)
+	if err != nil || rows[0]["node_received_at"] != fmt.Sprint(xs[0].ts) {
+		t.Errorf("seed dated %s, want %d (%v)", rows[0]["node_received_at"], xs[0].ts, err)
+	}
+}
