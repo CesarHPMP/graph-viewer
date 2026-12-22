@@ -528,9 +528,16 @@
     return amounts;
   }
 
+  // Whether an EVM or Tron crawl's row is a transaction that failed and moved no
+  // money. failedTx in report.go is the same rule.
+  function failedTx(row, H) {
+    const cell = (h) => row[H.indexOf(h)] || '';
+    return cell('is_error') === '1' || (cell('transfer_type') === 'trx' && !['', 'SUCCESS'].includes(cell('status')));
+  }
+
   // files: [{name, text, rows?, map?, decimalComma?}] -> { nodes, edges, labels:[[value,label,cat]], txLabels:[[hash,label]] }
   function readCsvs(files) {
-    const nodes = new Map(), edges = new Map(), labels = [], txLabels = [], extra = [];
+    const nodes = new Map(), edges = new Map(), labels = [], txLabels = [], extra = [], failed = new Set();
     const node = (id, type) => { let n = nodes.get(id); if (!n) { n = { id, label: id, type: type || 'Address', props: [], notes: '', bookmark: -1 }; nodes.set(id, n); } return n; };
     for (const file of files) {
       const rows = file.rows || parseCsv(file.text); if (rows.length < 1) continue;
@@ -554,6 +561,7 @@
       for (let r = 1; r < rows.length; r++) {
         const row = rows[r], s = (row[m.from] || '').trim(), t = (row[m.to] || '').trim();
         if (!s || !t) continue;
+        if (failedTx(row, H)) { failed.add(row[m.hash]); continue; }
         const a = node(s, m.fromType), b = node(t, m.toType);
         if (fl >= 0 && row[fl] && !a.csvLabel) a.csvLabel = row[fl];
         if (tl >= 0 && row[tl] && !b.csvLabel) b.csvLabel = row[tl];
@@ -601,7 +609,7 @@
       if (n.cluster && !n.props.some((p) => p[0] === 'cluster_id')) n.props.push(['cluster_id', n.cluster, 'cluster_id']);
       delete n.csvLabel; delete n.cluster;
     }
-    return { nodes: [...nodes.values()], edges: [...edges.values()].map(linkOut), labels, txLabels, types: {}, format: 'CSV', btcCapped: true };
+    return { nodes: [...nodes.values()], edges: [...edges.values()].map(linkOut), labels, txLabels, types: {}, format: 'CSV', btcCapped: true, noFailed: true, failed: failed.size };
   }
 
   // Adds one transaction [count, value, date, coinjoin] to a link being built. In
@@ -660,7 +668,7 @@
     if (obj.n && obj.e) {
       const nodes = obj.n.map((a, i) => ({ id: String(i), label: a[0], type: a[1], x: a[2] ?? undefined, y: a[3] ?? undefined, props: a[4] || [], notes: a[5] || '', bookmark: a[6] ?? -1 }));
       const edges = obj.e.map(a => ({ s: String(a[0]), t: String(a[1]), label: a[2] || '', props: a[3] || [], tx: a[4] || undefined }));
-      return { nodes, edges, types: obj.types || {}, format: obj.format || 'JSON', btcCapped: obj.btcCapped };
+      return { nodes, edges, types: obj.types || {}, format: obj.format || 'JSON', btcCapped: obj.btcCapped, noFailed: obj.noFailed };
     }
     const nodes = (obj.nodes || []).map(n => ({
       id: String(n.id ?? n.key), label: String(n.label ?? n.id ?? n.key), type: n.type || 'node', x: n.x, y: n.y,

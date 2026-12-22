@@ -237,7 +237,7 @@ function exchangeContacts() {
   }
   const guess = (r) => r.exchange.endsWith(')');
   const rows = [...found.values()].sort((x, y) => guess(x) - guess(y) || x.date.localeCompare(y.date));
-  return { rows: rows.slice(0, most), more: Math.max(0, rows.length - most), btc_capped: meta.btcCapped };
+  return { rows: rows.slice(0, most), more: Math.max(0, rows.length - most), btc_capped: meta.btcCapped, no_failed: meta.noFailed };
 }
 // Deposit clusters (Victor, 2020): an exchange gives each customer a deposit
 // address of their own, so the EVM addresses that pay one are likely one
@@ -644,7 +644,7 @@ async function valueInBRL(edges) {
 function traceRecord(name, nodes, edges, how) {
   const prop = (ea, key, name) => ((ea.p || []).find((x) => x[2] === key || x[0] === name) || [])[1] || '';
   return {
-    name, direction: how, saved_at: new Date().toISOString(), graph: meta.label || '', btc_capped: meta.btcCapped, bottleneck: bottleneck(edges, how), swaps: swaps(edges, how), shape: shape(edges, how)?.metrics,
+    name, direction: how, saved_at: new Date().toISOString(), graph: meta.label || '', btc_capped: meta.btcCapped, no_failed: meta.noFailed, bottleneck: bottleneck(edges, how), swaps: swaps(edges, how), shape: shape(edges, how)?.metrics,
     hops: nodes.map((k, i) => {
       const d = graph.getNodeAttribute(k, 'd');
       const h = { value: d.label, label: d.notes || '', type: d.type };

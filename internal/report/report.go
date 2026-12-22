@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -507,7 +508,7 @@ func openLeads(tables []table, direction string) [][]string {
 	for _, t := range tables {
 		for _, r := range t.rows {
 			from, to, node := t.get(r, "from"), t.get(r, "to"), t.get(r, "node_address")
-			if t.role != "edges" || !expansion(t, r) || t.get(r, "in_window") != "True" {
+			if t.role != "edges" || !expansion(t, r) || t.get(r, "in_window") != "True" || failedTx(t, r) {
 				continue
 			}
 			if from == node && direction != "backward" {
@@ -526,6 +527,13 @@ func openLeads(tables []table, direction string) [][]string {
 func expansion(t table, r []string) bool {
 	rel := t.get(r, "edge_relation")
 	return rel == "" || rel == "expansion"
+}
+
+// failedTx says whether an EVM or Tron edges row is a transaction that failed
+// and moved no money, as failedTx in readers.js does.
+func failedTx(t table, r []string) bool {
+	status := t.get(r, "status")
+	return t.get(r, "is_error") == "1" || t.get(r, "transfer_type") == "trx" && status != "" && status != "SUCCESS"
 }
 
 // brasilia is Brazil's official time, with the daylight saving it had until 2019.
@@ -998,7 +1006,7 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 			w(`<p class="small"><b>No máximo %s %s</b> percorreram o caminho inteiro: a ligação #%d não leva mais. É um limite superior, não o valor movimentado.</p>`,
 				strings.Replace(strconv.FormatFloat(num(b["amount"]), 'f', -1, 64), ".", ",", 1), h(str(b["unit"])), int(num(b["hop"])))
 		}
-		w("%s", oldBitcoin(e.Data))
+		w("%s", oldAmounts(e.Data))
 		if m, ok := e.Data["shape"].(map[string]any); ok {
 			shapeTable(w, m)
 		}
@@ -1292,7 +1300,7 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 		if m, ok := e.Data["max_flow"].(map[string]any); ok {
 			w(`<p class="small"><b>No máximo %s %s</b> podem ter ido de <code>%s</code> a <code>%s</code> pelas transações do grafo coletado, somando todos os caminhos em ordem temporal. É um limite superior, não o valor movimentado; %d transação(ões) sem data foram admitidas em qualquer momento.</p>`,
 				strings.Replace(strconv.FormatFloat(num(m["amount"]), 'f', -1, 64), ".", ",", 1), h(str(m["unit"])), h(str(e.Data["from"])), h(str(e.Data["to"])), int(num(m["undated_transactions"])))
-			w("%s", oldBitcoin(e.Data))
+			w("%s", oldAmounts(e.Data))
 		}
 	}
 	if len(routes) > 20 {
@@ -1361,27 +1369,39 @@ var kindsPT = map[string]string{
 	"audit log verified": "registro verificado", "routes between": "caminhos entre dois endereços", "trace withdrawn": "trilha retirada", "exchange contacts": "contatos com exchanges", "sanctions check": "verificação da lista da OFAC",
 }
 
-// oldBitcoin warns about a saved trace, route or exchange contact with Bitcoin amounts whose
-// graph did not cap each link at what its sender put in (before v0.48.0).
-func oldBitcoin(d map[string]any) string {
+// An amount in Bitcoin, or in a coin whose transactions can fail.
+var (
+	bitcoinAmount = regexp.MustCompile(`\d BTC\b`)
+	coinAmount    = regexp.MustCompile(`(?i)\d (ETH|BNB|POL|AVAX|CELO|TRX|native)\b`)
+)
+
+// oldAmounts warns about a saved trace, route or exchange contact whose graph
+// did not cap each Bitcoin link at what its sender put in (before v0.48.0), or
+// may count failed transactions (before v0.54.0).
+func oldAmounts(d map[string]any) string {
 	capped, _ := d["btc_capped"].(bool)
+	noFailed, _ := d["no_failed"].(bool)
 	flow, _ := d["max_flow"].(map[string]any)
-	bitcoin := flow["unit"] == "BTC"
+	amounts := "0 " + str(flow["unit"])
 	hops, _ := d["hops"].([]any)
 	for _, x := range hops {
 		hop, _ := x.(map[string]any)
 		link, _ := hop["link"].(map[string]any)
-		bitcoin = bitcoin || strings.Contains(str(link["label"]), " BTC")
+		amounts += "\n" + str(link["label"])
 	}
 	rows, _ := d["rows"].([]any) // exchange contacts
 	for _, x := range rows {
 		row, _ := x.(map[string]any)
-		bitcoin = bitcoin || row["unit"] == "BTC"
+		amounts += "\n0 " + str(row["unit"])
 	}
-	if capped || !bitcoin {
-		return ""
+	warning := ""
+	if !capped && bitcoinAmount.MatchString(amounts) {
+		warning += `<p class="small"><b>Os valores em Bitcoin acima e nas ligações podem estar incorretos:</b> o grafo desta análise foi salvo antes da versão 0.48.0 ou veio de um arquivo que não informa como foram calculados. Em transações com vários remetentes, cada ligação podia mostrar a saída inteira, e não o limite do que o remetente colocou. Importe de novo o CSV da coleta em uma aba nova e refaça a análise antes de usar estes valores.</p>`
 	}
-	return `<p class="small"><b>Os valores em Bitcoin acima e nas ligações podem estar incorretos:</b> o grafo desta análise foi salvo antes da versão 0.48.0 ou veio de um arquivo que não informa como foram calculados. Em transações com vários remetentes, cada ligação podia mostrar a saída inteira, e não o limite do que o remetente colocou. Importe de novo o CSV da coleta em uma aba nova e refaça a análise antes de usar estes valores.</p>`
+	if !noFailed && coinAmount.MatchString(amounts) {
+		warning += `<p class="small"><b>Os valores em ETH, TRX e outras moedas nativas acima e nas ligações podem incluir transações que falharam e não moveram dinheiro:</b> o grafo desta análise foi salvo antes da versão 0.54.0 ou veio de um arquivo que não informa como foram calculados. Importe de novo o CSV da coleta em uma aba nova e refaça a análise antes de usar estes valores.</p>`
+	}
+	return warning
 }
 
 // shapeTable prints a saved trace's shape metrics, each with its formula.
@@ -1597,7 +1617,7 @@ func exchangeSection(w func(string, ...any), e audit.Entry, ref string) {
 	if n := int(num(e.Data["more"])); n > 0 {
 		w(`<p class="small">E mais %d no grafo.</p>`, n)
 	}
-	w("%s", oldBitcoin(e.Data))
+	w("%s", oldAmounts(e.Data))
 	w(`<p class="small"><b>Dados a solicitar à exchange, por endereço:</b> titular da conta (nome, CPF ou CNPJ) e dados cadastrais e de KYC; endereços de depósito atribuídos à conta; histórico de depósitos e saques, com hashes, valores e datas; contas bancárias e chaves PIX vinculadas; registros de acesso (IP, porta lógica, data e hora com fuso) e dispositivos usados.</p>`)
 }
 

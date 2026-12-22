@@ -361,8 +361,9 @@ func TestOSINTCoverage(t *testing.T) {
 	}
 }
 
-// Traces and routes saved from a graph with the old Bitcoin amounts say so.
-func TestOldBitcoinAmounts(t *testing.T) {
+// Traces and routes saved from a graph with old amounts say so: Bitcoin ones
+// not capped, or other coins that may count failed transactions.
+func TestOldAmounts(t *testing.T) {
 	hops := func(label string) []any {
 		return []any{map[string]any{"value": "a", "link": map[string]any{"label": label}}}
 	}
@@ -375,12 +376,17 @@ func TestOldBitcoinAmounts(t *testing.T) {
 		{"trace saved", map[string]any{"hops": hops("17.3 BTC")}, 1}, // saved before v0.48.0: no marker
 		{"trace saved", map[string]any{"hops": hops("17.3 BTC"), "btc_capped": false}, 1},
 		{"trace saved", map[string]any{"hops": hops("0.03 BTC"), "btc_capped": true}, 0},
-		{"trace saved", map[string]any{"hops": hops("2 ETH")}, 0},
+		{"trace saved", map[string]any{"hops": hops("2 ETH"), "no_failed": true}, 0},
+		{"trace saved", map[string]any{"hops": hops("2 ETH")}, 1},
+		{"trace saved", map[string]any{"hops": hops("2 WETH")}, 0},
 		{"routes between", map[string]any{"max_flow": flow("BTC")}, 1},
 		{"routes between", map[string]any{"max_flow": flow("BTC"), "btc_capped": true}, 0},
-		{"routes between", map[string]any{"max_flow": flow("ETH")}, 0},
+		{"routes between", map[string]any{"max_flow": flow("ETH"), "no_failed": true}, 0},
+		{"routes between", map[string]any{"max_flow": flow("TRX"), "no_failed": false}, 1},
 		{"exchange contacts", map[string]any{"rows": []any{map[string]any{"unit": "BTC"}}, "btc_capped": false}, 1},
 		{"exchange contacts", map[string]any{"rows": []any{map[string]any{"unit": "BTC"}}, "btc_capped": true}, 0},
+		{"exchange contacts", map[string]any{"rows": []any{map[string]any{"unit": "ETH"}}}, 1},
+		{"exchange contacts", map[string]any{"rows": []any{map[string]any{"unit": "ETH"}}, "no_failed": true}, 0},
 	} {
 		dir := t.TempDir()
 		l, _ := audit.Create(dir, nil, false)
@@ -388,7 +394,7 @@ func TestOldBitcoinAmounts(t *testing.T) {
 		l.Add(c.kind, c.data)
 		l.Close(nil)
 		page, _, err := Build(context.Background(), dir, Case{}, false, "test")
-		if got := strings.Count(page, "Os valores em Bitcoin acima"); err != nil || got != c.want {
+		if got := strings.Count(page, "Os valores em Bitcoin acima") + strings.Count(page, "que falharam e não moveram dinheiro"); err != nil || got != c.want {
 			t.Errorf("%s %v: %d warnings, want %d (%v)", c.kind, c.data, got, c.want, err)
 		}
 	}

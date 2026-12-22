@@ -51,6 +51,10 @@ account, nothing uploaded anywhere.
   recipient got. That is an upper bound too. Graphs saved before v0.48.0 keep
   their old amounts, and say so when opened, beside each "At most" and in the
   report: import the crawl's CSV into a new tab to correct them.
+- **Failed transactions** (reverted on an EVM network, or a TRX transfer that
+  failed) moved no money. Crawls don't follow them and keep their rows in the
+  CSV; the graph leaves them out and says how many. Graphs saved before
+  v0.54.0 may count them, and say so in the same places.
 - Link width follows the amount. You can hide dust below an amount and filter
   links by date.
 - Bundles big fan-outs behind a "+N" count, and lets you pin entities so

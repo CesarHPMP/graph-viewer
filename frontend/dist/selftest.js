@@ -274,6 +274,12 @@
     check('a crawl waits for the dialog in use', caseId() === s.from && $('dExport').open && $('qF').answer.value === 'typed');
     $('dExport').close(); await wait(500);
     check('the crawl is loaded once the dialog closes', caseId() !== s.from && !!key(A('d')));
+    // A crawl that failed halfway loads what it found and says it is not complete.
+    openCrawler('btc', '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'); runCrawler(); await wait(300);
+    crawlEnd({ have: true, edges: 'e', nodes: 'n', error: 'daily limit used up' }); await wait(500);
+    check('a failed crawl says so once loaded', !!key(A('d')) && /failed before the end: daily limit used up/.test($('toast').textContent), $('toast').textContent);
+    const loaded = await GV.app.CaseSteps(caseId(), ['crawl loaded']);
+    check('and in the case log', loaded.at(-1).data.error === 'daily limit used up');
     Object.assign(App, real);
 
     // Every route: only links in time order towards B (X is reached after its
@@ -315,6 +321,19 @@
     const said = $('details').textContent.split(OLD_BTC).length - 1;
     check('old Bitcoin amounts said beside each At most', said === 2, said);
     check('a saved trace says so too', traceRecord('t', [], [], 'forward').btc_capped === false);
+    clearPath();
+    // Failed transactions are left out, and a graph saved when they counted says so.
+    csv('from,to,value_eth,tx_hash,is_error\nA,B,5,r1,1\nA,B,1,r2,0\nA,C,7,r3,1\n', 'failed.csv'); await wait(300);
+    const fresh = compactJson();
+    check('failed transactions left out of the graph', graph.size === 1 && graph.getEdgeAttribute(graph.edges()[0], 'label') === '1 ETH' && /Left out 2 failed/.test($('toast').textContent), $('toast').textContent);
+    const { noFailed: _f, ...before } = fresh;
+    load(R.readJson(fresh), 'fresh.json', 'replace'); await wait(300);
+    check('a graph without failed transactions is not warned about', $('toast').textContent !== OLD_FAILED && meta.noFailed);
+    load(R.readJson(before), 'before.json', 'replace'); await wait(300);
+    check('old amounts with failed transactions said on opening', $('toast').textContent === OLD_FAILED);
+    tracePath(key('A'), key('B')); await wait(200); $('pAll').click(); await wait(200);
+    check('and beside each At most', $('details').textContent.split(OLD_FAILED).length - 1 === 2);
+    check('and in a saved trace', traceRecord('t', [], [], 'forward').no_failed === false);
     clearPath();
     csv('from,to,value_eth\nA,Y,2\nY,B,2\nA,Z,0.001\nZ,B,0.001\n', 'flow-dust.csv'); await wait(300);
     $('minAmt').value = '1'; $('minAmt').dispatchEvent(new Event('input')); await wait(300);
