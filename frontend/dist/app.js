@@ -2806,9 +2806,11 @@ async function showCaseLog() {
       ><button class="btn sm" id="${id}R" type="button"
         title="Chain-of-custody report in Portuguese (CPP art. 158-B), to print or save as PDF">Report</button></div></div>`;
   box.innerHTML = `<div class="exp"><div style="min-width:0;flex:1"><b>Finish case</b>
-      <p class="small">Writes the chain-of-custody report, then the case package with everything it refers to,
-        timestamped with the settings below. One step in the case log.</p><p class="small" id="fiV"></p></div>
-      <div class="row nw"><button class="btn sm pri" id="fiGo" type="button">Finish case</button></div></div>
+      <p class="small">Writes the chain-of-custody report, then the case package (this graph, its case log and
+        the runs it refers to), timestamped with the settings below. One step in the case log.</p>
+      <p class="small" id="fiFiles"></p><p class="small" id="fiV"></p></div>
+      <div class="row nw"><button class="btn sm" id="fiAdd" type="button" title="Pick the files you imported: those whose SHA-256 is in the case log go into the package">Add imported files…</button
+        ><input type="file" id="fiPick" multiple hidden><button class="btn sm pri" id="fiGo" type="button">Finish case</button></div></div>
     <details class="stampcfg"><summary>Timestamps and report settings</summary>
       <label class="chk"><input type="checkbox" id="sOts" ${ts.ots ? 'checked' : ''}> OpenTimestamps (free, anchored in Bitcoin after a few hours)</label>
       <label>RFC 3161 timestamp authority <input id="sTsa" placeholder="your ICP-Brasil ACT's URL, or freetsa to test" value="${esc(ts.tsa)}"></label>
@@ -2884,6 +2886,28 @@ async function showCaseLog() {
       step('report written', { path: r.path, sha256: r.sha256, log: path }, cid);
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
+  // Only a file's name and SHA-256 are kept on import, so the originals are
+  // picked again here; those the case log holds go into the package.
+  const opened = new Map(((await GV.app.CaseSteps(cid, ['file opened']).catch(() => [])) || []).filter((e) => e.data.sha256).map((e) => [e.data.sha256, e.data.name]));
+  const originals = new Map(); // SHA-256 -> base64
+  const showOriginals = (wrong) => {
+    const missing = [...opened].filter(([h]) => !originals.has(h)).map(([, name]) => name);
+    $('fiFiles').textContent = `Imported files in the package: ${originals.size} of ${opened.size}.`
+      + (missing.length ? ' Not included: ' + missing.join(', ') + '.' : '')
+      + (wrong.length ? ' Not a file of this case: ' + wrong.join(', ') + '.' : '');
+  };
+  $('fiAdd').hidden = !opened.size;
+  if (opened.size) showOriginals([]);
+  $('fiAdd').onclick = () => $('fiPick').click();
+  $('fiPick').onchange = async () => {
+    const wrong = [];
+    for (const f of $('fiPick').files) {
+      const buf = await f.arrayBuffer(), sha256 = await sha256Hex(buf);
+      if (opened.has(sha256)) originals.set(sha256, await GV.toB64(new Uint8Array(buf))); else wrong.push(f.name);
+    }
+    $('fiPick').value = ''; // so the same file can be picked again
+    showOriginals(wrong);
+  };
   // The graph and its picture as they are at the click, before anything is awaited.
   const view = () => ({ name: meta.label, graph: JSON.stringify(compactJson()), image: (async () => GV.toB64(await snapshotPng()))().catch(() => '') });
   const pack = async (id, v) => {
@@ -2892,7 +2916,7 @@ async function showCaseLog() {
     try {
       const r = await GV.app.MakePackage({
         name: s.caseNo || v.name || 'case', graph: v.graph, image: await v.image, examiner: s.examiner,
-        ots: s.ots && !offline, tsa: offline ? '' : s.tsa, case: cid,
+        ots: s.ots && !offline, tsa: offline ? '' : s.tsa, case: cid, files: [...originals.values()],
       });
       let msg = `Written: ${r.path} · ${fmt(r.files)} files, ${r.folders.length} run folder(s) · SHA-256 ${r.sha256.slice(0, 16)}…`;
       if (r.stamped) msg += ' · timestamped';

@@ -24,12 +24,23 @@ import (
 // Marker is the file that identifies a case package.
 const Marker = "GRAPH-VIEWER-CASE.txt"
 
+// Imported is a file the case was built from. Data is nil when the original
+// was not added: the package then only names it.
+type Imported struct {
+	Name, SHA256 string
+	Data         []byte
+}
+
+// path is where the file sits in the package: names can repeat, hashes can't.
+func (f Imported) path() string { return "case/imported/" + f.SHA256[:12] + "_" + slug(f.Name) }
+
 // Input is what goes into a package.
 type Input struct {
 	Name     string   // case name, used for the file name
 	Graph    []byte   // workspace JSON
 	Image    []byte   // optional PNG of the view
 	Logs     []string // case logs and run folders to include
+	Imported []Imported
 	Examiner string
 	Version  string
 	Stamp    audit.StampOptions
@@ -84,6 +95,17 @@ func Build(ctx context.Context, outDir string, in Input) (Result, error) {
 	}
 	if len(in.Image) > 0 {
 		if err := write("case/view.png", in.Image); err != nil {
+			return res, err
+		}
+	}
+	for _, f := range in.Imported {
+		if f.Data == nil {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Join(root, "case", "imported"), 0o755); err != nil {
+			return res, err
+		}
+		if err := write(f.path(), f.Data); err != nil {
 			return res, err
 		}
 	}
@@ -181,6 +203,13 @@ func readme(in Input, folders []string) string {
 	}
 	for _, f := range folders {
 		fmt.Fprintf(&b, "  %s\n", f)
+	}
+	for _, f := range in.Imported {
+		if f.Data != nil {
+			fmt.Fprintf(&b, "  %s   imported file %q\n", f.path(), f.Name)
+		} else {
+			fmt.Fprintf(&b, "  NOT INCLUDED: imported file %q, SHA-256 %s\n", f.Name, f.SHA256)
+		}
 	}
 	b.WriteString("  audit.jsonl       every file above with its SHA-256, hash-chained\n  timestamps/       timestamps of that log, if any\n\n")
 	b.WriteString("To check it:  graph-viewer verify THIS-FILE.zip\nTo open it read-only:  graph-viewer --view-only THIS-FILE.zip\n")

@@ -3,6 +3,9 @@ package main
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -86,6 +89,35 @@ func zipText(t *testing.T, path string) string {
 		r.Close()
 	}
 	return sb.String()
+}
+
+// Imported files are not kept by the app: the originals are picked again, only
+// those the case log holds go in, and the package names the ones left out.
+func TestPackageImportedFiles(t *testing.T) {
+	tempHome(t)
+	a := &App{ctx: context.Background()}
+	defer a.closeCaseLogs()
+	sum := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+	for _, body := range []string{"picked rows", "missing rows"} {
+		a.LogStep("caseA", "file opened", map[string]any{"name": "extrato.csv", "sha256": sum(body)})
+	}
+	pack := func(body string) (casepkg.Result, error) {
+		return a.MakePackage(PackageRequest{Case: "caseA", Name: "A", Graph: "{}", Files: []string{base64.StdEncoding.EncodeToString([]byte(body))}})
+	}
+	if _, err := pack("another case's rows"); err == nil {
+		t.Error("a file the case never opened was packaged")
+	}
+	res, err := pack("picked rows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := zipText(t, res.Path)
+	if !strings.Contains(body, "picked rows") || !strings.Contains(body, `NOT INCLUDED: imported file "extrato.csv", SHA-256 `+sum("missing rows")) {
+		t.Error("the package must hold the picked file and name the missing one")
+	}
+	if op, err := casepkg.Open(context.Background(), res.Path, t.TempDir(), false); err != nil || !op.OK {
+		t.Errorf("the package does not verify: %v %v", err, op.Problems)
+	}
 }
 
 // tempHome points the home folder at a new temp dir on every OS: Windows reads USERPROFILE, not HOME.

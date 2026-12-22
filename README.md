@@ -770,6 +770,10 @@ The package is one `.zip` to hand to a colleague or attach to the case, in
 - the tab's case log with every session's segment, and every crawl, OSINT and
   watch run it refers to, each with its audit log, kept API responses and
   timestamps;
+- the files you imported, if you add them with **Add imported files…** (SIMBA
+  bank files included). The app keeps only each file's name and SHA-256, so
+  you pick the originals again, and only those in the case log are accepted.
+  `GRAPH-VIEWER-CASE.txt` names the ones left out;
 - a package `audit.jsonl` listing the SHA-256 of every file, timestamped with
   the settings in the Export dialog.
 

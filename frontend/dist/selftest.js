@@ -190,6 +190,19 @@
     check('finish case packages the case it was clicked in', pkg && pkg.case === s.from && pkg.graph.includes(A('a')) && !pkg.graph.includes(A('b'))
       && (await kinds(s.from, 'case finished')) === 1 && (await kinds(s.to, 'case finished')) === 0, pkg && pkg.case);
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    // Imported files are picked again for the package: only the case's own go in.
+    s.from = await open('a');
+    await GV.app.LogStep(s.from, 'file opened', { name: 'mine.csv', sha256: await sha256Hex(new TextEncoder().encode('mine')) });
+    $('exportBtn').click(); await wait(400);
+    const picked = new DataTransfer();
+    ['mine', 'other'].forEach((n) => picked.items.add(new File([n], n + '.csv')));
+    $('fiPick').files = picked.files; $('fiPick').onchange(); await wait(300);
+    pkg = null; App.MakePackage = (r) => { pkg = r; return Promise.reject(new Error('selftest')); };
+    $('pkMake').click(); await wait(500);
+    App.MakePackage = real.MakePackage;
+    check('only imported files of the case are packaged', pkg && pkg.files.join() === btoa('mine') && /Not a file of this case: other\.csv/.test($('fiFiles').textContent),
+      `${pkg && pkg.files} ${$('fiFiles').textContent}`);
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
     // A crawl that ends while another tab is open is added to its own case.
     App.StartCrawl = () => Promise.resolve();
     App.ReadTextFile = (f) => Promise.resolve(f === 'e' ? `from,to\n${A('a')},${A('d')}\n` : '');
