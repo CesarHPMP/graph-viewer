@@ -298,8 +298,18 @@ func TestOSINTCoverage(t *testing.T) {
 		t.Error("a run of an earlier version: the failed balance must be named, without counts it did not record")
 	}
 	other := page("", `{"address":"0xa","chain":"eth","network":"polygon","flags":["HIGH_BALANCE"],"balance":{"amount":5,"unit":"POL"},"inconclusive":["network arbitrum"]}`)
-	if !strings.Contains(other, "Saldo na rede polygon: 5 POL") || !strings.Contains(other, "nesta consulta: rede arbitrum (") {
+	if !strings.Contains(other, "Saldo na rede polygon: 5 POL") || !strings.Contains(other, "nesta consulta: Rede arbitrum (") {
 		t.Error("a balance must name its network, and the networks not asked must be named")
+	}
+	quiet := page(`,"per_source":true`, `{"address":"0xa","chain":"eth","network":"base","checked":["balance"],"inconclusive":["network arbitrum"]}`)
+	if !strings.Contains(quiet, `<td>Rede arbitrum</td><td>0 de 1</td><td class="hash">0xa</td>`) {
+		t.Error("a network not asked must be named for an address without findings too")
+	}
+	if p := page("", `{"address":"0xa","errors":["balance: HTTP 500"]}`); strings.Contains(p, "nas fontes que responderam") || !strings.Contains(p, "não registrava quais fontes responderam") {
+		t.Error("a run of an earlier version can't say which sources answered")
+	}
+	if p := page("", `{`); !strings.Contains(p, "não incluída: os resultados (osint.json) não puderam ser lidos") {
+		t.Error("an unreadable osint.json must be named, not passed over")
 	}
 	eth := page("", `{"address":"0xa","chain":"eth","flags":["FROZEN"],"frozen":[{"token":"USDT","balance":7}]}`)
 	if !strings.Contains(eth, "stablecoin na rede ethereum") {

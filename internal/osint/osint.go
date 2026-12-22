@@ -956,7 +956,7 @@ func (r *runner) chainabuse(items []*Finding) {
 
 // ---- flags and output --------------------------------------------------------
 
-var exchangeRe = regexp.MustCompile(`(?i)binance|coinbase|kraken|okx|okex|huobi|htx|bitfinex|bybit|kucoin|gate\.io|bitstamp|gemini|poloniex|bittrex|mercado bitcoin|foxbit|novadax|bitso|crypto\.com|upbit|bithumb|mexc|exchange`)
+var exchangeRe = regexp.MustCompile(`(?i)binance|coinbase|kraken|okx|okex|huobi|htx|bitfinex|bybit|kucoin|gate\.io|bitstamp|gemini|poloniex|bittrex|mercado bitcoin|foxbit|novadax|bitso|crypto\.com|upbit|bithumb|mexc`)
 
 // A hack, scam or phishing site is often named after the exchange it hit or copied.
 var attackRe = regexp.MustCompile(`(?i)hack|phish|scam|fake|exploit|compromised|heist|theft|stolen`)
@@ -1090,7 +1090,7 @@ func (f *Finding) Summary() string {
 	return strings.Join(p, " · ")
 }
 
-var csvFields = []string{"address", "chain", "network", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "tron_activator", "tron_activated_at", "tron_activation_tx", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "usdc_balance", "tx_count", "is_contract", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "bitcointalk_mentions", "bitcointalk_links", "hackernews_mentions", "hackernews_links", "reddit_mentions", "reddit_links", "web_mentions", "web_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_checked", "osint_unchecked", "osint_errors"}
+var csvFields = []string{"address", "chain", "network", "label", "osint_flags", "ofac_sanctioned", "ofac_entity", "ofac_programs", "frozen", "frozen_checked_at", "usdt_blacklist_history", "tron_activator", "tron_activated_at", "tron_activation_tx", "delegated_to", "delegated_checked_at", "delegate_unverified", "possible_sweeper", "balance", "balance_unit", "usdt_balance", "usdc_balance", "tx_count", "is_contract", "is_contract_network", "etherscan_tag", "owner_name", "owner_category", "owner_label", "github_mentions", "github_urls", "chainabuse_reports", "chainabuse_categories", "bitcointalk_mentions", "bitcointalk_links", "hackernews_mentions", "hackernews_links", "reddit_mentions", "reddit_links", "web_mentions", "web_links", "tag_label", "tag_category", "tag_abuse", "tag_source", "tag_pack", "tag_confidence", "tag_lastmod", "osint_checked", "osint_unchecked", "osint_errors"}
 
 func (r *runner) write(items []*Finding) error {
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -1157,6 +1157,9 @@ func (r *runner) write(items []*Finding) error {
 				set("tx_count", b.TxCount)
 			}
 			set("is_contract", b.IsContract)
+			if b.IsContract {
+				set("is_contract_network", f.Network)
+			}
 			if slices.Contains(f.Unchecked, "contract code") {
 				set("is_contract", "")
 			}

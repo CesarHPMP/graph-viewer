@@ -496,7 +496,8 @@
   // one address to another is the smaller of all the sender put in and all the
   // recipient got. The fee on every row tells how many outputs there are, which
   // equal amounts and repeated rows alone can't. Returns [tx, from, to] joined
-  // by \u0000 -> amount, without the transactions whose rows don't add up.
+  // by \u0000 -> [amount, all the sender put in, all the recipient got], without
+  // the transactions whose rows don't add up.
   function bitcoinAmounts(rows, H, decimalComma) {
     const [tx, from, to, input, output, fee, node] = ['tx_hash', 'from', 'to', 'from_value_btc', 'to_value_btc', 'fee_btc', 'node_address'].map((h) => H.indexOf(h));
     const amounts = new Map(), txs = new Map();
@@ -519,7 +520,10 @@
       let outputs = 1;
       while (outputs <= n && (n % outputs || Math.abs(allSpent / outputs - allGot * outputs / n - sat(t.rows[0][fee])) >= 0.5)) outputs++;
       if (outputs > n) continue;
-      for (const row of t.rows) amounts.set([hash, row[from], row[to]].join('\u0000'), Math.min(spent.get(row[from]) / outputs, got.get(row[to]) * outputs / n) / 1e8);
+      for (const row of t.rows) {
+        const put = spent.get(row[from]) / outputs / 1e8, received = got.get(row[to]) * outputs / n / 1e8;
+        amounts.set([hash, row[from], row[to]].join('\u0000'), [Math.min(put, received), put, received]);
+      }
     }
     return amounts;
   }
@@ -562,10 +566,10 @@
         if (!e) { e = { s, t, network, n: 0, v: 0, tx: new Map(), seen: new Set(), first: '', last: '' }; edges.set(k, e); }
         const uid = idcol >= 0 && row[idcol] ? row[idcol] : hcol !== undefined ? row[hcol] : '';
         if (uid) { if (e.seen.has(uid)) continue; e.seen.add(uid); }
-        const v = btc.get([uid, s, t].join('\u0000')) ?? (vcol !== undefined ? parseNumber(row[vcol], file.decimalComma) : 0);
+        const [v, ...ends] = btc.get([uid, s, t].join('\u0000')) ?? [vcol !== undefined ? parseNumber(row[vcol], file.decimalComma) : 0];
         const d = tcol !== undefined ? row[tcol] || '' : '';
         const cj = cjcol >= 0 && /^true$/i.test(row[cjcol] || '') ? 1 : 0;
-        addTx(e, hcol !== undefined ? row[hcol] : '', [1, v, d, cj]);
+        addTx(e, hcol !== undefined ? row[hcol] : '', [1, v, d, cj, ...ends]);
         e.unit = asset ? ' ' + asset : unit; e.hasV = vcol !== undefined;
         if (chcol >= 0 && /^true$/i.test(row[chcol] || '')) e.change = row[chwhy] || 'yes';
         if (opcol >= 0 && row[opcol]) (e.memos = e.memos || new Set()).add(row[opcol]);
@@ -600,13 +604,14 @@
     return { nodes: [...nodes.values()], edges: [...edges.values()].map(linkOut), labels, txLabels, types: {}, format: 'CSV', btcCapped: true };
   }
 
-  // Adds one transaction [count, value, date, coinjoin] to a link being built.
+  // Adds one transaction [count, value, date, coinjoin] to a link being built. In
+  // Bitcoin, what its sender put in and its recipient got in all follow, if known.
   // A row without a hash is keyed by its date and amount (starting with \u0000),
   // so it still counts and the same row in another crawl is still recognised.
-  function addTx(e, hash, [n, v, d, cj]) {
+  function addTx(e, hash, [n, v, d, cj, ...ends]) {
     const key = hash || '\u0000' + d + '\u0000' + v;
     const x = e.tx.get(key) || [0, 0, '', 0];
-    e.tx.set(key, [x[0] + n, x[1] + v, x[2] && x[2] < d ? x[2] : d || x[2], x[3] + cj]);
+    e.tx.set(key, [x[0] + n, x[1] + v, x[2] && x[2] < d ? x[2] : d || x[2], x[3] + cj, ...ends]);
     e.n += n; e.v += v; e.coinjoin = (e.coinjoin || 0) + cj;
     if (d && (!e.first || d < e.first)) e.first = d;
     if (d && (!e.last || d > e.last)) e.last = d;
@@ -643,9 +648,9 @@
     const { unit, hasV, change, rows } = link.tx;
     const network = ((link.props || []).find((p) => p[2] === 'network') || [])[1] || '';
     const e = { s: link.s, t: link.t, network, n: 0, v: 0, tx: new Map(), first: '', last: '', unit, hasV, change };
-    for (const [h, [n, v, d, cj]] of Object.entries(rows)) {
+    for (const [h, [n, v, d, cj, ...ends]] of Object.entries(rows)) {
       const left = n - Math.min(n, drop.get(h) || 0);
-      if (left) addTx(e, h, [left, (v * left) / n, d, Math.min(cj, left)]);
+      if (left) addTx(e, h, [left, (v * left) / n, d, Math.min(cj, left), ...ends]);
     }
     return linkOut(e);
   }
@@ -669,7 +674,7 @@
   // gives, or by the name when it gives none. A hack, scam or phishing site is
   // often named after the exchange it hit or copied. isExchange in osint.go is
   // the same rule; testdata/exchange-names.json checks both.
-  const EXCHANGE = /binance|coinbase|kraken|okx|okex|huobi|htx|bitfinex|bybit|kucoin|gate\.io|bitstamp|gemini|poloniex|bittrex|mercado bitcoin|foxbit|novadax|bitso|crypto\.com|upbit|bithumb|mexc|exchange/i;
+  const EXCHANGE = /binance|coinbase|kraken|okx|okex|huobi|htx|bitfinex|bybit|kucoin|gate\.io|bitstamp|gemini|poloniex|bittrex|mercado bitcoin|foxbit|novadax|bitso|crypto\.com|upbit|bithumb|mexc/i;
   const ATTACK = /hack|phish|scam|fake|exploit|compromised|heist|theft|stolen/i;
   const isExchange = (category, name) => (category ? /exchange/i.test(category) : EXCHANGE.test(name) && !ATTACK.test(name));
 

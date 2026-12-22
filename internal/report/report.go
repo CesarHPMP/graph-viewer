@@ -160,6 +160,7 @@ type osintRun struct {
 	AsOf     string
 	Rows     []osintRow
 	Coverage [][3]string // source, answered, not answered and why
+	Old      bool        // of a version that did not record who answered
 }
 
 // ptSource names OSINT's sources (osint.Sources).
@@ -168,10 +169,24 @@ var ptSource = map[string]string{"ofac": "Lista SDN da OFAC", "library": "Biblio
 	"etherscan tags": "Etiquetas do Etherscan", "cryptolabel": "CryptoLabel", "github": "GitHub", "chainabuse": "Chainabuse",
 	"bitcointalk": "BitcoinTalk (ninjastic.space)", "hackernews": "Hacker News", "reddit": "Reddit", "web": "Busca na web"}
 
-// coverage says, per source, how many addresses it answered for.
+// uncheckedPT names a source, or a network that was not asked ("network base").
+func uncheckedPT(s string) string {
+	return cmp.Or(ptSource[s], strings.Replace(s, "network ", "Rede ", 1))
+}
+
+// coverage says, per source, how many addresses it answered for, and which
+// have links on a network that was not asked.
 func coverage(fs []*osint.Finding) [][3]string {
+	networks := map[string]bool{}
+	for _, f := range fs {
+		for _, u := range f.Unchecked {
+			if strings.HasPrefix(u, "network ") {
+				networks[u] = true
+			}
+		}
+	}
 	var out [][3]string
-	for _, s := range osint.Sources {
+	for _, s := range slices.Concat(osint.Sources, slices.Sorted(maps.Keys(networks))) {
 		answered, why := 0, ""
 		var missing []string
 		for _, f := range fs {
@@ -194,7 +209,7 @@ func coverage(fs []*osint.Finding) [][3]string {
 		if len(missing) > shown {
 			text += fmt.Sprintf(" e mais %d", len(missing)-shown)
 		}
-		out = append(out, [3]string{ptSource[s], fmt.Sprintf("%d de %d", answered, answered+len(missing)), orDash(text + why)})
+		out = append(out, [3]string{uncheckedPT(s), fmt.Sprintf("%d de %d", answered, answered+len(missing)), orDash(text + why)})
 	}
 	return out
 }
@@ -217,7 +232,10 @@ func loadBridge(dir string) []bridge.Hop {
 // log says was added to its graph. Such a run must still have the final hash
 // the case log holds, and files that match its own log.
 func osintRuns(ctx context.Context, dir string, es []audit.Entry) []osintRun {
-	out := []osintRun{loadOSINT(dir)}
+	var out []osintRun
+	if _, err := os.Stat(filepath.Join(dir, "osint.json")); err == nil {
+		out = append(out, loadOSINT(dir))
+	}
 	for _, e := range es {
 		if e.Kind != "osint loaded" {
 			continue
@@ -239,13 +257,10 @@ func osintRuns(ctx context.Context, dir string, es []audit.Entry) []osintRun {
 	return out
 }
 
-// loadOSINT reads an OSINT run's findings (osint.json next to the log), if
-// this folder is one, keeping the addresses worth a look.
+// loadOSINT reads an OSINT run's findings (osint.json next to the log),
+// keeping the addresses worth a look.
 func loadOSINT(dir string) osintRun {
 	data, err := os.ReadFile(filepath.Join(dir, "osint.json"))
-	if err != nil {
-		return osintRun{}
-	}
 	var d struct {
 		Metadata struct {
 			RunAt     string `json:"run_at"`
@@ -254,10 +269,13 @@ func loadOSINT(dir string) osintRun {
 		} `json:"metadata"`
 		Results []*osint.Finding
 	}
-	if json.Unmarshal(data, &d) != nil {
-		return osintRun{}
+	if err == nil {
+		err = json.Unmarshal(data, &d)
 	}
-	out := osintRun{AsOf: d.Metadata.RunAt}
+	if err != nil {
+		return osintRun{Problem: "os resultados (osint.json) não puderam ser lidos: " + err.Error()}
+	}
+	out := osintRun{AsOf: d.Metadata.RunAt, Old: !d.Metadata.PerSource}
 	if d.Metadata.PerSource { // earlier versions did not record who answered
 		out.Coverage = coverage(d.Results)
 	}
@@ -285,7 +303,7 @@ func loadOSINT(dir string) osintRun {
 		if len(f.Unchecked) > 0 {
 			var p []string
 			for _, u := range f.Unchecked {
-				p = append(p, cmp.Or(ptSource[u], strings.Replace(u, "network ", "rede ", 1)))
+				p = append(p, uncheckedPT(u))
 			}
 			facts = append(facts, "Não verificado, sem resposta da fonte ou não consultado nesta consulta: "+strings.Join(p, ", ")+
 				" (não indica ausência de registro)")
@@ -887,7 +905,6 @@ th{background:#eee}code,.hash{font:9pt "DejaVu Sans Mono",monospace;word-break:b
 
 // osintSection writes 5-A: what each OSINT run found and which sources answered.
 func osintSection(w func(string, ...any), runs []osintRun, ref map[string]string) {
-	runs = slices.DeleteFunc(runs, func(o osintRun) bool { return o.Entry == "" && len(o.Rows)+len(o.Coverage) == 0 })
 	if len(runs) == 0 {
 		return
 	}
@@ -911,8 +928,13 @@ func osintSection(w func(string, ...any), runs []osintRun, ref map[string]string
 			}
 			w(`</table>`)
 		}
+		if o.Old {
+			w(`<p class="small">Esta consulta é de uma versão que não registrava quais fontes responderam: o que não aparece aqui pode não ter sido verificado.</p>`)
+		}
 		if len(o.Rows) == 0 {
-			w(`<p>Nenhum achado a destacar nas fontes que responderam.</p>`)
+			if !o.Old {
+				w(`<p>Nenhum achado a destacar nas fontes que responderam.</p>`)
+			}
 			continue
 		}
 		w(`<table><tr><th>Endereço ou transação</th><th>Rede</th><th>Fatos (na data da consulta)</th><th>Indícios a confirmar</th></tr>`)
@@ -1533,7 +1555,7 @@ func exchangeSection(w func(string, ...any), e audit.Entry, ref string) {
 		return
 	}
 	w(`<h2>5-G. Contatos com exchanges</h2>
-<p class="small">Transações do grafo com endereços que uma etiqueta ou o OSINT atribui a uma exchange, ou que o visualizador apontou como provável endereço de depósito (um palpite), como estavam ao gerar o relatório (entrada %s do registro). Base para pedir dados à exchange. Ligações de tokens falsos ou só de provável envenenamento de endereço ficam de fora. Em Bitcoin, o valor é um limite superior: uma transação pode ter vários remetentes e destinatários. Horário oficial de Brasília (America/Sao_Paulo), com o horário de verão vigente até 2019.</p>
+<p class="small">Transações do grafo com endereços que uma etiqueta ou o OSINT atribui a uma exchange, ou que o visualizador apontou como provável endereço de depósito (um palpite), como estavam ao gerar o relatório (entrada %s do registro). Base para pedir dados à exchange. Ligações de tokens falsos ou só de provável envenenamento de endereço ficam de fora. Em Bitcoin, o valor é um limite superior: uma transação pode ter vários remetentes e destinatários; fica em branco quando o grafo não guarda o total que passou pelo endereço. Horário oficial de Brasília (America/Sao_Paulo), com o horário de verão vigente até 2019.</p>
 <table><tr><th>Exchange</th><th>Endereço</th><th>Sentido</th><th>Outra parte</th><th>Transação</th><th>Data/hora (UTC)</th><th>Data/hora (Brasília)</th><th>Valor</th></tr>`, ref)
 	for _, x := range rows {
 		r, _ := x.(map[string]any)

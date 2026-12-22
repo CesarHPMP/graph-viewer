@@ -458,6 +458,9 @@ where a court order to the exchange gets results. They are marked as a guess
 transactions with exchanges and likely deposits, crawled or imported, whatever
 the filters hide, and the report lists them in section 5-G with what to ask
 each exchange for. `graph-viewer report` uses the last list the app logged.
+A Bitcoin amount is never more than the address got, or put in, in that
+transaction; a graph saved before this was kept shows none when the
+transaction has several counterparties, until its CSV is imported again.
 
 Public tags are only as good as their source: each tag says where it came
 from and when, so check it before relying on it.
@@ -525,7 +528,7 @@ as "OFAC SANCTIONED: …") and `osint.json`. In the app, findings can be undone
 like any edit, and a search for a flag finds the entities that have it.
 
 An EVM address is asked about on its own network. The app takes it from the
-address's links, and in the terminal it comes from a `network` column in the
+address's links (one that names no network counts as Ethereum), and in the terminal it comes from a `network` column in the
 nodes file or from `--network`. Results name the network they were read from.
 An address used on several networks is asked about on the one most of its links
 are on, and the others are listed in `osint_unchecked`. So is all that can't be asked on a

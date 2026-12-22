@@ -229,6 +229,15 @@
     check('exchange contacts are in the case log when the report is written',
       contacts.join(' ') === 'binance,true,true,2,0xin,2024-01-01T10:00:00.000Z,5,ETH binance,true,false,1,0xout,2024-01-02,1,ETH binance (provável depósito),false,true,1,0xelse,2024-01-03,9,ETH', contacts.join(' '));
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    // Several senders of one Bitcoin transaction: the exchange got the output, not
+    // the sum of what each can have sent. An older graph doesn't hold that total.
+    csv('tx_hash,from,to,from_value_btc,to_value_btc,fee_btc,node_address\n' + ['s1', 's2', 's3'].map((x) => `t1,${x},ex,10,5,25,ex\n`).join('')
+      + ['u1', 'u2'].map((x, i) => `t2,ex,${x},4,${i + 1},1,ex\n`).join(''), 'btc.csv'); await wait(300);
+    graph.getNodeAttribute(key('ex'), 'd').props.push(['tag_label', 'binance 1', 'tag_label'], ['tag_category', 'exchange', 'tag_category']);
+    const amounts = () => exchangeContacts().rows.map((r) => [r.tx, r.received, r.others, r.amount].join()).sort().join(' ');
+    check('an exchange got no more than the Bitcoin output', amounts() === 't1,true,3,5 t2,false,2,3', amounts());
+    graph.forEachEdge((e, x) => Object.values(x.tx.rows).forEach((row) => row.splice(4)));
+    check('an older Bitcoin graph claims no total', amounts() === 't1,true,3, t2,false,2,', amounts());
     // A crawl that ends while another tab is open is added to its own case.
     App.StartCrawl = () => Promise.resolve();
     App.ReadTextFile = (f) => Promise.resolve(f === 'e' ? `from,to\n${A('a')},${A('d')}\n` : '');
@@ -348,16 +357,17 @@
     $('dOsint').close();
     // Each address goes with its links' networks, and what is only true on one
     // network says which; an earlier answer about Ethereum stays, named.
-    csv(`from,to,hash,network\n${A('a')},${A('b')},h1,polygon\n${A('c')},${A('a')},h2,polygon\n${A('a')},${A('c')},h3,arbitrum\n`, 'networks.csv'); await wait(300);
+    csv(`from,to,hash,network\n${A('a')},${A('b')},h1,polygon\n${A('c')},${A('a')},h2,polygon\n${A('a')},${A('c')},h3,\n${A('b')},${A('c')},h4,\n`, 'networks.csv'); await wait(300);
     let list = '';
     App.StartCrawl = () => Promise.resolve(); App.WriteTextFile = (path, text) => { list = text; return Promise.resolve(); };
     openOsint(null); $('oRun').click(); await wait(500);
     App.StartCrawl = real.StartCrawl; App.WriteTextFile = real.WriteTextFile; crawlEnd({ stopped: true }); $('dOsint').close();
-    check('OSINT gets the networks of each address', list.includes(`${A('a')},Address,polygon;arbitrum\n`) && list.includes(`${A('b')},Address,polygon\n`), list);
+    check('OSINT gets the networks of each address', list.includes(`${A('a')},Address,polygon;ethereum\n`) && list.includes(`${A('b')},Address,polygon;ethereum\n`), list);
     osint('address,chain,frozen,balance,balance_unit,osint_flags,osint_checked', `${A('a')},eth,USDT 5.00,1,ETH,FROZEN,${day(20, 'freeze', 'balance')}`);
-    osint('address,chain,network,balance,balance_unit,osint_checked,osint_unchecked', `${A('a')},eth,polygon,2,POL,${day(21, 'balance')},"network arbitrum, freeze"`);
+    osint('address,chain,network,balance,balance_unit,delegated_to,is_contract,is_contract_network,osint_checked,osint_unchecked', `${A('a')},eth,polygon,2,POL,${A('d')},True,polygon,${day(21, 'balance', 'contract code')},"network arbitrum, freeze"`);
     const p4 = graph.getNodeAttribute(key(A('a')), 'd').props.map((p) => p[0] + '=' + p[1]);
     check('balances and freezes name their network', p4.includes('balance (POL) on polygon=2') && p4.includes('frozen on ethereum=USDT 5.00') && p4.includes('osint_flags=FROZEN')
+      && p4.includes(`delegated_to on polygon=${A('d')}`) && p4.includes('is_contract=True') && p4.includes('is_contract_network=polygon')
       && !p4.some((p) => p.startsWith('balance (ETH)')), p4.join(' | '));
 
     // Findings: grey-out ends when the panel closes or on Esc.

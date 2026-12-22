@@ -28,14 +28,15 @@ function openOsint(keys) {
 }
 $('osintBtn').onclick = () => openOsint(null);
 $('oClose').onclick = (ev) => { ev.preventDefault(); $('dOsint').close(); };
-// The networks of an entity's links, most used first and joined by ";". A
-// bridge link names the chain at each end.
+// The networks of an EVM address's links, most used first and joined by ";". A
+// bridge link names the chain at each end; one that names none is Ethereum's.
 function linkNetworks(k) {
+  if (chainOf(nodeLabel(k)) !== 'eth') return '';
   const uses = new Map();
   graph.forEachEdge(k, (e, a, s) => {
     const names = ['network', s === k ? 'From chain' : 'To chain'];
-    const name = String(((a.p || []).find((p) => names.includes(p[2] || p[0])) || [])[1] || '').toLowerCase().replace(/[,;]/g, ' ');
-    if (name) uses.set(name, (uses.get(name) || 0) + 1);
+    const name = String(((a.p || []).find((p) => names.includes(p[2] || p[0])) || [])[1] || 'ethereum').toLowerCase().replace(/[,;]/g, ' ');
+    uses.set(name, (uses.get(name) || 0) + 1);
   });
   return [...uses].sort((x, y) => y[1] - x[1]).map(([name]) => name).join(';');
 }
@@ -101,7 +102,7 @@ const OSINT_SOURCES = {
   freeze: [['frozen', 'frozen_checked_at'], ['FROZEN']],
   'blacklist history': [['usdt_blacklist_history'], ['BLACKLIST_HISTORY']],
   activator: [['tron_activator', 'tron_activated_at', 'tron_activation_tx'], []],
-  'contract code': [['delegated_to', 'delegated_checked_at', 'delegate_unverified', 'possible_sweeper', 'is_contract'], ['DELEGATED', 'CONTRACT']],
+  'contract code': [['delegated_to', 'delegated_checked_at', 'delegate_unverified', 'possible_sweeper', 'is_contract', 'is_contract_network'], ['DELEGATED', 'CONTRACT']],
   balance: [['balance', 'tx_count'], ['HIGH_BALANCE', 'EMPTIED']],
   'stablecoin balance': [['usdt_balance', 'usdc_balance'], ['HIGH_BALANCE']],
   'etherscan tags': [['etherscan_tag'], []],
@@ -116,7 +117,8 @@ const OSINT_SOURCES = {
   'earlier mentions': [['mentions', 'mention_sources', 'mention_links'], ['MENTIONED']],
 };
 // What only holds on the network it was read from, so its name says which.
-const ON_NETWORK = ['freeze', 'blacklist history', 'balance', 'stablecoin balance'];
+// is_contract keeps its name, which other tools read, and has a column for it.
+const ON_NETWORK = ['freeze', 'blacklist history', 'contract code', 'balance', 'stablecoin balance'].flatMap((s) => OSINT_SOURCES[s][0]).filter((h) => !h.startsWith('is_contract'));
 // An entity's OSINT properties after a run. found reads a column of the run's
 // row. A source's results are replaced only where it answered or found
 // something; the rest stay, with their flags and the date they were found.
@@ -127,14 +129,14 @@ function mergeOsint(props, found) {
   const answers = (source) => (source === 'earlier mentions' ? answered.has('bitcointalk') && answered.has('hackernews') : answered.has(source));
   for (const [source, [cols, raises]] of Object.entries(OSINT_SOURCES)) {
     if (answers(source) || cols.some(found)) {
-      const on = ON_NETWORK.includes(source) && found('network') ? ' on ' + found('network') : '';
-      for (const h of cols) if (found(h)) results.push([(h === 'balance' ? `balance (${found('balance_unit')})` : h) + on, found(h), h]);
+      const on = (h) => (ON_NETWORK.includes(h) && found('network') ? ' on ' + found('network') : '');
+      for (const h of cols) if (found(h)) results.push([(h === 'balance' ? `balance (${found('balance_unit')})` : h) + on(h), found(h), h]);
       continue;
     }
     const kept = cols.filter((h) => old.has(h));
     if (!kept.length) continue;
     // Earlier versions asked only Ethereum, and didn't say so.
-    const unnamed = (p) => found('network') && ON_NETWORK.includes(source) && !p[0].includes(' on ');
+    const unnamed = (p) => found('network') && ON_NETWORK.includes(p[2]) && !p[0].includes(' on ');
     results.push(...kept.map((h) => old.get(h)).map((p) => (unnamed(p) ? [p[0] + ' on ethereum', p[1], p[2]] : p)));
     if (!dates.has(source)) dates.set(source, 'unknown'); // found before dates were kept
     // A count of 0, or links alone (possible mentions), raises no flag.
@@ -215,17 +217,24 @@ function exchangeContacts() {
     const valued = a.tx ? a.tx.hasV : a.amt >= 0;
     for (const [k, other] of [[s, t], [t, s]]) {
       if (!who.has(k) || (guesses.has(k) && k === s)) continue; // a likely deposit pays only its exchange, which has the row
-      for (const [hash, [, amount, date]] of txs) {
+      for (const [hash, [, amount, date, , put, got]] of txs) {
         const known = hash[0] !== '\u0000', id = [k, k === t, known ? hash : e + hash, a.unit].join('\u0000');
         const row = found.get(id) || { exchange: who.get(k), address: nodeLabel(k), received: k === t, other: nodeLabel(other), others: 0, tx: known ? hash : '', date: '', amount: null, unit: a.unit };
         const at = parseTime(date);
         if (!isNaN(at)) row.date = new Date(at).toISOString().replace('T00:00:00.000Z', ''); // midnight is a date without a time
         if (valued) row.amount = +(row.amount + amount).toPrecision(15);
+        row.total ??= k === t ? got : put;
         row.others++;
         found.set(id, row);
       }
     }
   });
+  // A Bitcoin transaction's links can add up to more than went through the
+  // address. Without its total (older graphs), no amount is claimed.
+  for (const row of found.values()) {
+    if (row.unit === 'BTC' && row.others > 1) row.amount = row.total === undefined ? null : Math.min(row.amount, row.total);
+    delete row.total;
+  }
   const guess = (r) => r.exchange.endsWith(')');
   const rows = [...found.values()].sort((x, y) => guess(x) - guess(y) || x.date.localeCompare(y.date));
   return { rows: rows.slice(0, most), more: Math.max(0, rows.length - most), btc_capped: meta.btcCapped };
