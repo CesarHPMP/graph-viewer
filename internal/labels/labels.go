@@ -11,6 +11,7 @@ package labels
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -115,6 +116,9 @@ func one(ctx context.Context, hc *http.Client, key, chain, addr string) (Entity,
 			msg = strings.TrimSpace(string(body[:min(len(body), 160)]))
 		}
 		return Entity{}, fmt.Errorf("HTTP %d: %s", resp.StatusCode, msg)
+	}
+	if a.Entity.Name == "" && len(a.Labels) == 0 { // an address it doesn't know is named "Unknown"
+		return Entity{}, errors.New("no owner field in the answer")
 	}
 	if strings.EqualFold(a.Entity.Name, "unknown") && len(a.Labels) == 0 {
 		return Entity{}, nil // the service doesn't know this address

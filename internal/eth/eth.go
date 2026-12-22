@@ -807,30 +807,35 @@ func (k *crawler) identify(stopped bool) {
 	if stopped {
 		c.ctx = context.Background()
 	}
-	name := func(addr string) (string, string) {
+	name := func(addr string) (string, string, error) {
 		data, err := c.get(url.Values{"module": {"contract"}, "action": {"getsourcecode"}, "address": {addr}})
-		if err != nil || data["status"] != "1" {
-			return "", ""
+		if err != nil {
+			return "", "", err
 		}
 		res, _ := data["result"].([]any)
-		if len(res) == 0 {
-			return "", ""
+		if data["status"] != "1" || len(res) == 0 {
+			return "", "", fmt.Errorf("the explorer answered %v", data["result"])
 		}
 		m, _ := res[0].(map[string]any)
 		n, _ := m["ContractName"].(string)
 		impl, _ := m["Implementation"].(string)
-		return n, impl
+		return n, impl, nil
 	}
 	n := 0
 	for _, a := range k.nodeOrder {
 		if b, _ := k.nodes[a].IsContract.(bool); !b {
 			continue
 		}
-		nm, impl := name(a)
-		if impl != "" && !strings.EqualFold(impl, a) {
-			if in, _ := name(impl); in != "" {
+		nm, impl, err := name(a)
+		if err == nil && impl != "" && !strings.EqualFold(impl, a) {
+			var in string
+			if in, _, err = name(impl); in != "" {
 				nm = in
 			}
+		}
+		if err != nil { // left without a name, so it stays an open lead
+			k.log.Errorf("  [contracts] %s not checked: %v", a, err)
+			continue
 		}
 		if nm == "" {
 			nm = "(not verified)"

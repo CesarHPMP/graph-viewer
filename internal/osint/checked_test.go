@@ -55,7 +55,7 @@ func TestFailedSourcesAreUnchecked(t *testing.T) {
 			return 429
 		}
 		return 200
-	}, `{"message":"Daily limit reached"}`)
+	}, `{"entity":{"name":"Unknown"},"labels":[],"message":"Daily limit reached"}`)
 
 	addrs := []string{"0x" + strings.Repeat("1", 40), "0x" + strings.Repeat("2", 40), "0x" + strings.Repeat("3", 40)}
 	nodes := filepath.Join(dir, "n.csv")
@@ -90,6 +90,35 @@ func TestFailedSourcesAreUnchecked(t *testing.T) {
 	for _, r := range rows {
 		if r.String("ofac_sanctioned") != "" || !strings.Contains(r.String("osint_unchecked"), "ofac") {
 			t.Errorf("not checked against OFAC, but the CSV says %q", r.String("ofac_sanctioned"))
+		}
+	}
+}
+
+// A captcha or an error page in place of the address's page is not an address
+// without a name tag.
+func TestTagPageMustBeTheAddress(t *testing.T) {
+	title := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("<title>" + title + "</title>"))
+	}))
+	old := EtherscanPage
+	EtherscanPage = srv.URL + "/"
+	defer func() { EtherscanPage = old; srv.Close() }()
+	addr := "0x" + strings.Repeat("1", 40)
+	for page, want := range map[string]string{
+		"Just a moment...": "error", "Attention Required! | Cloudflare": "error", "Etherscan Maintenance": "error",
+		"Address " + addr + " | Etherscan": "", "Binance 14 | Address: " + addr + " | Etherscan": "Binance 14",
+	} {
+		title = page
+		f := &Finding{Address: addr}
+		r := &runner{ctx: context.Background(), hc: srv.Client(), log: crawl.Log{Out: io.Discard, Err: io.Discard}}
+		err := r.ethTag(f)
+		got := f.Tag
+		if err != nil {
+			got = "error"
+		}
+		if got != want {
+			t.Errorf("%s: got %q, want %q", page, got, want)
 		}
 	}
 }

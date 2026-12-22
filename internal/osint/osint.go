@@ -764,6 +764,9 @@ func (r *runner) ethTag(f *Finding) error {
 		return errors.New("no <title> in the page")
 	}
 	title := strings.Join(strings.Fields(string(m[1])), " ")
+	if !strings.Contains(strings.ToLower(title), "address") { // a captcha or an error page
+		return fmt.Errorf("the page is not the address's: %q", title)
+	}
 	if t := tagRe.FindStringSubmatch(title); t != nil {
 		tag := strings.TrimSpace(t[1])
 		if tag != "" && !strings.EqualFold(tag, "etherscan") && !strings.HasPrefix(strings.ToLower(tag), "address") {

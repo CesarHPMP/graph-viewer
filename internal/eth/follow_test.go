@@ -133,6 +133,25 @@ func TestBadAnswerKeepsTheCrawl(t *testing.T) {
 	}
 }
 
+// A contract whose name could not be asked is not "not verified": it gets no
+// name and the log says why.
+func TestFailedContractName(t *testing.T) {
+	const unverified = `{"status":"1","message":"OK","result":[{"ContractName":"","SourceCode":""}]}`
+	for answer, want := range map[string]string{unverified: "(not verified)", `{"status":"0","message":"NOTOK","result":"Error! Something went wrong"}`: "", "<html>busy</html>": ""} {
+		chain(t, "", map[string]string{"eth_getCode|" + addrOf("b"): `{"result":"0x60"}`, "getsourcecode|" + addrOf("b"): answer})
+		dir := t.TempDir()
+		if _, _, err := runCrawl(t, dir, "--seed", addrOf("1"), "--identify-contracts"); err != nil {
+			t.Fatal(err)
+		}
+		_, nodes, _ := pycsv.ReadFile(filepath.Join(dir, "n.csv"))
+		for _, n := range nodes {
+			if n.String("address") == addrOf("b") && n.String("contract_name") != want {
+				t.Errorf("%s: named %q, want %q", answer, n.String("contract_name"), want)
+			}
+		}
+	}
+}
+
 // A crawl ended by a refused request does not ask for contract names: every
 // refusal would read as "not verified".
 func TestRefusedCrawlNamesNoContract(t *testing.T) {

@@ -11,6 +11,23 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 )
 
+// An answer that says nothing about the address is a failed lookup, not an
+// address without an owner.
+func TestLookupUnreadableAnswer(t *testing.T) {
+	old := APIBase
+	defer func() { APIBase = old }()
+	for _, body := range []string{`{}`, `<html>busy</html>`, `{"entity":{"name":"Unk`, `{"message":"try later"}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) }))
+		APIBase = srv.URL
+		var log bytes.Buffer
+		_, answered, err := Lookup(context.Background(), "bitcoin", []string{"a"}, 10, nil, crawl.Log{Out: &log, Err: &log})
+		srv.Close()
+		if answered != 0 || err == nil {
+			t.Errorf("%s: %d answered, err %v", body, answered, err)
+		}
+	}
+}
+
 func TestLookup(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -22,7 +39,7 @@ func TestLookup(t *testing.T) {
 			w.WriteHeader(429)
 			w.Write([]byte(`{"code":"ANONYMOUS_DAILY_LIMIT_EXCEEDED","message":"Daily limit reached"}`))
 		default:
-			w.Write([]byte(`{"entity":null,"labels":[]}`))
+			w.Write([]byte(`{"entity":{"name":"Unknown","category":"unknown"},"labels":[]}`))
 		}
 	}))
 	defer srv.Close()
