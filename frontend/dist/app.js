@@ -2807,7 +2807,8 @@ async function showCaseLog() {
         title="Chain-of-custody report in Portuguese (CPP art. 158-B), to print or save as PDF">Report</button></div></div>`;
   box.innerHTML = `<div class="exp"><div style="min-width:0;flex:1"><b>Finish case</b>
       <p class="small">Writes the chain-of-custody report, then the case package (this graph, its case log and
-        the runs it refers to), timestamped with the settings below. One step in the case log.</p>
+        the runs it refers to), timestamped with the settings below. One step in the case log.
+        The mask above doesn't apply: CPF/CNPJ go in full.</p>
       <p class="small" id="fiFiles"></p><p class="small" id="fiV"></p></div>
       <div class="row nw"><button class="btn sm" id="fiAdd" type="button" title="Pick the files you imported: those whose SHA-256 is in the case log go into the package">Add imported files…</button
         ><input type="file" id="fiPick" multiple hidden><button class="btn sm pri" id="fiGo" type="button">Finish case</button></div></div>
@@ -2896,17 +2897,24 @@ async function showCaseLog() {
       + (missing.length ? ' Not included: ' + missing.join(', ') + '.' : '')
       + (wrong.length ? ' Not a file of this case: ' + wrong.join(', ') + '.' : '');
   };
+  // One at a time: a package made while files are read would miss them.
+  const busy = (on) => ['fiAdd', 'fiGo', 'pkMake'].forEach((id) => { $(id).disabled = on; });
   $('fiAdd').hidden = !opened.size;
   if (opened.size) showOriginals([]);
   $('fiAdd').onclick = () => $('fiPick').click();
   $('fiPick').onchange = async () => {
     const wrong = [];
-    for (const f of $('fiPick').files) {
-      const buf = await f.arrayBuffer(), sha256 = await sha256Hex(buf);
-      if (opened.has(sha256)) originals.set(sha256, await GV.toB64(new Uint8Array(buf))); else wrong.push(f.name);
-    }
+    busy(true); say('fi', '', 'Reading the files…');
+    try {
+      for (const f of $('fiPick').files) {
+        const buf = await f.arrayBuffer(), sha256 = await sha256Hex(buf);
+        if (opened.has(sha256)) originals.set(sha256, await GV.toB64(new Uint8Array(buf))); else wrong.push(f.name);
+      }
+      say('fi', '', '');
+    } catch (e) { say('fi', 'bad', 'A file could not be read: ' + (e.message || e)); }
     $('fiPick').value = ''; // so the same file can be picked again
     showOriginals(wrong);
+    busy(false);
   };
   // The graph and its picture as they are at the click, before anything is awaited.
   const view = () => ({ name: meta.label, graph: JSON.stringify(compactJson()), image: (async () => GV.toB64(await snapshotPng()))().catch(() => '') });
@@ -2926,14 +2934,14 @@ async function showCaseLog() {
       $('pkShow').hidden = false; $('pkShow').onclick = () => GV.app.ShowInFolder(r.path);
     } catch (e) { say(id, 'bad', String(e.message || e)); }
   };
-  $('pkMake').onclick = async () => { $('pkMake').disabled = true; await pack('pk', view()); $('pkMake').disabled = false; };
+  $('pkMake').onclick = async () => { busy(true); await pack('pk', view()); busy(false); };
   // The package's own log is timestamped and lists the SHA-256 of every file
   // in it, the report and the case log included, so one timestamp covers all.
   // A log with problems stops after the report; a second click packages it anyway.
   $('fiGo').onclick = async () => {
     const b = $('fiGo'), anyway = b.dataset.armed, v = view();
     save(); const s = stampSettings();
-    b.disabled = true; b.dataset.armed = ''; say('fi', '', 'Writing the report…');
+    busy(true); b.dataset.armed = ''; say('fi', '', 'Writing the report…');
     try {
       const r = await GV.app.MakeReport(info.case, { Number: s.caseNo, Examiner: s.examiner, Org: s.org, Notes: '' }, !offline);
       if (r.problems && !anyway) {
@@ -2945,7 +2953,7 @@ async function showCaseLog() {
         await pack('fi', v);
       }
     } catch (e) { say('fi', 'bad', String(e.message || e)); }
-    b.disabled = false;
+    busy(false);
   };
   const wire = (id, file, dir) => {
     $(id + 'F').onclick = () => GV.app.ShowInFolder(file);

@@ -194,10 +194,20 @@
     s.from = await open('a');
     await GV.app.LogStep(s.from, 'file opened', { name: 'mine.csv', sha256: await sha256Hex(new TextEncoder().encode('mine')) });
     $('exportBtn').click(); await wait(400);
-    const picked = new DataTransfer();
-    ['mine', 'other'].forEach((n) => picked.items.add(new File([n], n + '.csv')));
-    $('fiPick').files = picked.files; $('fiPick').onchange(); await wait(300);
+    const pick = () => { // a new list each time: the page empties the one it was given
+      const d = new DataTransfer();
+      ['mine', 'other'].forEach((n) => d.items.add(new File([n], n + '.csv')));
+      $('fiPick').files = d.files; return $('fiPick').onchange();
+    };
     pkg = null; App.MakePackage = (r) => { pkg = r; return Promise.reject(new Error('selftest')); };
+    const readFile = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = () => Promise.reject(new Error('selftest'));
+    await pick().catch(() => {});
+    File.prototype.arrayBuffer = readFile;
+    check('an unreadable file is reported and the buttons come back', /could not be read/.test($('fiV').textContent) && !$('fiGo').disabled && !$('pkMake').disabled);
+    const reading = pick();
+    $('pkMake').click(); await reading; await wait(500);
+    check('no package is made while files are read', !pkg, pkg && pkg.files.length + ' files');
     $('pkMake').click(); await wait(500);
     App.MakePackage = real.MakePackage;
     check('only imported files of the case are packaged', pkg && pkg.files.join() === btoa('mine') && /Not a file of this case: other\.csv/.test($('fiFiles').textContent),
