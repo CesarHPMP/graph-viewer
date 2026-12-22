@@ -9,7 +9,7 @@
 [depth 0] 0xdddd000000000000000000000000000000000006  received_at=2023-11-15T00:16:40+00:00  window=[2023-11-15T00:16:40+00:00 .. 2024-08-11T00:45:00+00:00]  (7/80 visited)
 
 Wrote 1227 edge rows (26 in-window) across 7 discovered addresses -> eth_graph.csv
-  expanded (PATH/SEED): 6   hub/terminal (not expanded): 1
+  expanded (PATH/SEED): 6   hub/terminal (not expanded): 1   found but not expanded: 0
 Node summary -> eth_nodes_out.csv
 
 No strongly regular timing patterns detected in this crawl.

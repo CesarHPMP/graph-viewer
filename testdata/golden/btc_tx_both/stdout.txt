@@ -74,7 +74,7 @@
 [depth 1] bc1qpayer5900000000000000000000000000  received_at=2023-09-15T22:13:20+00:00  window=[2022-12-19T22:13:20+00:00 .. 2024-06-11T22:13:20+00:00]  (67/150 visited)
 
 Wrote 155 edge rows (154 in-window, 124 change-flagged) -> g.csv
-  expanded: 67   hub/terminal: 2
+  expanded: 67   hub/terminal: 2   found but not expanded: 0
 Node summary -> n.csv
 
 No strongly regular timing patterns detected.

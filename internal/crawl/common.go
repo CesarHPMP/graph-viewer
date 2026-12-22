@@ -79,6 +79,13 @@ func ParseInt(v string) pycsv.Value {
 	return n
 }
 
+// LimitNote says when a crawl stopped at --max-addresses with addresses left.
+func LimitNote(log Log, visited, limit, waiting int) {
+	if waiting > 0 && visited >= limit {
+		log.Errorf("  [!] stopped at --max-addresses %d: %d address(es) found were not expanded. Raise the limit and continue the crawl to follow them.", limit, waiting)
+	}
+}
+
 // Label is one entry of an address,label[,category] CSV.
 type Label struct{ Label, Category string }
 

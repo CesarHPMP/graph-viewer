@@ -12,7 +12,7 @@
 [labels] loaded 2 label(s) (2 match discovered nodes)
 
 Wrote 18 edge rows (17 in-window, 2 change-flagged) -> btc_graph.csv
-  expanded: 6   hub/terminal: 3
+  expanded: 6   hub/terminal: 3   found but not expanded: 0
 Node summary -> btc_nodes_out.csv
 
 No strongly regular timing patterns detected.

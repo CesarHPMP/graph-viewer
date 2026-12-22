@@ -276,7 +276,8 @@ type crawler struct {
 	inboundDone map[string]bool
 	rows        []*pycsv.Row
 	nodes       map[string]*Node
-	reached     crawl.Spans // when the followed money reached each address
+	reached     crawl.Spans     // when the followed money reached each address
+	expanded    map[string]bool // addresses whose transactions were read and listed
 	nodeOrder   []string
 	depthOffset int64
 	unfinished  string // address being expanded when the run was stopped
@@ -551,6 +552,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 			}
 		}
 
+		k.expanded[addr] = true
 		follow := func(ts int64) bool { return ts != 0 && lo <= ts && ts <= hi && depth < int64(k.cfg.Depth) }
 		for _, t := range txs {
 			for _, a := range k.next(addr, t) {
@@ -741,7 +743,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		cfg: cfg, log: log,
 		c:       &client{blockscout: blockscout, chainID: cfg.Net.ID, http: &http.Client{Timeout: 15 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, pace: crawl.Pace{Sleep: cfg.RateSleep, Floor: cfg.RateSleep, Max: 4}, log: log, ctx: ctx},
 		visited: map[string]bool{}, codeCache: map[string]string{}, hubCache: map[string]hubResult{},
-		inboundDone: map[string]bool{}, nodes: map[string]*Node{}, reached: crawl.Spans{}, exclude: map[string]bool{},
+		inboundDone: map[string]bool{}, nodes: map[string]*Node{}, reached: crawl.Spans{}, expanded: map[string]bool{}, exclude: map[string]bool{},
 	}
 	for _, a := range cfg.Exclude {
 		k.exclude[strings.ToLower(a)] = true
@@ -885,7 +887,10 @@ func (k *crawler) write() error {
 		nodeFields = append(nodeFields, "contract_name", "contract_kind")
 	}
 	nrows := make([]*pycsv.Row, 0, len(k.nodeOrder))
-	inWin, hubs, paths, seeds, failed := 0, 0, 0, 0, 0
+	for _, r := range k.rows { // those of an earlier run, when continuing one
+		k.expanded[r.String("node_address")] = true
+	}
+	inWin, hubs, expanded, waiting, failed := 0, 0, 0, 0, 0
 	for _, a := range k.nodeOrder {
 		n := k.nodes[a]
 		r := pycsv.NewRow()
@@ -912,10 +917,12 @@ func (k *crawler) write() error {
 		switch n.Role {
 		case "HUB_TERMINAL":
 			hubs++
-		case "PATH":
-			paths++
-		case "SEED":
-			seeds++
+		case "PATH", "SEED":
+			if k.expanded[a] {
+				expanded++
+			} else {
+				waiting++
+			}
 		case "FETCH_FAILED":
 			failed++
 		}
@@ -932,7 +939,8 @@ func (k *crawler) write() error {
 		}
 	}
 	log.Printf("\nWrote %d edge rows (%d in-window) across %d discovered addresses -> %s", len(k.rows), inWin, len(k.nodes), cfg.Out)
-	log.Printf("  expanded (PATH/SEED): %d   hub/terminal (not expanded): %d", paths+seeds, hubs)
+	log.Printf("  expanded (PATH/SEED): %d   hub/terminal (not expanded): %d   found but not expanded: %d", expanded, hubs, waiting)
+	crawl.LimitNote(log, k.visitedN, cfg.MaxAddresses, waiting)
 	log.Printf("Node summary -> %s", cfg.NodesOut)
 	if failed > 0 {
 		log.Errorf("  [!] %d address(es) could not be fetched after retries -- see role=FETCH_FAILED in %s. These were NOT treated as having zero transactions; resume the crawl (--resume-from-nodes/--resume-from-edges) to retry them.", failed, cfg.NodesOut)

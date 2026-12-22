@@ -187,7 +187,7 @@ backward` it is looked up from `--window-days` before the first payment it
 made towards the seed until the last one. `--anchor-date` puts the seed's
 window at one exact date instead. The log says how many of the seed's own
 payments its window leaves out. A payment that reaches an address after it was
-already expanded, from another at the same depth, doesn't widen its window.
+already expanded, from another at the same depth or deeper, doesn't widen its window.
 
 The options and output CSVs (`*_graph.csv`, `*_nodes_out.csv`) are the same
 as the original Python crawlers, plus a `last_received_at` column for each

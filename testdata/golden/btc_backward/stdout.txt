@@ -10,7 +10,7 @@
 [depth 2] bc1qseed0000000000000000000000000000000  received_at=2023-11-14T23:13:20+00:00  window=[2023-02-17T23:13:20+00:00 .. 2023-11-14T23:13:20+00:00]  (5/150 visited)
 
 Wrote 20 edge rows (18 in-window, 8 change-flagged) -> btc_graph.csv
-  expanded: 5   hub/terminal: 0
+  expanded: 5   hub/terminal: 0   found but not expanded: 0
 Node summary -> btc_nodes_out.csv
 
 No strongly regular timing patterns detected.

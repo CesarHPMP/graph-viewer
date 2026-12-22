@@ -10,7 +10,7 @@
 [labels] loaded 2 labeled address(es) from labels_eth.csv (2 match discovered nodes)
 
 Wrote 20 edge rows (19 in-window) across 7 discovered addresses -> eth_graph.csv
-  expanded (PATH/SEED): 5   hub/terminal (not expanded): 2
+  expanded (PATH/SEED): 5   hub/terminal (not expanded): 2   found but not expanded: 0
 Node summary -> eth_nodes_out.csv
 
 No strongly regular timing patterns detected in this crawl.
