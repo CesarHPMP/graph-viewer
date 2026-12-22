@@ -127,3 +127,23 @@ func TestContractCodeFailure(t *testing.T) {
 		t.Errorf("error text read as contract code: %v, %+v", err, f.Balance)
 	}
 }
+
+// A transaction count that could not be read is not a count of 0.
+func TestTxCountFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("action") == "balance" {
+			w.Write([]byte(`{"status":"1","result":"1000000000000000000"}`))
+			return
+		}
+		w.Write([]byte(`{"status":"0","message":"NOTOK","result":"Invalid API Key"}`))
+	}))
+	defer srv.Close()
+	old := EtherscanAPI
+	EtherscanAPI = srv.URL
+	defer func() { EtherscanAPI = old }()
+	r := &runner{ctx: context.Background(), hc: srv.Client(), log: crawl.Log{Out: io.Discard, Err: io.Discard}}
+	f := &Finding{}
+	if err := r.ethBalance(f); err == nil || f.Balance != nil {
+		t.Errorf("a failed count read as an answer: %v, %+v", err, f.Balance)
+	}
+}
