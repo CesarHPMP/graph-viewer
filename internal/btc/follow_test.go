@@ -1,0 +1,142 @@
+package btc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+	"github.com/CesarHPMP/graph-viewer/internal/pycsv"
+)
+
+// payment is a transaction: one a day, in the order they are listed.
+type payment struct{ from, to []string }
+
+func payTxid(i int) string { return fmt.Sprintf("%064x", i+1) }
+
+// serveChain is an Esplora server with these payments. Addresses in answers get
+// that body instead; EXCHANGE has a history too long to read.
+func serveChain(t *testing.T, pays []payment, answers map[string]string) string {
+	asTx := func(i int) Tx {
+		var in, out []typedOut
+		for _, a := range pays[i].from {
+			in = append(in, typedOut{a, "v0_p2wpkh", 1000})
+		}
+		for _, a := range pays[i].to {
+			out = append(out, typedOut{a, "v0_p2wpkh", 900})
+		}
+		x := tx(payTxid(i), in, out)
+		x["status"] = map[string]any{"confirmed": true, "block_time": 1700000000 + i*crawl.DaySeconds}
+		return x
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(r.URL.Path, "/") // /tx/ID, /address/X or /address/X/txs
+		txs := []Tx{}
+		for i := len(pays) - 1; i >= 0; i-- { // newest first, like Esplora
+			if parts[1] == "tx" && parts[2] == payTxid(i) {
+				json.NewEncoder(w).Encode(asTx(i))
+				return
+			}
+			if slices.Contains(pays[i].from, parts[2]) || slices.Contains(pays[i].to, parts[2]) {
+				txs = append(txs, asTx(i))
+			}
+		}
+		switch count := len(txs); {
+		case answers[parts[2]] != "":
+			fmt.Fprint(w, answers[parts[2]])
+		case len(parts) == 4:
+			json.NewEncoder(w).Encode(txs)
+		default:
+			if parts[2] == "EXCHANGE" {
+				count = 100000
+			}
+			json.NewEncoder(w).Encode(map[string]any{"chain_stats": map[string]any{"tx_count": count}})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// runCrawl returns each address's role, the run's log and its error.
+func runCrawl(t *testing.T, dir, url string, args ...string) (map[string]string, string, error) {
+	a, err := crawl.Parse("t", append([]string{"--api-base", url, "--rate-sleep", "0", "--out", filepath.Join(dir, "e.csv"), "--nodes-out", filepath.Join(dir, "n.csv")}, args...), Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	err = Run(context.Background(), ConfigFrom(a), crawl.Log{Out: &log, Err: &log})
+	_, nodes, _ := pycsv.ReadFile(filepath.Join(dir, "n.csv"))
+	roles := map[string]string{}
+	for _, n := range nodes {
+		roles[n.String("address")] = n.String("role")
+	}
+	return roles, log.String(), err
+}
+
+func resumeArgs(dir string) []string {
+	return []string{"--resume-from-nodes", filepath.Join(dir, "n.csv"), "--resume-from-edges", filepath.Join(dir, "e.csv"), "--resume-unexpanded"}
+}
+
+// An address checked before its turn comes is still followed: as the other
+// output of the seed transaction, or as a change output paid again later.
+func TestCheckedAddressIsFollowed(t *testing.T) {
+	for name, c := range map[string]struct {
+		seed string
+		pays []payment
+	}{
+		"seed transaction": {payTxid(0), []payment{{[]string{"S"}, []string{"A", "Y"}}, {[]string{"A"}, []string{"Y"}}, {[]string{"Y"}, []string{"W"}}}},
+		"change output":    {"S", []payment{{[]string{"F"}, []string{"S"}}, {[]string{"S", "Y"}, []string{"Z", "Y"}}, {[]string{"Z"}, []string{"Y"}}, {[]string{"Y"}, []string{"W"}}}},
+	} {
+		if roles, log, err := runCrawl(t, t.TempDir(), serveChain(t, c.pays, nil), "--seed", c.seed); err != nil || roles["W"] != "PATH" {
+			t.Errorf("%s: W was not found: %v %v\n%s", name, roles, err, log)
+		}
+	}
+}
+
+// A change output paid again later is waiting to be expanded when the crawl
+// stops at its limit: the run says so, and continuing expands it.
+func TestContinueFollowsPaidChange(t *testing.T) {
+	url := serveChain(t, []payment{{[]string{"F"}, []string{"S"}}, {[]string{"S", "Y"}, []string{"Z", "Y"}}, {[]string{"Z"}, []string{"Y"}}, {[]string{"Y"}, []string{"W"}}}, nil)
+	dir := t.TempDir()
+	if _, log, err := runCrawl(t, dir, url, "--seed", "S", "--max-addresses", "2"); err != nil || !strings.Contains(log, "found but not expanded: 1") {
+		t.Errorf("Y is not counted as left over: %v\n%s", err, log)
+	}
+	if roles, log, err := runCrawl(t, t.TempDir(), url, resumeArgs(dir)...); err != nil || roles["W"] == "" {
+		t.Errorf("continuing did not find W: %v %v\n%s", roles, err, log)
+	}
+}
+
+// A seed transaction that pays an exchange: its transactions are not read, so
+// it is a hub, not an address expanded without finding any.
+func TestSeedTransactionPaysHub(t *testing.T) {
+	url := serveChain(t, []payment{{[]string{"S"}, []string{"A", "EXCHANGE"}}, {[]string{"A"}, []string{"B"}}}, nil)
+	if roles, log, err := runCrawl(t, t.TempDir(), url, "--seed", payTxid(0)); err != nil || roles["EXCHANGE"] != "HUB_TERMINAL" {
+		t.Errorf("%v %v\n%s", roles, err, log)
+	}
+}
+
+// One unreadable answer fails that address only: the rest is saved, the log
+// says so, and continuing finds what was missing.
+func TestUnreadableAnswer(t *testing.T) {
+	pays := []payment{{[]string{"F"}, []string{"S"}}, {[]string{"S"}, []string{"A", "D"}}, {[]string{"A"}, []string{"B"}}, {[]string{"D"}, []string{"E"}}}
+	for _, answer := range []string{"<html>busy</html>", `{"error":"busy"}`, "null"} {
+		dir := t.TempDir()
+		roles, log, err := runCrawl(t, dir, serveChain(t, pays, map[string]string{"A": answer}), "--seed", "S")
+		if err != nil || roles["A"] != "FETCH_FAILED" || roles["E"] != "PATH" || !strings.Contains(log, "giving up on A") {
+			t.Errorf("%s: %v %v\n%s", answer, roles, err, log)
+		}
+		if roles, log, err := runCrawl(t, t.TempDir(), serveChain(t, pays, nil), resumeArgs(dir)...); err != nil || roles["B"] == "" || roles["A"] != "PATH" || strings.Contains(log, "FETCH FAILED") {
+			t.Errorf("%s: continuing must find B and clear A: %v %v\n%s", answer, roles, err, log)
+		}
+		if _, _, err := runCrawl(t, t.TempDir(), serveChain(t, pays, map[string]string{"S": answer}), "--seed", "S"); err == nil {
+			t.Errorf("%s: an unreadable seed must be an error", answer)
+		}
+	}
+}

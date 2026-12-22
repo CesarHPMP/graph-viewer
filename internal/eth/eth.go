@@ -135,6 +135,9 @@ func tsOf(t Tx) int64 {
 	return n.Int64()
 }
 
+// reverted says that a transaction failed: it moved no money.
+func (t Tx) reverted() bool { return t.s("isError") == "1" }
+
 type client struct {
 	blockscout string // the network's Blockscout API, when it is the source
 	chainID    string
@@ -177,7 +180,7 @@ func (c *client) fetch(method, u, body string) (map[string]any, error) {
 	}
 	var data map[string]any
 	if err := json.Unmarshal(resp, &data); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: unreadable answer: %v", crawl.ErrFetchFailed, err)
 	}
 	// These fail every call alike: stop the crawl, not one address.
 	if r := fmt.Sprint(data["result"]); data["status"] == "0" {
@@ -218,15 +221,9 @@ func (c *client) code(address string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	code := "0x"
-	if r, ok := data["result"]; ok && r != nil {
-		s, isStr := r.(string)
-		if !isStr {
-			s = fmt.Sprint(r)
-		}
-		if s != "" {
-			code = s
-		}
+	code, _ := data["result"].(string)
+	if !strings.HasPrefix(code, "0x") {
+		return "", fmt.Errorf("%w: no contract code in the answer: %v", crawl.ErrFetchFailed, data)
 	}
 	return code, nil
 }
@@ -357,7 +354,7 @@ func (k *crawler) classifyHub(addr string) (hubResult, error) {
 		}
 		k.codeCache[addr] = code
 	}
-	if code != "0x" && code != "0x0" && code != "" {
+	if code != "0x" && code != "0x0" {
 		r := hubResult{isHub: true, reason: "contract", isContract: true}
 		k.hubCache[addr] = r
 		return r, nil
@@ -439,6 +436,9 @@ func edgeRow(t Tx, ts int64, dt, from, to, node string, recv, lo, hi pycsv.Value
 
 // next lists the addresses to follow from addr through one transaction.
 func (k *crawler) next(addr string, t Tx) []string {
+	if t.reverted() {
+		return nil
+	}
 	from, to := strings.ToLower(t.s("from")), strings.ToLower(t.s("to"))
 	var out []string
 	if k.cfg.Direction != "backward" && from == addr {
@@ -451,17 +451,17 @@ func (k *crawler) next(addr string, t Tx) []string {
 }
 
 func (k *crawler) run(frontier []frontierItem) (err error) {
-	// When the run is stopped halfway through an address, remember it: the
+	// When the run ends halfway through an address, remember it: the
 	// partial result is still saved, and --resume-unexpanded expands it again.
 	current := ""
 	defer func() {
-		if current != "" && errors.Is(err, context.Canceled) {
+		if current != "" && err != nil {
 			k.unfinished = current
 		}
 	}()
 	seed := strings.ToLower(k.cfg.Seed)
 	var queue []queued
-	forced := map[string]bool{}
+	recheck := map[string]bool{} // continued addresses that were a hub, or whose check may never have been answered
 	if frontier == nil {
 		k.log.Printf("[seed] fetching transactions for %s ...", seed)
 		txs, truncated, err := k.history(seed)
@@ -471,7 +471,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 		var in, out []int64
 		for _, t := range txs {
 			switch ts := tsOf(t); {
-			case ts == 0:
+			case ts == 0 || t.reverted():
 			case strings.ToLower(t.s("from")) == seed:
 				out = append(out, ts)
 			case strings.ToLower(t.s("to")) == seed:
@@ -492,8 +492,8 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				continue
 			}
 			k.unvisit(a)
-			if f.role == "HUB_TERMINAL" {
-				forced[a] = true
+			if f.role == "HUB_TERMINAL" || f.role == "FETCH_FAILED" {
+				recheck[a] = true
 			}
 			queue = append(queue, queued{a, 0, nil, false, f.base})
 		}
@@ -511,7 +511,7 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 		k.visit(addr)
 		current = addr
 
-		if forced[addr] {
+		if recheck[addr] {
 			delete(k.hubCache, addr)
 			h, err := k.classifyHub(addr)
 			if errors.Is(err, crawl.ErrFetchFailed) {
@@ -521,12 +521,13 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				return err
 			}
 			if h.isHub {
-				k.log.Printf("  [reexpand] %s STILL classifies as HUB_TERMINAL (reason=%s) -- re-freezing, not expanding", addr, h.reason)
+				k.log.Printf("  [recheck] %s is a hub (reason=%s), not expanding", addr, h.reason)
 				k.recordNode(addr, "HUB_TERMINAL", depth, h.isContract, h.reason, h.dSend, h.dRecv)
 				continue
 			}
-			k.log.Printf("  [reexpand] %s no longer classifies as a hub -- downgrading to PATH and expanding", addr)
+			k.log.Printf("  [recheck] %s is not a hub, expanding", addr)
 			k.recordNode(addr, "PATH", depth, h.isContract, "", h.dSend, h.dRecv)
+			k.nodes[addr].Role = "PATH"
 			if !q.hasTxs && h.fetched {
 				q.txs, q.hasTxs = h.fanoutTxs, true
 			}
@@ -694,8 +695,8 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 
 // ---- entry point ----------------------------------------------------------
 
-// Run performs a crawl and writes both CSVs. A stopped context still writes
-// whatever was collected so far, and returns context.Canceled.
+// Run performs a crawl and writes both CSVs. A stopped context or an error in
+// mid-crawl still writes whatever was collected so far, and is returned.
 func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	isResume := cfg.ResumeFromNodes != "" && cfg.ResumeFromEdges != ""
 	if (cfg.ResumeFromNodes != "" || cfg.ResumeFromEdges != "") && !isResume {
@@ -768,10 +769,10 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	}
 	crawlErr := k.run(frontier)
 	stopped := errors.Is(crawlErr, context.Canceled) || errors.Is(crawlErr, context.DeadlineExceeded)
-	if crawlErr != nil && !stopped {
+	if crawlErr != nil && !stopped && len(k.rows) == 0 {
 		return crawlErr
 	}
-	if stopped {
+	if crawlErr != nil {
 		log.Errorf("\n[!] Stopped -- saving partial results ...")
 	}
 	if len(k.rows) == 0 {
@@ -789,7 +790,7 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 			k.entities, _, _ = labels.Lookup(lctx, "ethereum", k.nodeOrder, cfg.LookupLimit, cfg.Transport, log)
 		}
 	}
-	if cfg.Identify {
+	if cfg.Identify && (crawlErr == nil || stopped) { // after a refused key, every answer would read as "not verified"
 		k.identify(stopped)
 	}
 	if err := k.write(); err != nil {

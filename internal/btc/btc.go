@@ -113,7 +113,10 @@ func (c *client) get(url string) (any, error) {
 	var data any
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.UseNumber()
-	return data, d.Decode(&data)
+	if err := d.Decode(&data); err != nil || data == nil {
+		return nil, fmt.Errorf("%w: unreadable answer: %v", ErrFetchFailed, err)
+	}
+	return data, nil
 }
 
 func num(v any) int64 {
@@ -157,7 +160,10 @@ func (c *client) addressTxs(addr string, maxPages int) ([]Tx, bool, error) {
 		if err != nil {
 			return all, false, err
 		}
-		list, _ := data.([]any)
+		list, ok := data.([]any)
+		if !ok && data != nil {
+			return all, false, fmt.Errorf("%w: unexpected answer to %s", ErrFetchFailed, url)
+		}
 		if len(list) == 0 {
 			break
 		}
@@ -305,6 +311,7 @@ type hubResult struct {
 	isHub        bool
 	reason       string
 	dSend, dRecv pycsv.Value // nil | int64
+	txs          []Tx        // an address that is no hub: its whole history, to expand it later
 }
 
 // Node is one row of the nodes CSV.
@@ -390,8 +397,8 @@ func (k *crawler) recordNode(addr, role string, depth int64, hubReason string, d
 	if dRecv != nil {
 		n.DistinctRecipients = dRecv
 	}
-	if change {
-		n.ChangeCandidate = true
+	if !change { // also paid as someone else's money: expanded, and continued if the run stops first
+		n.ChangeCandidate = false
 	}
 }
 
@@ -422,11 +429,11 @@ func (k *crawler) classifyHub(addr string, txs []Tx, truncated bool) hubResult {
 	delete(recipients, addr)
 	ds, dr := int64(len(senders)), int64(len(recipients))
 	th := k.cfg.HubFanoutThreshold
-	r := hubResult{false, "", ds, dr}
+	r := hubResult{false, "", ds, dr, txs}
 	if len(senders) > th || len(recipients) > th {
-		r = hubResult{true, "high_fanout", ds, dr}
+		r = hubResult{true, "high_fanout", ds, dr, nil}
 	} else if truncated {
-		r = hubResult{true, "history_truncated", ds, dr}
+		r = hubResult{true, "history_truncated", ds, dr, nil}
 	}
 	k.hubCache[addr] = r
 	return r
@@ -439,7 +446,7 @@ func (k *crawler) classifyFast(addr string) (hubResult, []Tx, bool, bool, error)
 		return hubResult{}, []Tx{}, true, false, nil
 	}
 	if r, ok := k.hubCache[addr]; ok {
-		return r, []Tx{}, true, false, nil
+		return r, r.txs, true, false, nil
 	}
 	th := int64(k.cfg.HubFanoutThreshold)
 	count, err := k.c.addressStats(addr)
@@ -447,7 +454,7 @@ func (k *crawler) classifyFast(addr string) (hubResult, []Tx, bool, bool, error)
 		return hubResult{}, nil, false, false, err
 	}
 	if count >= 0 && count >= th*20 {
-		r := hubResult{true, "high_tx_volume", nil, nil}
+		r := hubResult{true, "high_tx_volume", nil, nil, nil}
 		k.hubCache[addr] = r
 		return r, []Tx{}, true, false, nil
 	}
@@ -628,7 +635,8 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				return err
 			}
 		}
-		if h.isHub && (k.nodes[addr] == nil || k.nodes[addr].Role != "SEED") {
+		// A seed transaction can pay a hub whose transactions were not read.
+		if h.isHub && (k.nodes[addr] == nil || k.nodes[addr].Role != "SEED" || len(txs) == 0) {
 			k.recordNode(addr, "HUB_TERMINAL", depth, h.reason, h.dSend, h.dRecv, false)
 			k.log.Printf("  [hub] %s flagged as HUB_TERMINAL (%s)", addr, h.reason)
 			continue
@@ -638,6 +646,9 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 				role = "PATH"
 			}
 			k.recordNode(addr, role, depth, "", h.dSend, h.dRecv, false)
+		} else if n := k.nodes[addr]; n.Role == "FETCH_FAILED" { // it answers now
+			k.recordNode(addr, "PATH", depth, "", h.dSend, h.dRecv, false)
+			n.Role = "PATH"
 		}
 
 		k.expanded[addr] = true

@@ -126,7 +126,9 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !cacheable(body) {
+	// A web page where data was asked for is a "busy" or maintenance notice.
+	notice := strings.HasPrefix(http.DetectContentType(body), "text/html") && r.Header.Get("Accept") != "text/html"
+	if notice || !cacheable(body) {
 		return resp, nil
 	}
 	e := entry{URL: u, Fetched: t.now().UTC(), Status: 200, Body: body, Header: map[string]string{}}

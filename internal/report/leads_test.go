@@ -1,6 +1,13 @@
 package report
 
-import "testing"
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/CesarHPMP/graph-viewer/internal/eth"
+)
 
 // Every chain's name for a cut-short history is an open lead.
 func TestOpenLeadsTruncated(t *testing.T) {
@@ -16,5 +23,36 @@ func TestOpenLeadsTruncated(t *testing.T) {
 	}
 	if !got["btc"] || !got["eth"] || !got["tron"] || got["hub"] {
 		t.Fatalf("leads: %v", got)
+	}
+}
+
+// Who was only "paid" by a failed transaction is no lead: nothing arrived.
+func TestOpenLeadsFailed(t *testing.T) {
+	edges := table{role: "edges", col: map[string]int{"from": 0, "to": 1, "node_address": 2, "in_window": 3, "is_error": 4, "transfer_type": 5, "status": 6}, rows: [][]string{
+		{"seed", "reverted", "seed", "True", "1", "", ""},
+		{"seed", "failed", "seed", "True", "", "trx", "OUT_OF_ENERGY"},
+		{"seed", "paid", "seed", "True", "0", "trx", "SUCCESS"},
+		{"seed", "token", "seed", "True", "", "token", "Transfer"},
+	}}
+	var got []string
+	for _, l := range openLeads([]table{edges}, "forward") {
+		got = append(got, l[0])
+	}
+	if !slices.Equal(got, []string{"paid", "token"}) {
+		t.Errorf("leads: %v", got)
+	}
+}
+
+// The coins whose old amounts get a warning are every network's, and the same
+// in the page and in the report.
+func TestCoinsWithOldAmounts(t *testing.T) {
+	for _, n := range eth.Networks {
+		if !coinAmount.MatchString("1 " + n.Native) {
+			t.Errorf("no warning for %s", n.Native)
+		}
+	}
+	page, err := os.ReadFile("../../frontend/dist/app.js")
+	if err != nil || !strings.Contains(string(page), strings.TrimPrefix(coinAmount.String(), "(?i)")) {
+		t.Errorf("app.js has another list of coins (%v)", err)
 	}
 }

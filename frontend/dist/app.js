@@ -14,7 +14,7 @@ const TYPE_PRESETS = [
 ];
 
 let graph = null, renderer = null, fa2 = null;
-let meta = { label: '', format: '', types: {}, btcCapped: true };
+let meta = { label: '', format: '', types: {}, btcCapped: true, noFailed: true };
 let typeColors = new Map(), typeInfo = new Map();
 let hiddenTypes = new Set(), hiddenNodes = new Set();
 let selected = null, selectedEdge = null, hovered = null, focusSet = null, activeDeg = 0, labelSet = null;
@@ -236,7 +236,12 @@ const nodeLabel = (k) => (graph && graph.hasNode(k) ? graph.getNodeAttribute(k, 
 // put in. A graph is marked btcCapped once all its Bitcoin amounts are capped.
 const btcCapped = (g) => !!g.btcCapped || !g.edges.some((e) => /\d BTC\b/.test(e.label));
 const OLD_BTC = 'Bitcoin amounts here may be wrong: this graph was saved before v0.48.0, or comes from a file that does not say. Import the crawl CSV into a new tab to correct them.';
-const oldBtcNote = () => (meta.btcCapped ? '' : `<p class="small"><b>${OLD_BTC}</b></p>`);
+// Before v0.54.0 failed EVM and Tron transactions counted as payments. A graph
+// is marked noFailed once they are left out. Tokens never had the problem.
+const noFailed = (g) => !!g.noFailed || !g.edges.some((e) => /\d (ETH|BNB|POL|AVAX|CELO|TRX|native)\b/.test(e.label));
+const OLD_FAILED = 'Ethereum and Tron amounts here may count failed transactions, which moved no money: this graph was saved before v0.54.0, or comes from a file that does not say. Import the crawl CSV into a new tab to correct them.';
+const oldAmounts = () => [!meta.btcCapped && OLD_BTC, !meta.noFailed && OLD_FAILED].filter(Boolean);
+const oldAmountsNote = () => oldAmounts().map((text) => `<p class="small"><b>${text}</b></p>`).join('');
 
 function merge(g, label, mode) {
   stopForce();
@@ -247,12 +252,12 @@ function merge(g, label, mode) {
     graph.clear(); undoStack = []; $('undo').disabled = true; typeColors = new Map(); hiddenTypes = new Set();
     selected = selectedEdge = hovered = null; focusSet = null; flowSet = null; ptaxBRL.clear(); pathNodes = pathEdges = null; pathFrom = null; expandedHubs = new Set(); forcedHubs = new Set(); flippedClusters = new Set(); homes.clear(); walletOf.clear(); wallets.clear(); closeDetails();
     nodeChange.clear(); edgeChange.clear();
-    meta = { label, format: g.format || '', types: { ...(g.types || {}) }, btcCapped: btcCapped(g) };
+    meta = { label, format: g.format || '', types: { ...(g.types || {}) }, btcCapped: btcCapped(g), noFailed: noFailed(g) };
     flow.t0 = NaN; // a new graph starts with its own full date range
   } else {
     if (mode === 'compare') { nodeChange.clear(); edgeChange.clear(); }
     meta.label = meta.label + ' + ' + label; Object.assign(meta.types, g.types || {});
-    meta.btcCapped &&= btcCapped(g);
+    meta.btcCapped &&= btcCapped(g); meta.noFailed &&= noFailed(g);
     if (g.format && !meta.format.includes(g.format)) meta.format += ' + ' + g.format;
   }
   // index existing entities by value so the same address merges into one entity
@@ -313,7 +318,7 @@ function merge(g, label, mode) {
   step(restoring || 'graph loaded', {
     source: label || '', format: g.format || '', mode: replace ? 'replace' : mode,
     entities_read: g.nodes.length, links_read: (g.edges || []).length, labels_applied: nl || 0,
-    entities_now: graph.order, links_now: graph.size,
+    entities_now: graph.order, links_now: graph.size, failed_transactions_left_out: g.failed || 0,
   });
   if (!restoring || unchecked.has(caseId())) localChecks();
   hasSavedLayout = false;
@@ -339,7 +344,8 @@ function merge(g, label, mode) {
   if (mode === 'compare' && !replace) toast(changeSummary());
   else if (!replace) toast(`Added ${fmt(added.length)} new entities${nl ? `, labelled ${fmt(nl)}` : ''}`);
   else if (nl) toast(`Labelled ${fmt(nl)} entities or links`);
-  if (!meta.btcCapped) toast(OLD_BTC, 10000);
+  if (g.failed) toast(`Left out ${fmt(g.failed)} failed transaction(s), which moved no money. Their rows stay in the CSV.`, 6000);
+  if (oldAmounts().length) toast(oldAmounts().join(' '), 10000);
   scheduleSave();
 }
 
@@ -1513,10 +1519,10 @@ function showRoutes(a, b) {
   const ch = chokepoints(a, b, flowSet), mf = maxFlow(a, b, flowSet.links), hid = [linksHidden(), hiddenNodes.size], name = (k) => `<span title="${esc(nodeLabel(k))}">${esc(shorten(nodeLabel(k)))}</span>`;
   step('routes between', { from: nodeLabel(a), to: nodeLabel(b), entities: flowSet.nodes.size, links: flowSet.edges.size,
     chokepoints: ch ? ch.map(nodeLabel) : 'subgraph too big', links_hidden_by_filters: hid[0], entities_hidden_by_filters: hid[1],
-    ...(mf && { max_flow: { amount: mf.amount, unit: mf.unit, undated_transactions: mf.undated } }), btc_capped: meta.btcCapped });
+    ...(mf && { max_flow: { amount: mf.amount, unit: mf.unit, undated_transactions: mf.undated } }), btc_capped: meta.btcCapped, no_failed: meta.noFailed });
   $('pRoutes').innerHTML = `<p class="small"><b>Showing only what connects ${name(a)} to ${name(b)}</b> in time order: ${fmt(flowSet.nodes.size)} entities, ${fmt(flowSet.edges.size)} links. Esc clears it.</p>`
     + (mf ? `<p class="small"><b>At most ${R.roundUp(mf.amount)} ${esc(mf.unit)}</b> can have gone from one end to the other over the transactions in the crawled graph, by all these routes together. That is an upper bound, not what moved.`
-      + (mf.undated ? ` ${fmt(mf.undated)} undated transaction(s) were allowed at any time.` : '') + '</p>' + oldBtcNote() : '')
+      + (mf.undated ? ` ${fmt(mf.undated)} undated transaction(s) were allowed at any time.` : '') + '</p>' + oldAmountsNote() : '')
     + (!ch ? '<p class="small">Too many entities to test for chokepoints (over 500).</p>'
       : ch.length ? `<p class="small">Every time-ordered route found in the crawled graph from ${name(a)} to ${name(b)} passes through:</p>`
         + ch.map((k) => `<div class="row nw small" style="justify-content:space-between;align-items:center">${name(k)}${GV.native ? `<span><button class="btn sm" data-watch="${esc(k)}">Watch</button></span>` : ''}</div>`).join('')
@@ -1581,7 +1587,7 @@ function renderPath(nodes, edges, how) {
   D.innerHTML = `
     <div class="dhead"><span class="pill">Path · ${fmt(hops)} ${hops === 1 ? 'hop' : 'hops'}</span><button class="x" id="closeD" aria-label="Close path">×</button></div>
     <p class="small">${note}</p>
-    ${neck ? `<p class="small"><b>At most ${R.roundUp(neck.amount)} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}${oldBtcNote()}
+    ${neck ? `<p class="small"><b>At most ${R.roundUp(neck.amount)} ${esc(neck.unit)}</b> can have gone the whole way: link #${neck.hop} carries no more. That is an upper bound, not what moved.</p>` : ''}${oldAmountsNote()}
     ${swapped.map((s) => `<p class="small"><b>Possible swap</b> after link #${s.hop}: ${esc(s.in)} came in and ${esc(s.out)} went out in the same transaction ${esc(s.tx)}. Inferred from that rule alone; the rate and the amounts exchanged are not known.</p>`).join('')}
     <ol class="path">${steps}</ol>
     <div id="pShapeBox" hidden>${shaped ? shapeSVG(shaped) : ''}</div>
@@ -2298,7 +2304,7 @@ function compactJson() {
     n.push([a.d.label, a.d.type, round(x), round(y), a.d.props.map(keep), a.d.notes, a.d.bookmark]);
   });
   graph.forEachEdge((k, a, s, t) => { const p = (a.p || []).map(keep); if (a.note) p.unshift(['Transaction label', a.note]); e.push([idx.get(s), idx.get(t), a.label, p, a.tx]); });
-  return { format: 'Graph viewer workspace', types: meta.types, btcCapped: meta.btcCapped, n, e };
+  return { format: 'Graph viewer workspace', types: meta.types, btcCapped: meta.btcCapped, noFailed: meta.noFailed, n, e };
 }
 // A leading quote keeps spreadsheets from running text as a formula.
 const csvCell = (v) => {
@@ -2784,9 +2790,10 @@ async function runCrawler() {
       $('dCrawl').close();
       if (!await readyFor(cid)) return;
       loadedFrom.folders.push(dir);
-      fileSteps.push(['crawl loaded', { chain, run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', stopped: !!d.stopped }]);
+      fileSteps.push(['crawl loaded', { chain, run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', stopped: !!d.stopped, error: d.error || '' }]);
       merge(g, chain.toUpperCase() + ' crawl', 'add');
       runs[caseId()] = run; store.set('runs', JSON.stringify(runs));
+      if (d.error) toast(`The crawl failed before the end: ${d.error}. What it found is loaded; tick "Continue the last crawl" to go on.`, 15000);
     };
     await GV.app.StartCrawl(chain, args, key);
   } catch (e) { log('\n' + (e.message || e) + '\n'); setRun(false); proc = null; crawlEnd = null; }

@@ -99,3 +99,13 @@ test('a crawl CSV names the conflict, not the exchange', () => {
   const { nodes } = R.readCsvs([{ name: 'n.csv', rows, map: R.guessMapping(rows[0], 'n.csv') }]);
   assert.deepEqual(nodes.map((n) => n.notes), ['conflicting labels: Binance (Exchange) / Blackmail', 'Kraken (Exchange Cold Wallet)']);
 });
+
+test('failed transactions are left out of links, amounts and counts', () => {
+  const read = (text) => R.readCsvs([{ name: 'crawl.csv', text }]);
+  const eth = read('tx_hash,datetime_utc,from,to,value_eth,is_error\n0x1,2026-01-01,A,B,5,1\n0x2,2026-01-02,A,B,1,0\n0x3,2026-01-03,A,C,7,1\n0x3,2026-01-03,A,C,7,1\n');
+  assert.deepEqual(eth.edges.map((e) => [e.t, e.label, e.props.find((p) => p[2] === 'first')[1]]), [['B', '1 ETH', '2026-01-02']]); // was 6 ETH since 2026-01-01, and 7 ETH to C
+  assert.equal(eth.failed, 2);
+  const tron = read('tx_hash,from,to,transfer_type,asset,amount,status\nt1,A,B,trx,TRX,5,OUT_OF_ENERGY\nt2,A,B,trx,TRX,1,SUCCESS\nt3,A,B,token,USDT,2,Transfer\n');
+  assert.deepEqual(tron.edges.map((e) => e.label), ['1 TRX', '2 USDT']); // was 6 TRX
+  assert.equal(tron.failed, 1);
+});

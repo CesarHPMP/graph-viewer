@@ -243,6 +243,7 @@ func NewETH() *ETH {
 		add(T0-int64(i+1)*600, fmt.Sprintf("0x%04x0000000000000000000000000000000000ff", i%60), EHub, "10000000000000000", nil)
 	}
 	add(T0+9500, ESelfy, ESelfy, "42", nil)
+	add(T0+7500, EA, ED, "1000", nil) // after a payment to ED that reverted
 	sort.SliceStable(w.txs, func(i, j int) bool { return w.txs[i]["timeStamp"] < w.txs[j]["timeStamp"] })
 	return w
 }

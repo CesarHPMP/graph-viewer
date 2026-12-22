@@ -8,7 +8,7 @@
 [depth 1] 0x5e1f000000000000000000000000000000000009  received_at=2023-11-14T23:16:40+00:00  window=[2023-11-14T23:16:40+00:00 .. 2023-11-15T23:16:40+00:00]  (4/5 visited)
 [depth 2] 0xb0b0000000000000000000000000000000000004  received_at=2023-11-15T00:13:20+00:00  window=[2023-11-15T00:13:20+00:00 .. 2023-11-16T00:13:20+00:00]  (5/5 visited)
 
-Wrote 18 edge rows (17 in-window) across 7 discovered addresses -> eth_graph.csv
+Wrote 19 edge rows (18 in-window) across 7 discovered addresses -> eth_graph.csv
   expanded (PATH/SEED): 5   hub/terminal (not expanded): 0   found but not expanded: 2
 Node summary -> eth_nodes_out.csv
 
