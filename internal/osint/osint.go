@@ -539,10 +539,7 @@ func ParseSDN(data []byte) (map[string][]Sanction, int, error) {
 			if !strings.HasPrefix(id.Type, "Digital Currency Address") || id.Number == "" {
 				continue
 			}
-			k := strings.TrimSpace(id.Number)
-			if strings.HasPrefix(k, "0x") {
-				k = strings.ToLower(k)
-			}
+			k := tags.Key(id.Number)
 			out[k] = append(out[k], Sanction{Name: name, Programs: e.Programs, IDType: id.Type, UID: e.UID})
 			n++
 		}
@@ -608,7 +605,7 @@ func (r *runner) basic(f *Finding) {
 		if r.check(f, "ofac", r.ofacErr); r.ofacErr != nil {
 			r.ofacErr = errSkipped
 		}
-		f.Sanctions = r.ofac[f.Address]
+		f.Sanctions = r.ofac[tags.Key(f.Address)]
 		if len(f.Sanctions) > 0 {
 			r.log.Errorf("  [!] SANCTIONED: %s is on the OFAC SDN list (%s)", f.Address, f.Sanctions[0].Name)
 		}

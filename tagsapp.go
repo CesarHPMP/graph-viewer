@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -111,11 +110,7 @@ func (a *App) LocalMatch(values []string) (LocalFound, error) {
 	}
 	f.SanctionsAsOf, f.SanctionsSHA256 = sdnSaved.UTC().Format(time.RFC3339), sdnSum
 	for _, v := range values {
-		k := v
-		if strings.HasPrefix(k, "0x") {
-			k = strings.ToLower(k)
-		}
-		if s := sdnVal[k]; len(s) > 0 {
+		if s := sdnVal[tags.Key(v)]; len(s) > 0 {
 			f.Sanctions[v] = s
 		}
 	}

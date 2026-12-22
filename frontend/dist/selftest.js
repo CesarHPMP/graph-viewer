@@ -174,6 +174,21 @@
     App.PTAX = real.PTAX;
     check('seizure logged though its tab was closed', (await kinds(s.from, 'asset seized')) === 1);
     await GV.app.WatchRemove(s.from, A('a'));
+    // An attachment is noted on its own entity, a toggled watch redraws only its
+    // own tab, and going offline is logged where it was clicked.
+    const panel = (id) => { select(key(A('a'))); $(id).click(); };
+    s = await slow('AttachEvidence', { name: 'r.pdf', sha256: 'f1' }, () => panel('attachV'));
+    const wrongTab = JSON.stringify(compactJson()).includes('r.pdf');
+    await go(s.from);
+    check('an attachment is noted in its own tab', !wrongTab && graph.getNodeAttribute(key(A('a')), 'd').props.some((p) => p[0] === 'attachment'), wrongTab);
+    s = { from: await open('a'), to: await open('b') }; await go(s.from); // reopened tabs number their nodes alike
+    let watched;
+    App.WatchAdd = () => new Promise((r) => { watched = () => r({ entries: [] }); });
+    panel('watchV'); await go(s.to); watched(); await wait(200);
+    App.WatchAdd = real.WatchAdd;
+    check('a watch toggled in another tab opens no details here', !$('details').classList.contains('on'), $('details').textContent.slice(0, 80));
+    s = await slow('SetOffline', false, () => $('offBtn').click());
+    check('going offline is logged in the case it was clicked in', (await kinds(s.from, 'offline mode')) === 1 && (await kinds(s.to, 'offline mode')) === 0);
     // Local checks cut short by another tab run when their own is shown again.
     const waiting = [];
     App.LocalMatch = (vals) => new Promise((r) => waiting.push(() => r({ tags: vals.includes(A('a')) ? { [A('9')]: [{ label: 'T', category: 'x' }] } : {}, sanctions: {} })));
@@ -194,6 +209,21 @@
     const numbers = [s.args[1].Number, pkg.name, JSON.parse(store.get('caseNos', '{}'))[s.from], await numberIn(s.to), await numberIn(s.from)].join();
     check('a case number stays in its tab', numbers === 'IP 1/2026,IP 1/2026,IP 1/2026,,IP 1/2026', numbers);
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    // The package copies the case log, so its last step is written first; without it there is no package.
+    let stepped = false, tooEarly = false;
+    s.from = await open('a');
+    App.MakeReport = async () => ({ path: '/r', sha256: 'x' });
+    App.LogStep = async (id, kind, data) => { if (kind === 'case finished') { await wait(200); stepped = true; } return real.LogStep(id, kind, data); };
+    App.MakePackage = () => { tooEarly = !stepped; return Promise.reject(new Error('selftest')); };
+    $('exportBtn').click(); await wait(300); $('fiGo').click(); await wait(800);
+    check('the last step is in the log before it is packaged', stepped && !tooEarly);
+    let packaged = false;
+    App.LogStep = (id, kind, data) => (kind === 'case finished' ? Promise.reject(new Error('disk full')) : real.LogStep(id, kind, data));
+    App.MakePackage = () => { packaged = true; return Promise.reject(new Error('selftest')); };
+    $('fiGo').click(); await wait(500);
+    check('no package without its last step', !packaged && /Not packaged/.test($('fiV').textContent), $('fiV').textContent);
+    App.LogStep = real.LogStep; App.MakeReport = real.MakeReport; App.MakePackage = real.MakePackage;
+    $('dExport').close();
     // Export opened on one tab, closed, then opened on another before the first
     // answers came: its buttons work on the second case only.
     const late = [];
@@ -262,7 +292,7 @@
     check('a listed address of any network is marked on import', graph.getNodeAttribute(key(ltc), 'd').props.some((p) => p[0] === 'osint_flags' && p[1] === 'SANCTIONED'));
     const listed = await sanctionsStep(match);
     check('sanctions matches are in the case log when the report is written',
-      listed.entities === 5 && listed.listed[ltc] && listed.listed[ltc][0].name === 'BAD' && listed.list_saved === '2026-12-20T00:00:00Z' && listed.list_sha256 === 'f0' && !listed.error, JSON.stringify(listed));
+      listed.entities === 5 && listed.addresses === 5 && listed.listed[ltc] && listed.listed[ltc][0].name === 'BAD' && listed.list_saved === '2026-12-20T00:00:00Z' && listed.list_sha256 === 'f0' && !listed.error, JSON.stringify(listed));
     const failed = await sanctionsStep(() => Promise.reject(new Error('no list')));
     check('a failed sanctions check is logged as failed', /no list/.test(failed.error), JSON.stringify(failed));
     App.LocalMatch = real.LocalMatch; App.MakeReport = real.MakeReport;
@@ -312,6 +342,14 @@
     check('a failed crawl says so once loaded', !!key(A('d')) && /failed before the end: daily limit used up/.test($('toast').textContent), $('toast').textContent);
     const loaded = await GV.app.CaseSteps(caseId(), ['crawl loaded']);
     check('and in the case log', loaded.at(-1).data.error === 'daily limit used up');
+    // A crawl that loads nothing says why in the case log.
+    for (const [why, d, text] of [['no output', { error: 'bad key' }, ''], ['no transactions', { have: true, edges: 'e', nodes: 'n' }, 'from,to\n']]) {
+      App.ReadTextFile = () => Promise.resolve(text);
+      openCrawler('btc', '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'); runCrawler(); await wait(300);
+      crawlEnd(d); await wait(300); $('dCrawl').close();
+      const ended = (await GV.app.CaseSteps(caseId(), ['crawl ended']) || []).at(-1)?.data || {};
+      check(`a crawl with ${why} is in the case log`, ended.not_loaded === why && ended.error === (d.error || ''), JSON.stringify(ended));
+    }
     Object.assign(App, real);
 
     // Every route: only links in time order towards B (X is reached after its

@@ -253,6 +253,8 @@ func TestReportSanctions(t *testing.T) {
 	}{
 		{section(saved), []string{"5-N.", "0xbad", "EVIL &lt;CO&gt; (programas CYBER2, DPRK3; registro SDN 42)", "20/12/2026 10:00:00", "c0ffee", "entrada 2.3"}, []string{noMatch, notChecked, "older check", "%!"}},
 		{none, []string{noMatch + " 7", "c0ffee"}, []string{notChecked, "%!"}},
+		{section(map[string]any{"entities": 7.0, "addresses": 5.0, "list_saved": "2026-12-20T10:00:00Z"}), []string{noMatch + " 5", "2 entidades não foram verificadas"}, []string{notChecked, noMatch + " 7", "%!"}},
+		{section(map[string]any{"entities": 2.0, "addresses": 0.0, "list_saved": "2026-12-20T10:00:00Z"}), []string{"2 entidades não foram verificadas"}, []string{noMatch, "%!"}},
 		{section(map[string]any{"entities": 7.0, "list_saved": ""}), []string{notChecked, "nenhuma cópia da lista"}, []string{noMatch, "%!"}},
 		{section(map[string]any{"entities": 7.0, "error": "bad <xml>"}), []string{notChecked, "bad &lt;xml&gt;"}, []string{noMatch, "%!"}},
 		{section(map[string]any{"entities": 0.0, "list_saved": "2026-12-20T10:00:00Z"}), []string{notChecked}, []string{noMatch, "%!"}},
@@ -438,10 +440,22 @@ func TestReportStatementsAreTrue(t *testing.T) {
 		}
 		l.Add("crawl started", map[string]any{"chain": "eth", "run_folder": "/runs/e1", "args": []string{"--resume-from-nodes", "n.csv", "--depth", "3"}})
 	}
+	notLoaded := func(l *audit.Log) {
+		for why, end := range map[string]map[string]any{"no output": {"error": "bad key"}, "no transactions": {}, "tab closed": {"stopped": true}} {
+			end["run_folder"], end["audit_final_hash"], end["not_loaded"] = "/runs/"+why, "e2e2", why
+			l.Add("crawl started", map[string]any{"chain": "btc", "run_folder": "/runs/" + why})
+			l.Add("crawl ended", end)
+		}
+	}
+	const noOSINT, noContacts = "nenhuma consulta OSINT deste registro", "este registro não tem a verificação"
 	for _, c := range []struct {
 		page      string
 		want, not []string
 	}{
+		{page(func(*audit.Log) {}), []string{"5-A.", noOSINT, "5-G.", noContacts}, nil},
+		{page(func(l *audit.Log) { l.Add("exchange contacts", map[string]any{"rows": []any{}}) }), []string{"5-G.", "Nenhuma transação do grafo com endereço atribuído"}, nil},
+		{page(notLoaded), []string{"não carregado no grafo: a coleta não gravou nenhum resultado; hash final do registro e2e2; falhou antes do fim: bad key.</td>",
+			"não carregado no grafo: nenhuma transação encontrada; hash final do registro e2e2.</td>", "não carregado no grafo: a aba foi fechada; hash final do registro e2e2; interrompida pelo usuário.</td>"}, []string{"resultado parcial"}},
 		{page(func(*audit.Log) {}), []string{nothing, noCrawl, "abertos na sessão: 0.", "não contém consultas a servidores"}, []string{matched, "todos os arquivos", "seção 4", "seção 5:", "<th>Coleta (entrada"}},
 		{page(func(l *audit.Log) { l.File("input", "x", input) }), []string{", e os arquivos e respostas re-verificados (1) " + matched}, []string{nothing, "mudaram ou não estão"}},
 		{page(func(l *audit.Log) { l.Attach("a.pdf", []byte("a"), map[string]any{}) }), []string{", e os arquivos e respostas re-verificados (1) " + matched, "<td>1 de 1</td>"}, []string{nothing}},

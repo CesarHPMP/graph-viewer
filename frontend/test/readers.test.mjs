@@ -50,7 +50,11 @@ test('equal inputs and equal outputs are told apart by the fee', () => {
 });
 
 test('Bitcoin rows that do not add up keep the amount of the output', () => {
-  assert.equal(btcAmount(btcRows('t1', [['A', 1], ['B', 1]], [['X', 1.9]]).slice(1), 'B', 'X'), 1.9);
+  const whole = btcRows('t1', [['A', 1], ['B', 1]], [['X', 1.9]]);
+  assert.equal(btcAmount(whole.slice(1), 'B', 'X'), 1.9);
+  // That can be more than the sender put in, so the graph is not marked as capped.
+  const capped = (rows) => R.readCsvs([{ name: 'btc.csv', rows: R.parseCsv('tx_hash,from,to,from_value_btc,to_value_btc,fee_btc,node_address\n' + rows.join('\n')) }]).btcCapped;
+  assert.deepEqual([capped(whole), capped(whole.slice(1))], [true, false]);
 });
 
 // The same cases as TestIsExchange in internal/osint.

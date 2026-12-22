@@ -230,12 +230,14 @@ async function sha256Hex(data) {
     return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
   } catch { return ''; }
 }
+// The entity shown as label: reopening a tab renumbers its nodes.
+const nodeNamed = (label) => graph.findNode((k) => nodeLabel(k) === label);
 const nodeLabel = (k) => (graph && graph.hasNode(k) ? graph.getNodeAttribute(k, 'd').label : k);
 
 // Before v0.48.0 a Bitcoin link carried its whole output, whatever its sender
 // put in. A graph is marked btcCapped once all its Bitcoin amounts are capped.
 const btcCapped = (g) => !!g.btcCapped || !g.edges.some((e) => /\d BTC\b/.test(e.label));
-const OLD_BTC = 'Bitcoin amounts here may be wrong: this graph was saved before v0.48.0, or comes from a file that does not say. Import the crawl CSV into a new tab to correct them.';
+const OLD_BTC = 'Bitcoin amounts here may be wrong: this graph was saved before v0.48.0, comes from a file that does not say, or has transactions whose rows are incomplete. Importing the whole crawl CSV into a new tab usually corrects them.';
 // Before v0.54.0 failed EVM and Tron transactions counted as payments. A graph
 // is marked noFailed once they are left out. Tokens never had the problem.
 const noFailed = (g) => !!g.noFailed || !g.edges.some((e) => /\d (ETH|BNB|POL|AVAX|CELO|TRX|native)\b/.test(e.label));
@@ -1824,11 +1826,15 @@ function renderDetails(k, editing) {
   $('findF').querySelectorAll('button[data-v]').forEach((b) => { b.onclick = (ev) => { ev.preventDefault(); judgeFinding(k, b.dataset.v); }; });
   if ($('attachV')) $('attachV').onclick = async () => {
     if (blocked('attach evidence')) return;
+    const cid = caseId();
     try {
-      const r = await GV.app.AttachEvidence(caseId(), n.label);
-      if (!r) return;
-      n.props.push(['attachment', `${r.name} · SHA-256 ${r.sha256}`, 'attachment']);
-      scheduleSave(); renderDetails(k); toast('Attached ' + r.name);
+      const r = await GV.app.AttachEvidence(cid, n.label);
+      if (!r || !await readyFor(cid)) return;
+      const node = nodeNamed(n.label);
+      if (!node) return;
+      graph.getNodeAttribute(node, 'd').props.push(['attachment', `${r.name} · SHA-256 ${r.sha256}`, 'attachment']);
+      scheduleSave(); toast('Attached ' + r.name);
+      if (selected === node) renderDetails(node);
     } catch (e) { toast(String(e.message || e)); }
   };
   $('closeD').onclick = close;
@@ -2777,7 +2783,9 @@ async function runCrawler() {
       crawlEnd = null; proc = null; setRun(false);
       const edges = d.edges, nodes = d.nodes;
       log('\n' + (d.stopped ? 'Stopped.' : d.error ? 'Failed: ' + d.error : 'Finished.') + (d.have ? ' Loading the results…\n' : ' No output file was written.\n'));
-      if (!d.have) return;
+      const end = { chain, run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', stopped: !!d.stopped, error: d.error || '' };
+      const notLoaded = (why) => step('crawl ended', { ...end, not_loaded: why }, cid);
+      if (!d.have) { notLoaded('no output'); return; }
       const run = { chain, nodes, edges, dir, audit: d.audit || '' };
       const files = [];
       for (const f of [edges, nodes]) {
@@ -2786,11 +2794,11 @@ async function runCrawler() {
       }
       run.count = files[1] ? files[1].rows.length - 1 : 0;
       const g = R.readCsvs(files);
-      if (!g.nodes.length) { log('The crawl found no transactions in the time window.\n'); return; }
+      if (!g.nodes.length) { log('The crawl found no transactions in the time window.\n'); notLoaded('no transactions'); return; }
       $('dCrawl').close();
-      if (!await readyFor(cid)) return;
+      if (!await readyFor(cid)) { notLoaded('tab closed'); return; }
       loadedFrom.folders.push(dir);
-      fileSteps.push(['crawl loaded', { chain, run_folder: dir, audit_log: dir + '/audit.jsonl', audit_final_hash: d.audit || '', stopped: !!d.stopped, error: d.error || '' }]);
+      fileSteps.push(['crawl loaded', end]);
       merge(g, chain.toUpperCase() + ' crawl', 'add');
       runs[caseId()] = run; store.set('runs', JSON.stringify(runs));
       if (d.error) toast(`The crawl failed before the end: ${d.error}. What it found is loaded; tick "Continue the last crawl" to go on.`, 15000);
@@ -2983,9 +2991,10 @@ async function showCaseLog() {
         say('fi', 'bad', `O registro tem ${r.problems} problemas: veja o relatório. Clique de novo para empacotar assim mesmo.`);
         b.dataset.armed = '1';
       } else {
-        step('case finished', { report: r.path, report_sha256: r.sha256, log_problems: r.problems || 0,
+        const logged = await step('case finished', { report: r.path, report_sha256: r.sha256, log_problems: r.problems || 0,
           timestamps: offline ? [] : [s.ots && 'OpenTimestamps', s.tsa].filter(Boolean) }, cid);
-        await pack('fi', v);
+        if (logged) await pack('fi', v);
+        else say('fi', 'bad', 'Not packaged: the case log did not take the "case finished" step. The report is at ' + r.path);
       }
     } catch (e) { say('fi', 'bad', String(e.message || e)); }
     busy(false);

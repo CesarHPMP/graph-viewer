@@ -895,6 +895,10 @@ th{background:#eee;overflow-wrap:normal}code,.hash{font:9pt "DejaVu Sans Mono",m
 		w(`</table>`)
 	}
 
+	if len(open) == 0 && f.viewer {
+		w(`<h2>5-A. Achados de fontes abertas (OSINT)</h2>
+<p><b>Não verificado</b>: nenhuma consulta OSINT deste registro foi adicionada ao grafo. Não indica ausência de achados.</p>`)
+	}
 	osintSection(w, open, f.ref)
 	findings(w, es, f, r, hopChecks, direction)
 	if len(crossChain) > 0 {
@@ -1010,15 +1014,22 @@ func crawlRow(w func(string, ...any), e audit.Entry, f facts) {
 	}
 	way := map[string]string{"forward": "seguindo o destino dos fundos", "backward": "seguindo a origem dos fundos", "both": "nos dois sentidos"}[argValue(args, "--direction")]
 	folder := str(e.Data["run_folder"])
-	end := "resultado não carregado no grafo"
+	end, partial := "resultado não carregado no grafo", "; resultado parcial"
 	last := f.runEnd[folder].Data
-	if hash := str(last["audit_final_hash"]); hash != "" {
-		end = "hash final do registro " + hash
+	why := str(last["not_loaded"])
+	if why != "" {
+		end += ": " + map[string]string{"no output": "a coleta não gravou nenhum resultado", "no transactions": "nenhuma transação encontrada", "tab closed": "a aba foi fechada"}[why]
+		partial = ""
 	}
-	if why := str(last["error"]); why != "" {
-		end += "; falhou antes do fim: " + why + "; resultado parcial"
+	if hash := str(last["audit_final_hash"]); hash != "" && why == "" {
+		end = "hash final do registro " + hash
+	} else if hash != "" {
+		end += "; hash final do registro " + hash
+	}
+	if err := str(last["error"]); err != "" {
+		end += "; falhou antes do fim: " + err + partial
 	} else if last["stopped"] == true {
-		end += "; interrompida pelo usuário; resultado parcial"
+		end += "; interrompida pelo usuário" + partial
 	}
 	w(`<tr><th>Coleta (entrada %s)</th><td>%s: %s; profundidade %s; no máximo %s endereços; janela de %s dias; %s.<br>Parâmetros: <code>%s</code><br>Registro próprio em <code>%s</code>; %s.</td></tr>
 `, f.ref[e.Hash], h(strings.ToUpper(str(e.Data["chain"]))), h(seed), h(argValue(args, "--depth")), h(argValue(args, "--max-addresses")), h(argValue(args, "--window-days")), h(way), h(joinArgs(args)), h(folder), h(end))
@@ -1240,6 +1251,9 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 	}
 	if contacts != nil {
 		exchangeSection(w, *contacts, f.ref[contacts.Hash])
+	} else if f.viewer {
+		w(`<h2>5-G. Contatos com exchanges</h2>
+<p><b>Não verificado</b>: este registro não tem a verificação. Gere o relatório de novo pelo aplicativo, com o grafo aberto. Não indica ausência de contatos.</p>`)
 	}
 
 	// 5-H. What exchanges answered, checked against the graph.
@@ -1477,7 +1491,7 @@ var kindsPT = map[string]string{
 	"input": "arquivo de entrada", "output": "arquivo de saída", "out": "saída", "err": "mensagem",
 	"file opened": "arquivo aberto", "graph loaded": "grafo carregado", "session restored": "sessão restaurada", "tab switched": "aba trocada", "tab closed": "aba fechada",
 	"export": "exportação", "attachment": "anexo", "view only": "somente leitura", "trace path": "caminho traçado",
-	"crawl started": "coleta iniciada", "osint started": "consulta OSINT iniciada", "bridge lookup": "consulta a pontes", "ptax lookup": "consulta à PTAX", "bcb lists": "consulta às listas do Banco Central", "watch checked": "verificação de endereços monitorados", "crawl loaded": "coleta carregada", "labels applied": "rótulos aplicados",
+	"crawl started": "coleta iniciada", "osint started": "consulta OSINT iniciada", "bridge lookup": "consulta a pontes", "ptax lookup": "consulta à PTAX", "bcb lists": "consulta às listas do Banco Central", "watch checked": "verificação de endereços monitorados", "crawl loaded": "coleta carregada", "crawl ended": "coleta encerrada sem carregar", "labels applied": "rótulos aplicados",
 	"rows pasted": "linhas coladas", "undo": "desfazer", "copied to clipboard": "copiado",
 	"audit log verified": "registro verificado", "routes between": "caminhos entre dois endereços", "trace withdrawn": "trilha retirada", "exchange contacts": "contatos com exchanges", "sanctions check": "verificação da lista da OFAC",
 }
@@ -1509,7 +1523,7 @@ func oldAmounts(d map[string]any) string {
 	}
 	warning := ""
 	if !capped && bitcoinAmount.MatchString(amounts) {
-		warning += `<p class="small"><b>Os valores em Bitcoin acima e nas ligações podem estar incorretos:</b> o grafo desta análise foi salvo antes da versão 0.48.0 ou veio de um arquivo que não informa como foram calculados. Em transações com vários remetentes, cada ligação podia mostrar a saída inteira, e não o limite do que o remetente colocou. Importe de novo o CSV da coleta em uma aba nova e refaça a análise antes de usar estes valores.</p>`
+		warning += `<p class="small"><b>Os valores em Bitcoin acima e nas ligações podem estar incorretos:</b> o grafo desta análise foi salvo antes da versão 0.48.0, veio de um arquivo que não informa como foram calculados ou tem transações com linhas incompletas. Em transações com vários remetentes, cada ligação podia mostrar a saída inteira, e não o limite do que o remetente colocou. Importe de novo o CSV da coleta em uma aba nova e refaça a análise antes de usar estes valores.</p>`
 	}
 	if !noFailed && coinAmount.MatchString(amounts) {
 		warning += `<p class="small"><b>Os valores em ETH, TRX e outras moedas nativas acima e nas ligações podem incluir transações que falharam e não moveram dinheiro:</b> o grafo desta análise foi salvo antes da versão 0.54.0 ou veio de um arquivo que não informa como foram calculados. Importe de novo o CSV da coleta em uma aba nova e refaça a análise antes de usar estes valores.</p>`
@@ -1724,11 +1738,12 @@ func list(ls []string) string {
 // with addresses attributed to an exchange, and what to ask it for.
 func exchangeSection(w func(string, ...any), e audit.Entry, ref string) {
 	rows, _ := e.Data["rows"].([]any)
+	w(`<h2>5-G. Contatos com exchanges</h2>`)
 	if len(rows) == 0 {
+		w(`<p>Nenhuma transação do grafo com endereço atribuído a uma exchange, como estava ao gerar o relatório (entrada %s do registro). Só indica que nenhuma etiqueta ou consulta aponta uma; não afasta o contato.</p>`, ref)
 		return
 	}
-	w(`<h2>5-G. Contatos com exchanges</h2>
-<p class="small">Transações do grafo com endereços que uma etiqueta ou o OSINT atribui a uma exchange, ou que o visualizador apontou como provável endereço de depósito (um palpite), como estavam ao gerar o relatório (entrada %s do registro). Base para pedir dados à exchange. Ligações de tokens falsos ou só de provável envenenamento de endereço ficam de fora. Em Bitcoin, o valor é um limite superior: uma transação pode ter vários remetentes e destinatários; fica em branco quando o grafo não guarda o total que passou pelo endereço. Horário oficial de Brasília (America/Sao_Paulo), com o horário de verão vigente até 2019.</p>
+	w(`<p class="small">Transações do grafo com endereços que uma etiqueta ou o OSINT atribui a uma exchange, ou que o visualizador apontou como provável endereço de depósito (um palpite), como estavam ao gerar o relatório (entrada %s do registro). Base para pedir dados à exchange. Ligações de tokens falsos ou só de provável envenenamento de endereço ficam de fora. Em Bitcoin, o valor é um limite superior: uma transação pode ter vários remetentes e destinatários; fica em branco quando o grafo não guarda o total que passou pelo endereço. Horário oficial de Brasília (America/Sao_Paulo), com o horário de verão vigente até 2019.</p>
 <table><tr><th>Exchange</th><th>Endereço</th><th>Sentido</th><th>Outra parte</th><th>Transação</th><th>Data/hora (UTC)</th><th>Data/hora (Brasília)</th><th>Valor</th></tr>`, ref)
 	for _, x := range rows {
 		r, _ := x.(map[string]any)
@@ -1767,6 +1782,10 @@ func exchangeSection(w func(string, ...any), e audit.Entry, ref string) {
 // the saved OFAC list, or that they were not checked.
 func sanctionsSection(w func(string, ...any), d map[string]any, ref string) {
 	n := int(num(d["entities"]))
+	compared := n
+	if v, ok := d["addresses"]; ok { // older logs count the entities only
+		compared = int(num(v))
+	}
 	w(`<h2>5-N. Lista de sanções da OFAC</h2>`)
 	problem := str(d["error"])
 	switch {
@@ -1788,8 +1807,13 @@ func sanctionsSection(w func(string, ...any), d map[string]any, ref string) {
 		w(`<p class="bad">As correspondências registradas não puderam ser lidas: %s.</p>`, h(err.Error()))
 		return
 	}
+	if compared < n {
+		w(`<p><b>%d entidades não foram verificadas:</b> o nome exibido não é um endereço (foram renomeadas, ou são pessoas, contas ou transações).</p>`, n-compared)
+	}
 	if len(listed) == 0 {
-		w(`<p>Nenhuma das %d consta da lista.</p>`, n)
+		if compared > 0 {
+			w(`<p>Nenhuma das %d consta da lista.</p>`, compared)
+		}
 		return
 	}
 	w(`<table><tr><th>Endereço</th><th>Consta como</th></tr>`)

@@ -319,10 +319,11 @@ function tagStatus(info) {
 const graphLabels = () => graph.mapNodes((k, a) => a.d.label);
 // The graph's entities on the saved OFAC list, for the case report. A check
 // that failed says so, never that nothing is listed.
+const addressForm = /^(?!(0x)?[0-9a-f]{64}$)[0-9a-z:]{25,}$/i; // of any network, but not a transaction hash
 async function sanctionsCheck() {
   const vals = graphLabels();
   const m = await GV.app.LocalMatch(vals).catch((e) => ({ error: String(e.message || e) }));
-  return { entities: vals.length, listed: m.sanctions || {}, list_saved: m.sanctions_as_of || '', list_sha256: m.sanctions_sha256 || '', error: m.error || '' };
+  return { entities: vals.length, addresses: vals.filter((v) => addressForm.test(v)).length, listed: m.sanctions || {}, list_saved: m.sanctions_as_of || '', list_sha256: m.sanctions_sha256 || '', error: m.error || '' };
 }
 // True once this graph was checked; false if it failed or another tab opened meanwhile.
 async function tagCheckGraph() {
@@ -628,12 +629,12 @@ $('wTest').onclick = async (ev) => {
   } catch (e) { wLog(String(e.message || e)); }
 };
 async function toggleWatch(k) {
-  const d = graph.getNodeAttribute(k, 'd');
+  const d = graph.getNodeAttribute(k, 'd'), cid = caseId();
   try {
-    watchLoaded(isWatched(d.label) ? await GV.app.WatchRemove(caseId(), d.label) : await GV.app.WatchAdd(caseId(), d.label, d.notes || ''));
+    watchLoaded(isWatched(d.label) ? await GV.app.WatchRemove(cid, d.label) : await GV.app.WatchAdd(cid, d.label, d.notes || ''));
     toast(isWatched(d.label) ? 'Watching ' + d.label + '. Open Watch to set alerts.' : 'Stopped watching');
   } catch (e) { toast(String(e.message || e)); }
-  renderDetails(k);
+  if (caseId() === cid && graph.hasNode(k)) renderDetails(k);
 }
 
 // ---------- saved traces ----------
@@ -840,7 +841,7 @@ async function recordSeizure(k, s) {
   if (!await step('asset seized', { ...rec, watched }, cid)) { toast('Seizure NOT recorded: it is not in the case log'); return; }
   toast('Seizure recorded' + watchNote);
   if (!await readyFor(cid)) return;
-  const node = graph.findNode((n) => nodeLabel(n) === d.label); // reopening a tab renumbers its nodes
+  const node = nodeNamed(d.label);
   if (!node) return;
   const nd = JSON.parse(JSON.stringify(graph.getNodeAttribute(node, 'd')));
   nd.props.push(['Seizure', `${rec.amount} ${rec.asset} on ${rec.date}${rec.brl ? ' (' + rec.brl + ')' : ''}, depositary ${rec.depositary || 'not given'}`]);
@@ -946,9 +947,9 @@ async function initOffline() {
   if (!on && wanted) on = await GV.app.SetOffline(true);
   showOffline(on);
   $('offBtn').onclick = async () => {
-    const v = await GV.app.SetOffline(!offline);
+    const cid = caseId(), v = await GV.app.SetOffline(!offline);
     store.set('offline', v ? '1' : '');
-    step('offline mode', { on: v });
+    step('offline mode', { on: v }, cid);
     showOffline(v);
     toast(v ? 'Offline: nothing leaves this computer except to your local network' : 'Online');
   };

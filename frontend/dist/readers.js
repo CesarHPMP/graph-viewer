@@ -538,6 +538,7 @@
   // files: [{name, text, rows?, map?, decimalComma?}] -> { nodes, edges, labels:[[value,label,cat]], txLabels:[[hash,label]] }
   function readCsvs(files) {
     const nodes = new Map(), edges = new Map(), labels = [], txLabels = [], extra = [], failed = new Set(), moved = new Set();
+    let btcCapped = true;
     const node = (id, type) => { let n = nodes.get(id); if (!n) { n = { id, label: id, type: type || 'Address', props: [], notes: '', bookmark: -1 }; nodes.set(id, n); } return n; };
     for (const file of files) {
       const rows = file.rows || parseCsv(file.text); if (rows.length < 1) continue;
@@ -557,7 +558,7 @@
       const fl = H.indexOf('from_label'), tl = H.indexOf('to_label'), fc = H.indexOf('from_cluster'), tc = H.indexOf('to_cluster');
       const acol = m.asset >= 0 ? m.asset : -1, idcol = H.indexOf('transfer_id'), ncol = H.indexOf('network');
       const opcol = H.indexOf('op_return'), pmcol = H.indexOf('postmix_merge'), pocol = H.indexOf('poisoning'), cjcol = H.indexOf('coinjoin'), chcol = H.indexOf('likely_change'), chwhy = H.indexOf('likely_change_reason');
-      const btc = H[vcol] === 'to_value_btc' ? bitcoinAmounts(rows, H, file.decimalComma) : new Map();
+      const btc = H[vcol] === 'to_value_btc' ? bitcoinAmounts(rows, H, file.decimalComma) : null;
       for (let r = 1; r < rows.length; r++) {
         const row = rows[r], s = (row[m.from] || '').trim(), t = (row[m.to] || '').trim();
         if (!s || !t) continue;
@@ -575,7 +576,9 @@
         if (!e) { e = { s, t, network, n: 0, v: 0, tx: new Map(), seen: new Set(), first: '', last: '' }; edges.set(k, e); }
         const uid = idcol >= 0 && row[idcol] ? row[idcol] : hcol !== undefined ? row[hcol] : '';
         if (uid) { if (e.seen.has(uid)) continue; e.seen.add(uid); }
-        const [v, ...ends] = btc.get([uid, s, t].join('\u0000')) ?? [vcol !== undefined ? parseNumber(row[vcol], file.decimalComma) : 0];
+        const capped = btc?.get([uid, s, t].join('\u0000'));
+        if (btc && !capped) btcCapped = false; // the whole output, which can be more than the sender put in
+        const [v, ...ends] = capped ?? [vcol !== undefined ? parseNumber(row[vcol], file.decimalComma) : 0];
         const d = tcol !== undefined ? row[tcol] || '' : '';
         const cj = cjcol >= 0 && /^true$/i.test(row[cjcol] || '') ? 1 : 0;
         addTx(e, hcol !== undefined ? row[hcol] : '', [1, v, d, cj, ...ends]);
@@ -612,7 +615,7 @@
       if (n.cluster && !n.props.some((p) => p[0] === 'cluster_id')) n.props.push(['cluster_id', n.cluster, 'cluster_id']);
       delete n.csvLabel; delete n.cluster;
     }
-    return { nodes: [...nodes.values()], edges: [...edges.values()].map(linkOut), labels, txLabels, types: {}, format: 'CSV', btcCapped: true, noFailed: true, failed: [...failed].filter((h) => !moved.has(h)).length };
+    return { nodes: [...nodes.values()], edges: [...edges.values()].map(linkOut), labels, txLabels, types: {}, format: 'CSV', btcCapped, noFailed: true, failed: [...failed].filter((h) => !moved.has(h)).length };
   }
 
   // Adds one transaction [count, value, date, coinjoin] to a link being built. In

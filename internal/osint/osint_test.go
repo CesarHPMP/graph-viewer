@@ -15,6 +15,20 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/labels"
 )
 
+// A bech32 address is the same in capitals, on the list or asked about.
+func TestSDNAddressForm(t *testing.T) {
+	list := func(addr string) map[string][]Sanction {
+		found, _, err := ParseSDN([]byte(strings.Replace(sdn, "0xAbCdEf0000000000000000000000000000000001", addr, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if len(list("BC1QBAD")["bc1qbad"]) != 1 || len(list("0XBAD")["0xbad"]) != 1 || len(list("TBaD")["TBaD"]) != 1 {
+		t.Error("a listed address is not found by its usual form")
+	}
+}
+
 const sdn = `<?xml version="1.0"?><sdnList xmlns="http://tempuri.org/sdnList.xsd">
 <sdnEntry><uid>1</uid><lastName>BAD ACTOR</lastName><programList><program>CYBER2</program></programList>
 <idList><id><idType>Digital Currency Address - XBT</idType><idNumber>1BadBtc</idNumber></id>
