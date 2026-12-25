@@ -40,10 +40,11 @@ func thorchain(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 	}
 	var d struct {
 		Actions []struct {
-			In []struct{ TxID string } `json:"in"`
+			Type string                  `json:"type"`
+			In   []struct{ TxID string } `json:"in"`
 		} `json:"actions"`
 	}
-	code, err := get(ctx, hc, MidgardAPI+"/v2/actions?txid="+thorID(tx), &d)
+	code, err := get(ctx, hc, MidgardAPI+"/v2/actions?txid="+url.QueryEscape(thorID(tx)), &d)
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("thorchain: Midgard: %v", err)
@@ -53,6 +54,9 @@ func thorchain(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 	for _, a := range d.Actions {
 		for _, in := range a.In {
 			if sameTx(in.TxID, tx) {
+				if a.Type == "swap" || a.Type == "refund" { // THORNode has dropped swaps from 2024
+					return nil, fmt.Errorf("thorchain: this is a swap deposit that Midgard knows, but THORNode no longer shows; see https://thorchain.net/tx/%s", thorID(tx))
+				}
 				continue
 			}
 			hops, err := thorDeposit(ctx, hc, in.TxID)

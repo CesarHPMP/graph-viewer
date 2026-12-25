@@ -79,13 +79,15 @@ func thorServer(t *testing.T, deposits, actions map[string]string) *http.Client 
 
 func TestTHORChainFromThePayout(t *testing.T) {
 	deposit, payout, lost := strings.Repeat("A", 64), strings.Repeat("B", 64), strings.Repeat("C", 64)
+	old, liquidity := strings.Repeat("1", 64), strings.Repeat("2", 64)
 	solana := "22Amnhea7pScRJ9qpfSRxX54155Hozcht5vZXrxVLGgRPW7rHh6vv2pyR1t1CyrvEDyZHWSh6J6hyzHCPnE5HmSM"
 	in := `{"in":[{"txID":"` + deposit + `"}]}`
 	hc := thorServer(t, map[string]string{deposit: `{"tx":{"chain":"TRON","from_address":"Tfrom","memo":"=:b:bc1to::t1:80"},"out_txs":[
 		{"id":"000","chain":"THOR","to_address":"thor1fee","memo":"OUT:` + deposit + `"},
 		{"id":"` + payout + `","chain":"BTC","to_address":"bc1to","memo":"OUT:` + deposit + `"},
 		{"id":"` + solana + `","chain":"SOL","to_address":"solto","memo":"OUT:` + deposit + `"}]}`},
-		map[string]string{payout: in, solana: in, lost: in, strings.Repeat("D", 64): ""})
+		map[string]string{payout: in, solana: in, lost: in, strings.Repeat("D", 64): "",
+			old: `{"type":"swap","in":[{"txID":"` + old + `"}]}`, liquidity: `{"type":"addLiquidity","in":[{"txID":"` + liquidity + `"}]}`})
 	look := func(tx string) Result {
 		return Lookup(context.Background(), hc.Transport, []Query{{tx, "bitcoin"}}, nil)[0]
 	}
@@ -94,10 +96,12 @@ func TestTHORChainFromThePayout(t *testing.T) {
 			t.Errorf("payout %s: %+v", tx, r)
 		}
 	}
-	if r := look(strings.Repeat("D", 64)); len(r.Hops) != 0 || len(r.Errors) != 0 {
-		t.Errorf("a transaction outside THORChain: %+v", r)
+	for _, tx := range []string{strings.Repeat("D", 64), liquidity} {
+		if r := look(tx); len(r.Hops) != 0 || len(r.Errors) != 0 {
+			t.Errorf("not a swap: %+v", r)
+		}
 	}
-	for _, tx := range []string{lost, strings.Repeat("E", 64)} { // THORNode lacks the payout; Midgard is down
+	for _, tx := range []string{lost, old, strings.Repeat("E", 64)} { // THORNode lacks the payout, or the deposit; Midgard is down
 		if r := look(tx); len(r.Hops) != 0 || len(r.Errors) != 1 {
 			t.Errorf("read as no swap: %+v", r)
 		}
