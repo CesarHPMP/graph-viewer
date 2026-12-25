@@ -142,6 +142,9 @@ func ParseTokens(v string, net Network) (TokenFilter, error) {
 			return f, fmt.Errorf("--tokens: no known %s contract for %q on %s; give its contract address instead", u, t, net.Name)
 		}
 	}
+	if f.All { // which includes them
+		f.Unfollowed = nil
+	}
 	return f, nil
 }
 

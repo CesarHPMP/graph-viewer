@@ -350,6 +350,10 @@
       check(`Continue can't change the depth of the ${chain} crawl`, $('cDepth').disabled);
       $('dCrawl').close(); runs[own] = kept;
     }
+    const last = runs[own]; runs[own] = { chain: 'btc', nodes: 'n', edges: 'e', dir: '/not-logged' }; $('cResume').checked = false;
+    openCrawler('btc'); $('cResume').click(); await wait(300);
+    check("Continue says when it can't bring the options back", /doesn't have the last crawl's options/.test($('toast').textContent) && !$('cDepth').disabled, $('toast').textContent);
+    $('dCrawl').close(); $('cChain').value = 'eth'; runs[own] = last;
     // Another case starts from the defaults, but with the same key and chain.
     $('cKey').value = 'typed-key';
     await go(s.from); openCrawler();

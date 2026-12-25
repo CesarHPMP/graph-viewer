@@ -1,6 +1,7 @@
 package report
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/CesarHPMP/graph-viewer/internal/audit"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
 	"github.com/CesarHPMP/graph-viewer/internal/eth"
 )
@@ -89,6 +91,31 @@ func TestOpenLeadsExcluded(t *testing.T) {
 	want := [][]string{{"0xaa", why}, {"bc1b", why}, {"deep", "além da profundidade máxima"}}
 	if got := openLeads([]table{nodes, edges}, "forward", excluded); !reflect.DeepEqual(got, want) {
 		t.Errorf("leads: %v", got)
+	}
+}
+
+// The parameters of a crawl list the tokens it was asked for: the report says
+// which of them it could not follow, in a case's report and in the crawl's own.
+func TestUnfollowedTokens(t *testing.T) {
+	const note = "Não seguido: USDT, porque o emissor não publica contrato na rede "
+	for network, want := range map[string]bool{"base": true, "linea": true, "polygon": false} {
+		args := []string{"--network", network, "--tokens", "USDT", "USDC", "--internal"}
+		for kind, steps := range map[string][]map[string]any{
+			"start":         {{"chain": "eth", "args": args}},
+			"crawl started": {{"session": "viewer"}, {"chain": "eth", "run_folder": "/runs/1", "args": args}},
+		} {
+			dir := t.TempDir()
+			l, _ := audit.Create(dir, nil, false)
+			l.Add("start", steps[0])
+			if len(steps) > 1 {
+				l.Add(kind, steps[1])
+			}
+			l.Close(nil)
+			page, _, err := Build(context.Background(), dir, Case{}, false, "test")
+			if err != nil || strings.Contains(page, note+network) != want || strings.Contains(page, "%!") {
+				t.Errorf("%s, %s: want the note %v (%v)", network, kind, want, err)
+			}
+		}
 	}
 }
 

@@ -2691,7 +2691,8 @@ async function resumeOptions() {
   if (!$('cResume').checked || run?.chain !== $('cChain').value) return;
   const started = (await GV.app.CaseSteps(cid, ['crawl started']).catch(() => [])) || [];
   const args = started.find((e) => e.data.run_folder === run.dir)?.data.args;
-  if (!args || caseId() !== cid) return;
+  if (caseId() !== cid) return;
+  if (!args) { toast("The case log doesn't have the last crawl's options. Check the network, tokens, depth and More options before continuing."); return; }
   const boxes = { cDepth: '--depth', cWin: '--window-days', cDir: '--direction', cStart: '--start-date', cAnchor: '--anchor-date', cHub: '--hub-fanout-threshold', cExclude: '--exclude' };
   if (run.chain === 'eth') Object.assign(boxes, { cNet: '--network', cEvmSrc: '--source', cEvmTok: '--tokens' });
   if (run.chain === 'tron') boxes.cTronTok = '--tokens';

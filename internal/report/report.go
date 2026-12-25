@@ -34,6 +34,7 @@ import (
 	"github.com/CesarHPMP/graph-viewer/internal/bridge"
 	"github.com/CesarHPMP/graph-viewer/internal/btc"
 	"github.com/CesarHPMP/graph-viewer/internal/crawl"
+	"github.com/CesarHPMP/graph-viewer/internal/eth"
 	"github.com/CesarHPMP/graph-viewer/internal/osint"
 
 	_ "time/tzdata" // America/Sao_Paulo on systems without zone files
@@ -776,7 +777,7 @@ th{background:#eee;overflow-wrap:normal}code,.hash{font:9pt "DejaVu Sans Mono",m
 <tr><th>Início / fim (relógio local, UTC)</th><td>%s — %s</td></tr>
 `, h(kind), h(str(d["tool"])), h(str(d["version"])), h(str(d["host"])), h(str(d["os"])), h(fmtTime(f.start.Time)), h(endTime(f.end)))
 		if args, ok := d["args"].([]any); ok {
-			w(`<tr><th>Parâmetros da coleta</th><td><code>%s</code></td></tr>`, h(joinArgs(args)))
+			w(`<tr><th>Parâmetros da coleta</th><td><code>%s</code>%s</td></tr>`, h(joinArgs(args)), h(unfollowedPT(args)))
 		}
 	}
 	for _, e := range f.runs {
@@ -1035,8 +1036,19 @@ func crawlRow(w func(string, ...any), e audit.Entry, f facts) {
 	} else if last["stopped"] == true {
 		end += "; interrompida pelo usuário" + partial
 	}
-	w(`<tr><th>Coleta (entrada %s)</th><td>%s: %s; profundidade %s; no máximo %s endereços; janela de %s dias; %s.<br>Parâmetros: <code>%s</code><br>Registro próprio em <code>%s</code>; %s.</td></tr>
-`, f.ref[e.Hash], h(strings.ToUpper(str(e.Data["chain"]))), h(seed), h(argValue(args, "--depth")), h(argValue(args, "--max-addresses")), h(argValue(args, "--window-days")), h(way), h(joinArgs(args)), h(folder), h(end))
+	w(`<tr><th>Coleta (entrada %s)</th><td>%s: %s; profundidade %s; no máximo %s endereços; janela de %s dias; %s.<br>Parâmetros: <code>%s</code>%s<br>Registro próprio em <code>%s</code>; %s.</td></tr>
+`, f.ref[e.Hash], h(strings.ToUpper(str(e.Data["chain"]))), h(seed), h(argValue(args, "--depth")), h(argValue(args, "--max-addresses")), h(argValue(args, "--window-days")), h(way), h(joinArgs(args)), h(unfollowedPT(args)), h(folder), h(end))
+}
+
+// unfollowedPT names the tokens a crawl was asked for and could not follow.
+func unfollowedPT(args []any) string {
+	net, _ := eth.FindNetwork(argValue(args, "--network"))
+	tokens := strings.Join(slices.Collect(maps.Keys(argList(args, "--tokens"))), " ")
+	f, _ := eth.ParseTokens(tokens, net)
+	if len(f.Unfollowed) == 0 {
+		return ""
+	}
+	return ". Não seguido: " + strings.Join(f.Unfollowed, ", ") + ", porque o emissor não publica contrato na rede " + net.Name + "."
 }
 
 // osintSection writes 5-A: what each OSINT run found and which sources answered.

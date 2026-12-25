@@ -330,6 +330,9 @@ func TestDefaultTokensOnEveryNetwork(t *testing.T) {
 			}
 		}
 	}
+	if f, err := ParseTokens("USDT all", Network{"base", "8453", "ETH"}); err != nil || len(f.Unfollowed) > 0 {
+		t.Errorf("all tokens include USDT: %+v %v", f, err)
+	}
 	chain(t, "", nil)
 	if roles, _, err := runCrawl(t, t.TempDir(), "--seed", addrOf("1"), "--network", "linea", "--tokens", "USDT", "USDC"); err != nil || roles[addrOf("c")] == "" {
 		t.Errorf("a crawl on Linea: %v %v", roles, err)
