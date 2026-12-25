@@ -637,10 +637,10 @@
     if (d && (!e.last || d > e.last)) e.last = d;
   }
 
-  // THORChain memo kinds, by prefix: =: SWAP: s: (swap), OUT:, REFUND:.
+  // THORChain memo kinds, by prefix: =: =<: SWAP: s: (swap), OUT:, REFUND:.
   function thorMemo(m) {
-    const k = /^(=|swap|s|out|refund):/i.exec(m);
-    return k && ({ '=': 'swap', swap: 'swap', s: 'swap', out: 'outbound', refund: 'refund' })[k[1].toLowerCase()];
+    const k = /^(=<?|swap|s|out|refund):/i.exec(m);
+    return k && ({ '=': 'swap', '=<': 'swap', swap: 'swap', s: 'swap', out: 'outbound', refund: 'refund' })[k[1].toLowerCase()];
   }
 
   // A link as the graph stores it. tx keeps each transaction, so a later

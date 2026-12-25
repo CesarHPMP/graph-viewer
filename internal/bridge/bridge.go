@@ -37,7 +37,8 @@ type Hop struct {
 	DstChain string `json:"dst_chain"`
 	DstTx    string `json:"dst_tx,omitempty"`
 	To       string `json:"to,omitempty"`
-	Amount   string `json:"amount,omitempty"` // in token units when known
+	Refund   string `json:"refund_to,omitempty"` // where the sender asked a refund to go
+	Amount   string `json:"amount,omitempty"`    // in token units when known
 	Token    string `json:"token,omitempty"`
 	Status   string `json:"status,omitempty"`
 	Time     string `json:"time,omitempty"`

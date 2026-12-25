@@ -826,8 +826,11 @@ func Bridge(prog string, args []string, stdout, stderr io.Writer) int {
 			}
 			fmt.Fprintf(stdout, "  source tx %s\n  destination tx %s\n  status %s, %s\n", h.SrcTx, firstNonEmpty(h.DstTx, "(not yet)"), h.Status, h.Time)
 		}
-		if len(r.Hops) == 0 {
-			fmt.Fprintf(stdout, "%s\n  no cross-chain transfer known to LayerZero, Wormhole, Across, Circle CCTP or deBridge\n", r.Tx)
+		if len(r.Hops) == 0 && len(r.Errors) == 0 {
+			fmt.Fprintf(stdout, "%s\n  no cross-chain transfer known to LayerZero, Wormhole, Across, Circle CCTP, deBridge or THORChain\n", r.Tx)
+		}
+		for _, e := range r.Errors {
+			fmt.Fprintf(stdout, "%s\n  lookup failed: %s\n", r.Tx, e)
 		}
 	}
 	return 0

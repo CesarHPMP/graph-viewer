@@ -1071,14 +1071,17 @@ async function followBridge(k) {
       ['Evidence grade', h.evidence || ''], ['Matched by', h.matched_by || 'no shared identifier'],
     ];
     if (h.amount) props.push(['Amount', (h.amount + ' ' + (h.token || '')).trim()]);
+    if (h.refund_to) props.push(['Refund address', h.refund_to]);
     if (known) props.push(['Amount from', 'the source transaction already in this graph; the bridge explorer gave none']);
     const lab = `${h.bridge} ${h.src_chain} → ${h.dst_chain}` + (h.amount ? ' · ' + h.amount + (h.token && h.token.length < 10 ? ' ' + h.token : '') : '');
     if (h.direction === 'in') edges.push({ s: o, t: s, label: lab, props }); else edges.push({ s, t: o, label: lab, props });
   }
   if (b) { b.disabled = false; b.textContent = 'Follow bridge'; }
-  if (!n) { toast(`No cross-chain transfer found in ${txs.length} transaction${txs.length === 1 ? '' : 's'} (LayerZero, Wormhole, Across, Circle CCTP, deBridge, THORChain)`); return; }
+  const errors = r.results.flatMap((res) => res.errors || []);
+  const failed = errors.length ? ` ${errors.length} lookup${errors.length === 1 ? '' : 's'} failed, so this may be incomplete: ${errors[0]}` : '';
+  if (!n) { toast(`No cross-chain transfer found in ${txs.length} transaction${txs.length === 1 ? '' : 's'} (LayerZero, Wormhole, Across, Circle CCTP, deBridge, THORChain).${failed}`, failed ? 8000 : undefined); return; }
   merge({ nodes, edges, format: 'Bridge lookup' }, 'bridges', 'add');
-  toast(`${n} cross-chain transfer${n === 1 ? '' : 's'} added. Evidence: ${r.run_dir}`);
+  toast(`${n} cross-chain transfer${n === 1 ? '' : 's'} added. Evidence: ${r.run_dir}.${failed}`, failed ? 8000 : undefined);
 }
 
 // ---------- start ----------

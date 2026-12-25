@@ -283,8 +283,8 @@ so it is a strong hint, not proof.
 
 When a crawled transaction carries data in an OP_RETURN output, the edges CSV
 gets an `op_return` column (text when printable, else `0x` hex) and the link
-panel shows it. THORChain memos are named by their prefix: `=:`, `SWAP:` and
-`s:` (swap), `OUT:` (outbound) and `REFUND:`. Crawls with no OP_RETURN keep
+panel shows it. THORChain memos are named by their prefix: `=:`, `=<:`,
+`SWAP:` and `s:` (swap), `OUT:` (outbound) and `REFUND:`. Crawls with no OP_RETURN keep
 the usual columns. Not every THORChain deposit has one: some use other ways
 to pass the memo.
 
@@ -747,12 +747,16 @@ destination transaction. The chains' own canonical bridges are not covered yet.
 
 **THORChain** swaps are followed too, through THORNode's
 `/thorchain/tx/status` on Liquify's public gateway (no key; its URL is named
-in the audit log). Every transaction sent to Follow bridge, Ethereum ones
+in the audit log). THORNode only knows deposits, so for any other
+transaction the app asks Midgard, THORChain's index on the same gateway,
+which deposit paid it. Every transaction sent to Follow bridge, Ethereum ones
 included, is therefore also sent to Liquify, a third party; offline mode
 blocks it like the other explorers. Each outbound carries `OUT:<inbound hash>` (or `REFUND:`)
 as its memo, which ties it to the inbound; refunds are their own status, and a
 streaming swap can pay out several times. Before any outbound exists, the
-inbound's memo only states where the swap should pay. On a Bitcoin address,
+inbound's memo only states where the swap should pay, and sometimes a separate
+refund address. The cut paid to whoever arranged the swap is named "THORChain
+affiliate fee"; it did not go to the customer. On a Bitcoin address,
 Follow bridge asks about the transactions whose OP_RETURN is a THORChain memo.
 
 Each link carries an evidence grade and the field that decided it:

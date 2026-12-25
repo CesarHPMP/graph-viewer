@@ -36,13 +36,15 @@ func TestLookup(t *testing.T) {
 			w.Write([]byte(`{"orderIds":[{"stringValue":"0xord"}]}`))
 		case r.URL.Path == "/deb/Orders/0xord":
 			w.Write([]byte(`{"makerSrc":{"stringValue":"0xfff"},"receiverDst":{"stringValue":"TRecv"},"takeOfferWithMetadata":{"chainId":{"stringValue":"100000026"},"finalAmount":{"stringValue":"7000000"},"symbol":"USDT","decimals":6},"giveOfferWithMetadata":{"chainId":{"stringValue":"42161"}},"state":"Fulfilled","createdSrcEventMetadata":{"transactionHash":{"stringValue":"` + txW + `"}},"fulfilledDstEventMetadata":{"transactionHash":{"stringValue":"trontx"}}}`))
+		case r.URL.Path == "/midgard/v2/actions": // it knows none of these
+			w.Write([]byte(`{"actions":[]}`))
 		default:
 			w.WriteHeader(404)
 		}
 	}))
 	defer srv.Close()
 	Pause = 0
-	LayerZeroAPI, WormholeAPI, AcrossAPI, CircleAPI, DeBridgeAPI, THORNodeAPI = srv.URL+"/lz", srv.URL+"/wh", srv.URL+"/across", srv.URL+"/circle", srv.URL+"/deb", srv.URL+"/thor"
+	LayerZeroAPI, WormholeAPI, AcrossAPI, CircleAPI, DeBridgeAPI, THORNodeAPI, MidgardAPI = srv.URL+"/lz", srv.URL+"/wh", srv.URL+"/across", srv.URL+"/circle", srv.URL+"/deb", srv.URL+"/thor", srv.URL+"/midgard"
 	dir := filepath.Join(t.TempDir(), "run")
 	var log strings.Builder
 	rs, head, err := Run(context.Background(), []Query{{Tx: txA}, {Tx: txW}, {Tx: txL}, {Tx: "not-a-hash"}}, dir, audit.StampOptions{}, "test", &log)
@@ -82,7 +84,7 @@ func TestLookup(t *testing.T) {
 	if g := Grade(Hop{MatchedBy: "deBridge orderId 1"}); g != "não resolvida" {
 		t.Errorf("an unfilled order graded %q", g)
 	}
-	if rep, _ := audit.Verify(dir); !rep.OK() || rep.Responses != 35 {
+	if rep, _ := audit.Verify(dir); !rep.OK() || rep.Responses != 38 {
 		t.Errorf("audit %+v", rep)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "bridge.json")); err != nil {

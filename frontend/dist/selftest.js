@@ -157,11 +157,15 @@
       return { args: args || [], from, to };
     };
     const kinds = async (id, k) => ((await GV.app.CaseSteps(id, [k])) || []).length;
-    const hop = { direction: 'out', from: A('a'), to: A('c'), src_tx: 's', dst_tx: 'd', src_chain: 'x', dst_chain: 'y', bridge: 'T', amount: '1', token: 'E' };
+    const hop = { direction: 'out', from: A('a'), to: A('c'), src_tx: 's', dst_tx: 'd', src_chain: 'x', dst_chain: 'y', bridge: 'T', amount: '1', token: 'E', refund_to: 'R1' };
     let s = await slow('BridgeLookup', { results: [{ hops: [hop] }], run_dir: '/r' }, () => followBridge(key(A('a'))));
     check('results wait for their tab', caseId() === s.to && !key(A('c')) && /results waiting/.test($('tabs').textContent), $('tabs').textContent);
     await go(s.from);
     check('bridge results go to the case that asked', s.args[0] === s.from && !!key(A('c')) && !/results waiting/.test($('tabs').textContent), s.args[0]);
+    check('a bridge link names its refund address', graph.edges().some((e) => (graph.getEdgeAttribute(e, 'p') || []).some((p) => p[0] === 'Refund address' && p[1] === 'R1')));
+    s = await slow('BridgeLookup', { results: [{ hops: [], errors: ['thorchain: down'] }], run_dir: '/r' }, () => followBridge(key(A('a'))));
+    await go(s.from);
+    check('a failed bridge lookup is not a plain "not found"', /1 lookup failed.*thorchain: down/.test($('toast').textContent), $('toast').textContent);
     s = await slow('PTAX', { rates: [] }, () => recordSeizure(key(A('a')), { asset: 'USDT', amount: '5', date: '2024-01-02' }));
     check('seizure stays in its case', (await kinds(s.from, 'asset seized')) === 1 && (await kinds(s.to, 'asset seized')) === 0);
     await go(s.from);

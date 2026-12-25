@@ -141,6 +141,8 @@ test('a link less some transactions keeps what the crawl said of the others, and
   const later = props(R.withoutTxs(btc, new Map([['t1', Infinity]])));
   assert.match(later.op_return, /^=:ETH.ETH:0x1 \(THORChain swap memo\)$/);
   assert.ok(later.postmix);
+  const limit = R.readCsvs([{ name: 'crawl.csv', text: 'tx_hash,from,to,value_btc,op_return\nt1,A,B,1,=<:b:bc1x:9\n' }]).edges[0];
+  assert.match(props(limit).op_return, /THORChain swap memo/); // Follow bridge looks for these words
   const plain = props(R.withoutTxs(btc, new Map([['t1', Infinity], ['t2', Infinity]])));
   assert.ok(!plain.op_return && !plain.postmix);
   const row = (id) => `${id.slice(0, 2)},A,B,token,USDT,0,${id},True\n`;
