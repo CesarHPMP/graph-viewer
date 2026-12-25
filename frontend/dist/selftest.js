@@ -337,17 +337,27 @@
     crawlEnd({ stopped: true }); $('dCrawl').close();
     // Continue brings back the options of the crawl it continues, also after a
     // restart, when the boxes are at their defaults again.
-    for (const chain of ['btc', 'tron']) {
-      await GV.app.LogStep(own, 'crawl started', { chain, run_folder: '/deep-' + chain, args: ['--depth', '6', '--window-days', '90', '--direction', 'backward'] });
+    // The boxes hold another case's options here, which must not stay.
+    for (const [chain, sources] of [['btc', []], ['tron', ['--tokens', 'USDT', 'USDC', '--no-trx']], ['eth', ['--network', 'polygon', '--tokens', 'all']]]) {
+      const options = ['--start-date', '2024-01-02', '--hub-fanout-threshold', '200', '--rate-sleep', '0.5', ...sources];
+      await GV.app.LogStep(own, 'crawl started', { chain, run_folder: '/deep-' + chain, args: ['--depth', '6', '--max-addresses', '150', '--window-days', '90', '--direction', 'backward', ...options, '--exclude', 'Xa', 'Yb', '--out', 'f'] });
       const kept = runs[own]; runs[own] = { chain, nodes: 'n', edges: 'e', dir: '/deep-' + chain };
       $('cResume').checked = false; $('cDepth').value = 3; $('cWin').value = 270; $('cDir').value = 'forward';
-      openCrawler(chain); $('cResume').click(); await wait(300);
+      openCrawler(chain); $('cSleep').value = 0.5; $('cAnchor').value = '2025-01-01'; $('cHub').value = 7; $('cExclude').value = 'other'; $('cNet').value = 'linea'; $('cInternal').checked = true;
+      $('cResume').click(); await wait(300);
       check(`Continue keeps the depth of the ${chain} crawl`, /--depth 6 .*--window-days 90 --direction backward/.test($('cCmd').textContent), $('cCmd').textContent);
+      check(`Continue keeps the other options of the ${chain} crawl`, $('cCmd').textContent.includes(` --direction backward ${options.join(' ')} `) && / --exclude Xa Yb --out /.test($('cCmd').textContent) && !/--internal|--anchor-date/.test($('cCmd').textContent), $('cCmd').textContent);
+      check(`Continue can't change the depth of the ${chain} crawl`, $('cDepth').disabled);
       $('dCrawl').close(); runs[own] = kept;
     }
+    // Another case starts from the defaults, but with the same key and chain.
+    $('cKey').value = 'typed-key';
+    await go(s.from); openCrawler();
+    check("a case's crawl options stay in its tab", !/--start-date|--hub|--exclude|--no-trx/.test($('cCmd').textContent) && $('cDepth').value === '3' && !$('cDepth').disabled && $('cEvmTok').value === 'USDT USDC' && $('cKey').value === 'typed-key' && $('cChain').value === 'eth', $('cCmd').textContent);
+    $('dCrawl').close(); await go(own); $('cKey').value = '';
     $('cDepth').value = 3; $('cWin').value = 270; $('cDir').value = 'forward';
     openCrawler('btc'); $('cResume').checked = true; runCrawler(); await wait(300);
-    check('Continue stays in its case', tabs.length === count && caseId() === own && (await kinds(own, 'crawl started')) === 5);
+    check('Continue stays in its case', tabs.length === count && caseId() === own && (await kinds(own, 'crawl started')) === 6);
     crawlEnd({ stopped: true }); $('dCrawl').close(); $('cResume').checked = false; $('cAdd').checked = true;
     // A crawl that failed halfway loads what it found and says it is not complete.
     openCrawler('btc', '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa'); runCrawler(); await wait(300);

@@ -41,6 +41,9 @@ func runCrawl(t *testing.T, dir string, xs []xfer, answer func(path, body string
 		return nil, nil, err
 	}
 	roles := map[string]string{}
+	if _, err := os.Stat(nodes); err != nil { // the run had nothing to write
+		return roles, nil, nil
+	}
 	for _, n := range readCSV(t, nodes) {
 		roles[n["address"]] = n["role"]
 	}
@@ -173,5 +176,18 @@ func TestIdenticalTransfers(t *testing.T) {
 	}
 	if err != nil || len(ids[S+"t1"]) != 2 || !slices.Equal(ids[S+"t1"], ids[A+"t1"]) || len(ids[S+"t2"]) != 1 {
 		t.Errorf("transfer ids: %v (%v)", ids, err)
+	}
+}
+
+// Continuing a crawl that left nothing to expand says so and writes nothing.
+func TestNothingLeftToContinue(t *testing.T) {
+	xs, S, _, _, _ := testChain()
+	dir, more := t.TempDir(), t.TempDir()
+	if _, _, err := runCrawl(t, dir, xs, asSent, "--seed", S, "--depth", "1"); err != nil {
+		t.Fatal(err)
+	}
+	roles, _, err := runCrawl(t, more, xs, asSent, "--resume-from-nodes", filepath.Join(dir, "n.csv"), "--resume-from-edges", filepath.Join(dir, "e.csv"))
+	if log, _ := os.ReadFile(filepath.Join(more, "log.txt")); err != nil || len(roles) > 0 || !strings.Contains(string(log), crawl.NothingLeft) {
+		t.Errorf("%v %v\n%s", roles, err, log)
 	}
 }

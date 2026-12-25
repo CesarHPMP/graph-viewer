@@ -170,3 +170,36 @@ func TestRefusedCrawlNamesNoContract(t *testing.T) {
 		t.Errorf("want the seed and the contract, got %d nodes", len(nodes))
 	}
 }
+
+// An address exists on every network, so continuing on another one would mix
+// the two in one file without failing. It is refused.
+func TestContinueOnAnotherNetwork(t *testing.T) {
+	chain(t, "", nil)
+	for _, c := range []struct{ first, then []string }{
+		{[]string{"--network", "polygon"}, nil},
+		{nil, []string{"--network", "polygon"}},
+	} {
+		dir, more := t.TempDir(), t.TempDir()
+		if _, _, err := runCrawl(t, dir, append(c.first, "--seed", addrOf("1"), "--max-addresses", "1")...); err != nil {
+			t.Fatal(err)
+		}
+		if _, rows, err := runCrawl(t, more, append(resumeArgs(dir), c.then...)...); err == nil || !strings.Contains(err.Error(), "polygon") || len(rows) > 0 {
+			t.Errorf("%v continued with %v: %d rows, %v", c.first, c.then, len(rows), err)
+		}
+		if roles, _, err := runCrawl(t, more, append(resumeArgs(dir), c.first...)...); err != nil || roles[addrOf("c")] == "" {
+			t.Errorf("%v continued on its own network: %v %v", c.first, roles, err)
+		}
+	}
+}
+
+// Continuing a crawl that left nothing to expand writes nothing.
+func TestNothingLeftToContinue(t *testing.T) {
+	chain(t, "", nil)
+	dir := t.TempDir()
+	if _, _, err := runCrawl(t, dir, "--seed", addrOf("1"), "--depth", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if roles, _, err := runCrawl(t, t.TempDir(), resumeArgs(dir)...); err != nil || len(roles) > 0 {
+		t.Errorf("%v %v", roles, err)
+	}
+}

@@ -598,11 +598,7 @@ type item struct {
 	depth int64
 }
 
-func (k *crawler) run() error {
-	queue, err := k.start()
-	if err != nil {
-		return err
-	}
+func (k *crawler) run(queue []item) error {
 	for len(queue) > 0 && len(k.visited) < k.cfg.MaxAddresses {
 		q := queue[0]
 		queue = queue[1:]
@@ -779,7 +775,14 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 	}
 	log.Printf("[sources] Tron via TronGrid: %s", strings.Join(what, "; "))
 
-	crawlErr := k.run()
+	queue, crawlErr := k.start()
+	if crawlErr == nil && len(queue) == 0 {
+		log.Printf(crawl.NothingLeft)
+		return nil
+	}
+	if crawlErr == nil {
+		crawlErr = k.run(queue)
+	}
 	stopped := errors.Is(crawlErr, context.Canceled)
 	if crawlErr != nil && !stopped {
 		return crawlErr

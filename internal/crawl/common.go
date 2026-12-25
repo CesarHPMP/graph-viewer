@@ -79,6 +79,10 @@ func ParseInt(v string) pycsv.Value {
 	return n
 }
 
+// NothingLeft is said, and nothing is written, when a run to continue has no
+// address left to expand.
+const NothingLeft = "Nothing was left to continue: every address that crawl could expand within its depth is already expanded. This doesn't mean the trail ends there. For more hops, run a new crawl with a greater --depth."
+
 // LimitNote says when a crawl stopped at --max-addresses with addresses left.
 func LimitNote(log Log, visited, limit, waiting int) {
 	if waiting > 0 && visited >= limit {

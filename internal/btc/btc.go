@@ -366,6 +366,7 @@ type crawler struct {
 	nodeOrder   []string
 	depthOffset int64
 	unfinished  string // address being expanded when the run was stopped
+	fromTx      bool   // the seed is a transaction: nobody typed the addresses it paid
 	exclude     map[string]bool
 	an          *analysis // with --analyze or --lookup-labels
 }
@@ -522,6 +523,7 @@ func (k *crawler) resolveSeedTx(txid string) ([]frontierItem, error) {
 		k.c.seen[t.txid()] = t
 	}
 	k.addRows(t, "", []pycsv.Value{nil, nil, nil, int64(0)}, true, nil, nil)
+	k.fromTx = true
 	return f, nil
 }
 
@@ -675,23 +677,31 @@ func (k *crawler) run(frontier []frontierItem) (err error) {
 		k.log.Printf("[depth %d] %s  received_at=%s  window=[%s .. %s]  (%d/%d visited)",
 			depth, addr, crawl.ISO(recv), crawl.ISO(lo), crawl.ISO(hi), k.visitedN, k.cfg.MaxAddresses)
 
+		// Only the address the user typed is expanded even if it is a hub.
+		typed := !k.fromTx && k.nodes[addr] != nil && k.nodes[addr].Role == "SEED"
 		var h hubResult
-		txs := q.txs
-		if q.hasTxs {
-			h = k.classifyHub(addr, txs, q.truncated)
-		} else {
-			var err error
-			h, txs, _, _, err = k.classifyFast(addr)
-			if errors.Is(err, ErrFetchFailed) {
-				k.log.Errorf("  [!] giving up on %s after repeated failures: %v", addr, err)
-				k.recordNode(addr, "FETCH_FAILED", depth, "", nil, nil, false)
-				continue
-			} else if err != nil {
-				return err
-			}
+		var err error
+		txs, truncated, hasTxs := q.txs, q.truncated, q.hasTxs
+		if typed && !hasTxs { // continued: read it as the first run did
+			txs, truncated, err = k.c.addressTxs(addr, k.cfg.HubScanMaxPages)
+			hasTxs = true
 		}
-		// A seed transaction can pay a hub whose transactions were not read.
-		if h.isHub && (k.nodes[addr] == nil || k.nodes[addr].Role != "SEED" || len(txs) == 0) {
+		if hasTxs && err == nil {
+			h = k.classifyHub(addr, txs, truncated)
+		} else if err == nil {
+			h, txs, _, _, err = k.classifyFast(addr)
+		}
+		if errors.Is(err, ErrFetchFailed) {
+			k.log.Errorf("  [!] giving up on %s after repeated failures: %v", addr, err)
+			k.recordNode(addr, "FETCH_FAILED", depth, "", nil, nil, false)
+			continue
+		} else if err != nil {
+			return err
+		}
+		if typed && truncated {
+			k.nodes[addr].HubReason = "history_truncated"
+		}
+		if h.isHub && !typed {
 			k.recordNode(addr, "HUB_TERMINAL", depth, h.reason, h.dSend, h.dRecv, false)
 			k.log.Printf("  [hub] %s flagged as HUB_TERMINAL (%s)", addr, h.reason)
 			continue
@@ -879,6 +889,7 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 		}
 		k.rows = append(k.rows, r)
 		k.expanded[r.String("node_address")] = true
+		k.fromTx = k.fromTx || r.String("node_address") == "" // see resolveSeedTx
 	}
 	for _, a := range k.nodeOrder {
 		k.visit(a)
@@ -939,6 +950,10 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		log.Printf("[resume] loaded %d addresses, %d edge rows. Frontier depth = %d (%d address(es)).\n", len(k.nodes), len(k.rows), k.depthOffset, len(frontier))
 		if len(k.nodes) >= cfg.MaxAddresses {
 			log.Errorf("  [!] WARNING: previous run already hit %d addresses >= --max-addresses %d. Raise --max-addresses to continue.", len(k.nodes), cfg.MaxAddresses)
+		}
+		if len(frontier) == 0 {
+			log.Printf(crawl.NothingLeft)
+			return nil
 		}
 		k.cfg.AnchorDate, k.cfg.StartDate = "", ""
 	}

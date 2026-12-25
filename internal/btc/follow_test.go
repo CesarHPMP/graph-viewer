@@ -39,7 +39,7 @@ func serveChain(t *testing.T, pays []payment, answers map[string]string) string 
 		return x
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		parts := strings.Split(r.URL.Path, "/") // /tx/ID, /address/X or /address/X/txs
+		parts := strings.Split(r.URL.Path, "/") // /tx/ID, /address/X, /address/X/txs or /address/X/txs/chain/LAST
 		txs := []Tx{}
 		for i := len(pays) - 1; i >= 0; i-- { // newest first, like Esplora
 			if parts[1] == "tx" && parts[2] == payTxid(i) {
@@ -53,8 +53,11 @@ func serveChain(t *testing.T, pays []payment, answers map[string]string) string 
 		switch count := len(txs); {
 		case answers[parts[2]] != "":
 			fmt.Fprint(w, answers[parts[2]])
-		case len(parts) == 4:
-			json.NewEncoder(w).Encode(txs)
+		case len(parts) > 3:
+			if after := slices.IndexFunc(txs, func(t Tx) bool { return t.txid() == parts[len(parts)-1] }); after >= 0 {
+				txs = txs[after+1:]
+			}
+			json.NewEncoder(w).Encode(txs[:min(len(txs), pageSize)])
 		default:
 			if parts[2] == "EXCHANGE" {
 				count = 100000
@@ -199,5 +202,77 @@ func TestUnreadableAnswer(t *testing.T) {
 		if _, _, err := runCrawl(t, t.TempDir(), serveChain(t, pays, map[string]string{"S": answer}), "--seed", "S"); err == nil {
 			t.Errorf("%s: an unreadable seed must be an error", answer)
 		}
+	}
+}
+
+// busy is a chain where addr sent 60 payments to addresses of its own, after
+// the payments first.
+func busy(addr string, first ...payment) []payment {
+	for i := range 60 {
+		first = append(first, payment{[]string{addr}, []string{fmt.Sprintf("%s-%d", addr, i)}})
+	}
+	return first
+}
+
+// A seed with more transactions than are read is marked, and stays a seed that
+// is expanded, also when the crawl is stopped in the middle of it and continued.
+func TestBusySeedIsMarked(t *testing.T) {
+	url := serveChain(t, busy("S"), nil)
+	dir := t.TempDir()
+	marked := func(dir string) bool {
+		_, nodes, _ := pycsv.ReadFile(filepath.Join(dir, "n.csv"))
+		return len(nodes) > 0 && nodes[0].String("hub_reason") == "history_truncated" && nodes[0].String("role") == "SEED" && nodes[0].String("expanded") == "True"
+	}
+	args := []string{"--depth", "1", "--hub-scan-max-pages", "1", "--hub-fanout-threshold", "2"} // 60 payments are many times that threshold
+	if _, log, err := runCrawl(t, dir, url, append(args, "--seed", "S")...); err != nil || !marked(dir) {
+		t.Errorf("first run: %v\n%s", err, log)
+	}
+	if err := crawl.WriteUnfinished(filepath.Join(dir, "n.csv"), "S"); err != nil {
+		t.Fatal(err)
+	}
+	more := t.TempDir()
+	if roles, log, err := runCrawl(t, more, url, append(args, resumeArgs(dir)...)...); err != nil || !marked(more) || roles["S-59"] != "PATH" {
+		t.Errorf("continued: %v %v\n%s", roles, err, log)
+	}
+	url = serveChain(t, []payment{{[]string{"S"}, []string{"A"}}}, nil)
+	if _, _, err := runCrawl(t, dir, url, append(args, "--seed", "S")...); err != nil || marked(dir) {
+		t.Errorf("a seed read in full is marked (%v)", err)
+	}
+}
+
+// A hub is expanded when its address is the seed, not when the seed is a
+// transaction that paid it: what it does next is its other customers' money.
+func TestOnlyATypedHubIsExpanded(t *testing.T) {
+	url := serveChain(t, busy("HUB", payment{[]string{"V"}, []string{"HUB", "P"}}, payment{[]string{"P"}, []string{"Q"}}), nil)
+	dir := t.TempDir()
+	for name, args := range map[string][]string{"first run": {"--seed", payTxid(0), "--max-addresses", "1"}, "whole": {"--seed", payTxid(0)}} {
+		roles, log, err := runCrawl(t, dir, url, args...)
+		if err != nil || roles["HUB"] != "HUB_TERMINAL" || roles["HUB-1"] != "" {
+			t.Errorf("%s: %v %v\n%s", name, roles, err, log)
+		}
+	}
+	if roles, _, err := runCrawl(t, dir, url, "--seed", "HUB"); err != nil || roles["HUB"] != "SEED" || roles["HUB-1"] != "PATH" {
+		t.Errorf("typed: %v %v", roles, err)
+	}
+	// Stopped before the hub's turn, the continued run leaves it closed too.
+	url = serveChain(t, busy("HUB", payment{[]string{"V"}, []string{"P", "HUB"}}, payment{[]string{"P"}, []string{"Q"}}), nil)
+	if roles, _, err := runCrawl(t, dir, url, "--seed", payTxid(0), "--max-addresses", "1"); err != nil || roles["HUB"] != "SEED" {
+		t.Fatalf("stopped: %v %v", roles, err)
+	}
+	if roles, log, err := runCrawl(t, t.TempDir(), url, resumeArgs(dir)...); err != nil || roles["HUB"] != "HUB_TERMINAL" || roles["HUB-1"] != "" || roles["Q"] == "" {
+		t.Errorf("continued: %v %v\n%s", roles, err, log)
+	}
+}
+
+// Continuing a crawl that left nothing to expand, at any depth, says so and
+// writes nothing.
+func TestNothingLeftToContinue(t *testing.T) {
+	url := serveChain(t, []payment{{[]string{"S"}, []string{"A"}}, {[]string{"A"}, []string{"B"}}, {[]string{"B"}, []string{"C"}}}, nil)
+	dir, more := t.TempDir(), t.TempDir()
+	if _, _, err := runCrawl(t, dir, url, "--seed", "S", "--depth", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if roles, log, err := runCrawl(t, more, url, append(resumeArgs(dir), "--depth", "4")...); err != nil || len(roles) > 0 || !strings.Contains(log, crawl.NothingLeft) {
+		t.Errorf("%v %v\n%s", roles, err, log)
 	}
 }

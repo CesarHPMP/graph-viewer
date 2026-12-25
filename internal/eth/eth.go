@@ -4,6 +4,7 @@
 package eth
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -635,6 +636,9 @@ func (k *crawler) loadResume() ([]frontierItem, error) {
 		return nil, err
 	}
 	for _, r := range erows {
+		if n := cmp.Or(r.String("network"), Networks[0].Name); n != k.cfg.Net.Name { // plain Ethereum crawls don't name it
+			return nil, fmt.Errorf("the crawl to continue has transactions on %s, not %s: choose that network to continue it", n, k.cfg.Net.Name)
+		}
 		ts := int64(0)
 		if s := r.String("timestamp"); s != "" {
 			ts, _ = crawl.ParseInt(s).(int64)
@@ -762,7 +766,11 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 			log.Errorf("  [!] WARNING: previous run already discovered %d addresses, >= --max-addresses %d. Since the cap is shared across runs, this resume may expand little or nothing -- raise --max-addresses to continue.", len(k.nodes), cfg.MaxAddresses)
 		}
 		log.Printf("")
-		if cfg.Seed == "" && len(frontier) > 0 {
+		if len(frontier) == 0 {
+			log.Printf(crawl.NothingLeft)
+			return nil
+		}
+		if cfg.Seed == "" {
 			k.cfg.Seed = frontier[0].addr
 		}
 		k.cfg.AnchorDate, k.cfg.StartDate = "", ""

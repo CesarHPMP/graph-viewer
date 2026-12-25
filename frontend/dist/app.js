@@ -2683,18 +2683,37 @@ function updateCmd() {
   $('cCmd').textContent = 'graph-viewer ' + chain + ' ' + args.join(' ');
 }
 // Continue starts from the options of the crawl it continues, as its case log has
-// them: another depth, window or direction would not give the same graph.
+// them: with others it would not give the same graph. The depth can't change: what
+// was expanded at the old limit is not expanded again.
 async function resumeOptions() {
   const cid = caseId(), run = lastRun();
+  $('cDepth').disabled = false;
   if (!$('cResume').checked || run?.chain !== $('cChain').value) return;
   const started = (await GV.app.CaseSteps(cid, ['crawl started']).catch(() => [])) || [];
   const args = started.find((e) => e.data.run_folder === run.dir)?.data.args;
   if (!args || caseId() !== cid) return;
-  for (const [option, id] of [['--depth', 'cDepth'], ['--window-days', 'cWin'], ['--direction', 'cDir']]) $(id).value = args[args.indexOf(option) + 1];
+  const boxes = { cDepth: '--depth', cWin: '--window-days', cDir: '--direction', cStart: '--start-date', cAnchor: '--anchor-date', cHub: '--hub-fanout-threshold', cExclude: '--exclude' };
+  if (run.chain === 'eth') Object.assign(boxes, { cNet: '--network', cEvmSrc: '--source', cEvmTok: '--tokens' });
+  if (run.chain === 'tron') boxes.cTronTok = '--tokens';
+  const leftOut = { cNet: 'ethereum', cEvmSrc: 'etherscan' }; // crawlArgs leaves these options out; the other boxes were empty
+  for (const [id, option] of Object.entries(boxes)) {
+    const values = args.slice(args.indexOf(option) + 1), end = values.findIndex((a) => a.startsWith('--'));
+    $(id).value = args.includes(option) ? values.slice(0, end < 0 ? undefined : end).join(' ') : leftOut[id] || '';
+  }
+  if (run.chain === 'eth') $('cInternal').checked = args.includes('--internal');
+  if (run.chain === 'tron') $('cTrx').checked = !args.includes('--no-trx');
+  $('cDepth').disabled = true;
   updateCmd();
 }
+let panelCase = null; // the case the crawl panel was filled in for
 function openCrawler(chain, seed) {
   if (blocked('crawl')) return;
+  if (panelCase !== caseId()) { // another case's dates, exclusions and limits don't belong here
+    const kept = ['cChain', 'cKey', 'cBsKey', 'cTronKey'].map((id) => [id, $(id).value]);
+    $('dCrawl').querySelector('form').reset();
+    for (const [id, value] of kept) $(id).value = value;
+    panelCase = caseId();
+  }
   if (chain) $('cChain').value = chain;
   if (seed) $('cSeed').value = seed;
   if (!$('cKey').value) $('cKey').value = store.get('ethKey', '');
@@ -2780,7 +2799,7 @@ async function runCrawler() {
   $('cLog').textContent = '';
   // A crawl for a tab of its own opens it now, so that its log, labels and results never touch this case.
   if (!resume && !$('cAdd').checked && graph && graph.order) merge({ nodes: [], edges: [] }, 'New graph', 'replace');
-  const cid = caseId();
+  const cid = panelCase = caseId();
   const setRun = (on) => { $('cRun').textContent = on ? 'Stop' : 'Run crawler'; $('cRun').classList.toggle('danger', on); };
   try {
     const dir = await GV.app.NewRunDir(chain);

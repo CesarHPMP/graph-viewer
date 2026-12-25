@@ -115,7 +115,7 @@ dd{overflow-wrap:anywhere;white-space:pre-wrap}
 
 .btn.sm{min-height:34px;font-size:13px;padding:0 10px;text-decoration:none}
 .btn.danger{color:#e5484d}
-.btn:disabled{opacity:.45;cursor:default}
+.btn:disabled,input:disabled{opacity:.45;cursor:default}
 .tools{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:2px;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--bg);box-shadow:0 4px 18px rgb(0 0 0/.16);z-index:3;max-width:calc(100% - 24px);overflow-x:auto}
 .tools .btn{border-color:transparent;background:none}.tools .btn:hover{background:var(--hover)}
 .menu .pop.up{top:auto;bottom:calc(100% + 8px);left:0;right:auto}
@@ -179,6 +179,7 @@ dialog form{display:flex;flex-direction:column;max-height:90dvh}
 .pick textarea{flex:1 1 260px;min-height:76px;font:13px/1.4 ui-monospace,Menlo,monospace}
 .radios{display:flex;gap:14px;flex-wrap:wrap;margin:6px 0}
 .radios label,.cb{display:flex;gap:6px;align-items:center;font-size:14px;cursor:pointer}
+.cb input{flex:none}
 .exp{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .exp p{margin:2px 0 0}
 body.viewonly .edit,body.viewlocked .nolock{display:none!important}
@@ -438,7 +439,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
     <label class="cb" id="cAnalyzeRow"><input type="checkbox" id="cAnalyze" checked> Analyse Bitcoin: flag CoinJoins, group addresses spent together, mark likely change</label>
     <label class="cb" id="cIdentRow"><input type="checkbox" id="cIdent" checked> Name contracts: mark swaps, bridges and mixers by their verified names (Etherscan or TronGrid)</label>
     <label class="cb"><input type="checkbox" id="cLookup"> Name known owners (exchanges, services) with CryptoLabel's free database. This sends the found addresses to cryptolabel.io</label>
-    <label class="cb" id="cResumeRow"><input type="checkbox" id="cResume"> Continue the last crawl: expand what it found but did not reach (Max addresses then counts new ones)</label>
+    <label class="cb" id="cResumeRow"><input type="checkbox" id="cResume"> Continue the last crawl: expand what it found but did not reach (Max addresses counts new ones; for more hops, run a new crawl)</label>
     <label class="cb" id="cAddRow"><input type="checkbox" id="cAdd" checked> Add the results to the open graph (unticked: the crawl gets a tab, and so a case, of its own)</label>
     <p class="small">The crawlers are built into this app, so nothing else needs installing. Bitcoin uses the free Blockstream API; Ethereum and the other EVM networks need a free Etherscan API key; Tron uses TronGrid, faster with a free key. Results are saved in <code id="cRunsDir">~/.graph-viewer/runs</code>.</p>
     <details class="adv"><summary>Same crawl from a terminal</summary><pre class="cmd" id="cCmd"></pre><div class="row"><button class="btn sm" id="cCopy">Copy command</button><button class="btn sm" id="cCopyLabels">Copy labels.csv</button></div></details>

@@ -174,8 +174,10 @@ into the graph and are saved in `~/.graph-viewer/runs/`. **Stop** keeps what
 was found so far, and **Continue the last crawl** picks up the addresses it was
 still going to expand, including the one it was in the middle of. It doesn't
 open hubs, contracts or change outputs, or go past the depth limit, which still
-counts from the seed. Ticking it brings back that crawl's depth, window and
-direction. Each tab remembers its own last crawl, so Continue never
+counts from the seed: for more hops, run a new crawl. Ticking it brings back
+that crawl's options (network, tokens, dates, window, direction, hub threshold
+and addresses never to expand). A crawl from a Bitcoin transaction leaves closed
+any hub it paid; to open one, type its address as the seed. Each tab remembers its own last crawl, so Continue never
 resumes another case's. Stopping and continuing gives the same graph as one
 uninterrupted crawl.
 

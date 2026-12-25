@@ -503,14 +503,18 @@ func unlabelledServices(tables []table, tagged map[string]bool) [][]string {
 // the depth limit. The crawlers expand addresses at the maximum depth but
 // record their next hops only as links, so those are the addresses on the
 // crawl's direction side ("forward", "backward" or "both") of a link that
-// no nodes CSV lists.
-func openLeads(tables []table, direction string) [][]string {
+// no nodes CSV lists. excluded are the addresses the examiner told the
+// crawler never to expand, in lower case.
+func openLeads(tables []table, direction string, excluded map[string]bool) [][]string {
 	var out [][]string
 	stoppedAt := ""
 	seen, expanded := map[string]bool{}, map[string]bool{}
 	add := func(a, why string) {
 		if a != "" && !seen[a] {
 			seen[a] = true
+			if excluded[strings.ToLower(a)] {
+				why = "excluído da expansão pelo examinador"
+			}
 			out = append(out, []string{a, why})
 		}
 	}
@@ -541,7 +545,7 @@ func openLeads(tables []table, direction string) [][]string {
 			case role == "FETCH_FAILED":
 				add(a, "consulta falhou")
 			case strings.HasPrefix(t.get(r, "hub_reason"), "history_"): // any chain's cut-short history
-				add(a, "histórico talvez maior que o limite da API: só as primeiras transações foram lidas")
+				add(a, "histórico talvez maior que o limite da API: nem todas as transações foram lidas")
 			case !expanded[a] && t.get(r, "expanded") != "True" && role != "HUB_TERMINAL" && t.get(r, "change_candidate") != "True":
 				add(a, notExpanded)
 			}
@@ -1194,7 +1198,12 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 
 	// 5-E. Where the crawl stopped short: leads still open.
 	// Transactions an exchange reported that the graph doesn't have are leads too.
-	leads, replies := openLeads(tables, direction), [][]string{}
+	excluded := map[string]bool{}
+	if f.start != nil {
+		args, _ := f.start.Data["args"].([]any)
+		excluded = argList(args, "--exclude")
+	}
+	leads, replies := openLeads(tables, direction, excluded), [][]string{}
 	for _, e := range es {
 		if e.Kind != "exchange reply" {
 			continue
@@ -1688,6 +1697,23 @@ func argValue(a []any, name string) string {
 		}
 	}
 	return ""
+}
+
+// argList is the set of a list option's values, in lower case.
+func argList(a []any, name string) map[string]bool {
+	out, inside := map[string]bool{}, false
+	for _, x := range a {
+		s := str(x)
+		if strings.HasPrefix(s, "--") {
+			var option string
+			option, s, _ = strings.Cut(s, "=")
+			inside = option == name
+		}
+		if inside && s != "" {
+			out[strings.ToLower(s)] = true
+		}
+	}
+	return out
 }
 
 func hostList(m map[string]int) string {
