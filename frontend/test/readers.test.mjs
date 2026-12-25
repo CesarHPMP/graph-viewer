@@ -134,3 +134,19 @@ test('identical transfers of one transaction count each, once per transfer', () 
   const { edges } = R.readCsvs([{ name: 'crawl.csv', text: head + row('x') + row('x#2') + row('x') + row('x#2') }]); // read from A and from B
   assert.deepEqual([edges[0].label, edges[0].tx.rows.t1[0]], ['200 USDT', 2]);
 });
+
+test('a link less some transactions keeps what the crawl said of the others, and only that', () => {
+  const props = (e) => Object.fromEntries(e.props.map((p) => [p[2], p[1]]));
+  const btc = R.readCsvs([{ name: 'crawl.csv', text: 'tx_hash,from,to,value_btc,op_return,postmix_merge\nt1,A,B,1,hello,False\nt2,A,B,1,=:ETH.ETH:0x1,True\nt3,A,B,1,,False\n' }]).edges[0];
+  const later = props(R.withoutTxs(btc, new Map([['t1', Infinity]])));
+  assert.match(later.op_return, /^=:ETH.ETH:0x1 \(THORChain swap memo\)$/);
+  assert.ok(later.postmix);
+  const plain = props(R.withoutTxs(btc, new Map([['t1', Infinity], ['t2', Infinity]])));
+  assert.ok(!plain.op_return && !plain.postmix);
+  const row = (id) => `${id.slice(0, 2)},A,B,token,USDT,0,${id},True\n`;
+  const fake = R.readCsvs([{ name: 'crawl.csv', text: 'tx_hash,from,to,transfer_type,asset,amount,transfer_id,poisoning\n' + row('h1') + row('h2') + row('h2#2') }]).edges[0];
+  assert.ok(fake.tx.poison && /^3 of these/.test(props(fake).poisoning));
+  const saved = JSON.parse(JSON.stringify(fake)); // as an open graph is saved and added to another
+  const rest = R.withoutTxs(saved, new Map([['h1', Infinity]]));
+  assert.ok(rest.tx.poison && /^2 of these/.test(props(rest).poisoning));
+});

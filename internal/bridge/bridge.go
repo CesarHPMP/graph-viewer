@@ -299,8 +299,6 @@ func across(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 			DestinationChainID json.Number `json:"destinationChainId"`
 			Depositor          string      `json:"depositor"`
 			Recipient          string      `json:"recipient"`
-			InputToken         string      `json:"inputToken"`
-			InputAmount        string      `json:"inputAmount"`
 			OutputToken        string      `json:"outputToken"`
 			OutputAmount       string      `json:"outputAmount"`
 			DepositTxHash      string      `json:"depositTxHash"`
@@ -328,7 +326,7 @@ func across(ctx context.Context, hc *http.Client, tx string) ([]Hop, error) {
 	if dp.DepositID != "" {
 		h.MatchedBy = fmt.Sprintf("Across depositId %s (origin chain %d)", dp.DepositID, oc)
 	}
-	if tok, ok := knownTokens[strings.ToLower(dp.InputToken)]; ok {
+	if tok, ok := knownTokens[strings.ToLower(dp.OutputToken)]; ok { // the sent token can have other decimals
 		h.Amount, h.Token = scale(dp.OutputAmount, tok.dec), tok.sym
 	} else {
 		h.Amount = dp.OutputAmount + " (base units)"
@@ -451,13 +449,25 @@ type token struct {
 	dec int
 }
 
-// Common tokens on Ethereum mainnet, to show amounts in units.
+// Common tokens on each network, to show amounts in units. The decimals are the
+// contract's own: USDT and USDC have 18 on BNB Smart Chain and 6 elsewhere.
 var knownTokens = map[string]token{
 	"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": {"USDC", 6},
 	"0xdac17f958d2ee523a2206206994597c13d831ec7": {"USDT", 6},
 	"0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2": {"WETH", 18},
 	"0x2260fac5e5542a773aa44fbcfedf7c193bc2c599": {"WBTC", 8},
 	"0x6b175474e89094c44da98b954eedeac495271d0f": {"DAI", 18},
+	"0x4200000000000000000000000000000000000006": {"WETH", 18}, // OP and Base
+	"0xaf88d065e77c8cc2239327c5edb3a432268e5831": {"USDC", 6},  // Arbitrum
+	"0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9": {"USDT", 6},
+	"0x0b2c639c533813f4aa9d7837caf62653d097ff85": {"USDC", 6}, // OP
+	"0x94b008aa00579c1307b0ef2c499ad98a8ce58e58": {"USDT", 6},
+	"0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": {"USDC", 6}, // Base
+	"0x3c499c542cef5e3811e1192ce70d8cc03d5c3359": {"USDC", 6}, // Polygon
+	"0xc2132d05d31c914a87c6611c10748aeb04b58e8f": {"USDT", 6},
+	"0x176211869ca2b568f2a7d4ee941e073a821ee1ff": {"USDC", 6},  // Linea
+	"0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d": {"USDC", 18}, // BNB Smart Chain
+	"0x55d398326f99059ff775485246999027b3197955": {"USDT", 18},
 }
 
 func scale(v string, dec int) string {

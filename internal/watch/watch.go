@@ -100,6 +100,25 @@ func Load(path string) (*Store, error) {
 func (s *Store) Save() error {
 	mu.Lock()
 	defer mu.Unlock()
+	return s.write()
+}
+
+// Update changes the list as it is on disk now, so that what a slower step
+// read earlier never overwrites another's change. It returns the new list.
+func Update(path string, change func(*Store) error) (*Store, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	s, err := Load(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := change(s); err != nil {
+		return nil, err
+	}
+	return s, s.write()
+}
+
+func (s *Store) write() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
 	}
@@ -189,7 +208,7 @@ type Result struct {
 }
 
 // Check looks up every watched address once, compares with the last check
-// and saves the new state.
+// and saves the new state of those still watched.
 func Check(ctx context.Context, s *Store, o Options, log crawl.Log) (Result, error) {
 	var res Result
 	var picked []int
@@ -286,10 +305,18 @@ func Check(ctx context.Context, s *Store, o Options, log crawl.Log) (Result, err
 		}
 		s.Entries[i].Last = &st
 	}
-	if err := s.Save(); err != nil {
-		return res, err
-	}
-	return res, nil
+	_, err = Update(s.path, func(now *Store) error {
+		for _, i := range picked {
+			e := s.Entries[i]
+			for j, x := range now.Entries {
+				if x.Address == e.Address && x.Case == e.Case {
+					now.Entries[j].Last = e.Last
+				}
+			}
+		}
+		return nil
+	})
+	return res, err
 }
 
 // failed says whether a check could not read the address's balance, in part

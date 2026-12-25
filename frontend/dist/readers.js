@@ -573,7 +573,7 @@
         const network = (ncol >= 0 && row[ncol]) || file.network || '';
         const k = [s, t, asset, network].join('\u0000');
         let e = edges.get(k);
-        if (!e) { e = { s, t, network, n: 0, v: 0, tx: new Map(), seen: new Set(), first: '', last: '' }; edges.set(k, e); }
+        if (!e) { e = { s, t, network, n: 0, v: 0, tx: new Map(), marks: {}, seen: new Set(), first: '', last: '' }; edges.set(k, e); }
         const uid = idcol >= 0 && row[idcol] ? row[idcol] : hcol !== undefined ? row[hcol] : '';
         if (uid) { if (e.seen.has(uid)) continue; e.seen.add(uid); }
         const capped = btc?.get([uid, s, t].join('\u0000'));
@@ -581,12 +581,13 @@
         const [v, ...ends] = capped ?? [vcol !== undefined ? parseNumber(row[vcol], file.decimalComma) : 0];
         const d = tcol !== undefined ? row[tcol] || '' : '';
         const cj = cjcol >= 0 && /^true$/i.test(row[cjcol] || '') ? 1 : 0;
-        addTx(e, hcol !== undefined ? row[hcol] : '', [1, v, d, cj, ...ends]);
+        const mark = {};
+        if (opcol >= 0 && row[opcol]) mark.memo = row[opcol];
+        if (pmcol >= 0 && /^true$/i.test(row[pmcol] || '')) mark.postmix = true;
+        if (pocol >= 0 && /^true$/i.test(row[pocol] || '')) mark.poisoned = 1;
+        addTx(e, hcol !== undefined ? row[hcol] : '', [1, v, d, cj, ...ends], mark);
         e.unit = asset ? ' ' + asset : unit; e.hasV = vcol !== undefined;
         if (chcol >= 0 && /^true$/i.test(row[chcol] || '')) e.change = row[chwhy] || 'yes';
-        if (opcol >= 0 && row[opcol]) (e.memos = e.memos || new Set()).add(row[opcol]);
-        if (pmcol >= 0 && /^true$/i.test(row[pmcol] || '')) e.postmix = true;
-        if (pocol >= 0 && /^true$/i.test(row[pocol] || '')) e.poisoned = (e.poisoned || 0) + 1;
       }
     }
     for (const { rows, m, header } of extra) {
@@ -622,10 +623,15 @@
   // Bitcoin, what its sender put in and its recipient got in all follow, if known.
   // A row without a hash is keyed by its date and amount (starting with \u0000),
   // so it still counts and the same row in another crawl is still recognised.
-  function addTx(e, hash, [n, v, d, cj, ...ends]) {
+  // mark is what the crawl said of it: { memo, postmix, poisoned (how many) }.
+  function addTx(e, hash, [n, v, d, cj, ...ends], mark) {
     const key = hash || '\u0000' + d + '\u0000' + v;
     const x = e.tx.get(key) || [0, 0, '', 0];
     e.tx.set(key, [x[0] + n, x[1] + v, x[2] && x[2] < d ? x[2] : d || x[2], x[3] + cj, ...ends]);
+    if (Object.keys(mark).length) {
+      const before = e.marks[key] || {};
+      e.marks[key] = { ...before, ...mark, poisoned: (before.poisoned || 0) + (mark.poisoned || 0) };
+    }
     e.n += n; e.v += v; e.coinjoin = (e.coinjoin || 0) + cj;
     if (d && (!e.first || d < e.first)) e.first = d;
     if (d && (!e.last || d > e.last)) e.last = d;
@@ -641,30 +647,34 @@
   // crawl of the same pair can leave out the ones already in the graph.
   function linkOut(e) {
     const hashes = [...e.tx.keys()].filter((h) => h[0] !== '\u0000');
+    const marks = Object.values(e.marks), poisoned = marks.reduce((sum, m) => sum + (m.poisoned || 0), 0);
+    const memos = new Set(marks.map((m) => m.memo).filter(Boolean));
     const props = [['Transactions', String(e.n), 'count']];
     if (e.network) props.push(['Network', e.network, 'network']);
     if (e.hasV) props.push(['Total value', fmtNum(e.v) + e.unit, 'value']);
     if (e.first) props.push(['First seen', e.first, 'first'], ['Last seen', e.last, 'last']);
     if (e.coinjoin) props.push(['CoinJoin', `${e.coinjoin} of these look like CoinJoin mixing: the sender can't be tied to a specific output`, 'coinjoin']);
-    if (e.postmix) props.push(['Post-mix merge', 'Spends two or more CoinJoin outputs together: a lead that the mixed coins came back to one wallet, not proof', 'postmix']);
-    if (e.poisoned) props.push(['Possible address poisoning', `${e.poisoned} of these are zero or dust transfers with a look-alike of another counterparty (a heuristic)`, 'poisoning']);
-    if (e.memos) props.push(['OP_RETURN', [...e.memos].map((m) => (thorMemo(m) ? `${m} (THORChain ${thorMemo(m)} memo)` : m)).join('\n'), 'op_return']);
+    if (marks.some((m) => m.postmix)) props.push(['Post-mix merge', 'Spends two or more CoinJoin outputs together: a lead that the mixed coins came back to one wallet, not proof', 'postmix']);
+    if (poisoned) props.push(['Possible address poisoning', `${poisoned} of these are zero or dust transfers with a look-alike of another counterparty (a heuristic)`, 'poisoning']);
+    if (memos.size) props.push(['OP_RETURN', [...memos].map((m) => (thorMemo(m) ? `${m} (THORChain ${thorMemo(m)} memo)` : m)).join('\n'), 'op_return']);
     if (e.change) props.push(['Likely change', `Probably change back to the sender (${String(e.change).replace(/_/g, ' ').replace('+', ' and ')})`, 'change']);
     if (hashes.length) props.push(['Transaction hashes', hashes.slice(0, 25).join('\n') + (hashes.length > 25 ? `\n… ${hashes.length - 25} more` : ''), 'hashes']);
     const lbl = e.hasV ? fmtNum(e.v) + e.unit : e.n > 1 ? e.n + ' tx' : '';
-    const tx = { unit: e.unit, hasV: e.hasV, change: e.change, poison: e.poisoned === e.n, rows: Object.fromEntries(e.tx) };
+    const tx = { unit: e.unit, hasV: e.hasV, change: e.change, poison: poisoned === e.n, rows: Object.fromEntries(e.tx), marks: marks.length ? e.marks : undefined };
     return { s: e.s, t: e.t, label: (e.coinjoin ? 'CoinJoin · ' : '') + lbl, props, tx };
   }
 
   // The same link less some transactions: drop maps a key to how many of its
   // occurrences to remove (a hashless row can occur more than once).
   function withoutTxs(link, drop) {
-    const { unit, hasV, change, rows } = link.tx;
+    const { unit, hasV, change, rows, marks = {} } = link.tx;
     const network = ((link.props || []).find((p) => p[2] === 'network') || [])[1] || '';
-    const e = { s: link.s, t: link.t, network, n: 0, v: 0, tx: new Map(), first: '', last: '', unit, hasV, change };
+    const e = { s: link.s, t: link.t, network, n: 0, v: 0, tx: new Map(), marks: {}, first: '', last: '', unit, hasV, change };
     for (const [h, [n, v, d, cj, ...ends]] of Object.entries(rows)) {
       const left = n - Math.min(n, drop.get(h) || 0);
-      if (left) addTx(e, h, [left, (v * left) / n, d, Math.min(cj, left), ...ends]);
+      const mark = { ...marks[h] };
+      if (mark.poisoned) mark.poisoned = Math.min(mark.poisoned, left);
+      if (left) addTx(e, h, [left, (v * left) / n, d, Math.min(cj, left), ...ends], mark);
     }
     return linkOut(e);
   }

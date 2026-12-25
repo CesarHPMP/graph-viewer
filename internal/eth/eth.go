@@ -744,6 +744,9 @@ func Run(ctx context.Context, cfg Config, log crawl.Log) error {
 		}
 		log.Printf("[sources] %s", strings.Join(what, "; "))
 	}
+	for _, symbol := range cfg.Tokens.Unfollowed {
+		log.Errorf("  [!] %s is NOT followed: its issuer lists no contract on %s. To follow a token of that name, give its contract address in --tokens", symbol, cfg.Net.Name)
+	}
 	k := &crawler{
 		cfg: cfg, log: log,
 		c:       &client{blockscout: blockscout, chainID: cfg.Net.ID, http: &http.Client{Timeout: 15 * time.Second, Transport: cfg.Transport}, key: cfg.APIKey, pace: crawl.Pace{Sleep: cfg.RateSleep, Floor: cfg.RateSleep, Max: 4}, log: log, ctx: ctx},

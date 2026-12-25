@@ -417,7 +417,7 @@ body.offline #offBtn{background:#3d2a00;border-color:#d29922;color:#f0c060}
         <label class="fl">Tokens to follow<input id="cEvmTok" placeholder="e.g. USDT USDC, a contract, all, or empty for none" value="USDT USDC"></label>
       </div>
       <label class="cb"><input type="checkbox" id="cInternal" checked> Follow internal transfers (value moved by contracts)</label>
-      <p class="small">Tokens are matched by their official contract, so fake look-alike tokens aren't followed; with "all" they are listed and marked. Etherscan's free key may not cover every network.</p>
+      <p class="small">Tokens are matched by their official contract, so fake look-alike tokens aren't followed; with "all" they are listed and marked. Tether has no contract of its own on Base and Linea: USDT there isn't followed by name, only by contract address. Etherscan's free key may not cover every network.</p>
     </div>
     <div id="cTronRow"><div class="grid2">
       <label class="fl">TronGrid API key (optional)<input id="cTronKey" type="password" autocomplete="off" placeholder="raises TronGrid's rate limit"></label>

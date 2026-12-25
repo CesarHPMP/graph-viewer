@@ -22,15 +22,12 @@ func (a *App) WatchAdd(caseID, addr, note string) (*watch.Store, error) {
 	if err := a.writable(); err != nil {
 		return nil, err
 	}
-	s, err := watch.Load(watch.DefaultPath())
+	var e watch.Entry
+	s, err := watch.Update(watch.DefaultPath(), func(s *watch.Store) (err error) {
+		e, err = s.Add(addr, note, caseID)
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	e, err := s.Add(addr, note, caseID)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.Save(); err != nil {
 		return nil, err
 	}
 	a.LogStep(caseID, "watch added", map[string]any{"address": e.Address, "chain": e.Chain, "note": e.Note})
@@ -42,14 +39,15 @@ func (a *App) WatchRemove(caseID, addr string) (*watch.Store, error) {
 	if err := a.writable(); err != nil {
 		return nil, err
 	}
-	s, err := watch.Load(watch.DefaultPath())
+	removed := false
+	s, err := watch.Update(watch.DefaultPath(), func(s *watch.Store) error {
+		removed = s.Remove(addr, caseID)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if s.Remove(addr, caseID) {
-		if err := s.Save(); err != nil {
-			return nil, err
-		}
+	if removed {
 		a.LogStep(caseID, "watch removed", map[string]any{"address": addr})
 	}
 	return s, nil
@@ -60,12 +58,11 @@ func (a *App) WatchNotify(n watch.Notify) error {
 	if err := a.writable(); err != nil {
 		return err
 	}
-	s, err := watch.Load(watch.DefaultPath())
-	if err != nil {
-		return err
-	}
-	s.Notify = n
-	return s.Save()
+	_, err := watch.Update(watch.DefaultPath(), func(s *watch.Store) error {
+		s.Notify = n
+		return nil
+	})
+	return err
 }
 
 // WatchTestAlert sends a test alert everywhere alerts are set to go.

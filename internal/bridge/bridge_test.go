@@ -29,7 +29,7 @@ func TestLookup(t *testing.T) {
 		case r.URL.Path == "/wh/operations":
 			w.Write([]byte(`{"operations":[]}`))
 		case r.URL.Path == "/across/deposit" && q.Get("depositTxnRef") == txA:
-			w.Write([]byte(`{"deposit":{"originChainId":"1","destinationChainId":"42161","depositor":"0xccc","recipient":"0xddd","inputToken":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","outputAmount":"523053883","depositTxHash":"` + txA + `","status":"filled","fillTx":"0xfill","depositId":"77"}}`))
+			w.Write([]byte(`{"deposit":{"originChainId":"1","destinationChainId":"42161","depositor":"0xccc","recipient":"0xddd","inputToken":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","outputToken":"0xaf88d065e77c8cC2239327C5EDb3A432268e5831","outputAmount":"523053883","depositTxHash":"` + txA + `","status":"filled","fillTx":"0xfill","depositId":"77"}}`))
 		case r.URL.Path == "/circle/messages/0" && q.Get("transactionHash") == txA:
 			w.Write([]byte(`{"messages":[{"status":"complete","eventNonce":"9","destinationMintTxHash":"SolMintTx","decodedMessage":{"destinationDomain":"5","decodedMessageBody":{"mintRecipient":"SolMint","amount":"2500000","messageSender":"0xeee"}}}]}`))
 		case r.URL.Path == "/deb/Transaction/"+txW+"/orderIds":
@@ -101,6 +101,29 @@ func TestLookup(t *testing.T) {
 	}
 	if eth, bsc, odd := calls("ethereum"), calls("bsc"), calls("nonsense"); bsc != eth-1 || odd != eth+8 {
 		t.Errorf("calls: ethereum %d, bsc %d, unknown %d", eth, bsc, odd)
+	}
+}
+
+// The amount received is in the units of the token received: USDT has 6
+// decimals on Ethereum and 18 on BNB Smart Chain. An unknown token's isn't scaled.
+func TestAcrossReceivedToken(t *testing.T) {
+	var received string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"deposit":{"originChainId":1,"destinationChainId":56,"inputToken":"0xdac17f958d2ee523a2206206994597c13d831ec7","inputAmount":"1000000000",` + received + `,"depositTxHash":"0x1"}}`))
+	}))
+	defer srv.Close()
+	old := AcrossAPI
+	AcrossAPI = srv.URL
+	defer func() { AcrossAPI = old }()
+	for answer, want := range map[string][2]string{
+		`"outputToken":"0x55d398326f99059fF775485246999027B3197955","outputAmount":"999000000000000000000"`: {"999", "USDT"},
+		`"outputToken":"0xUnknown","outputAmount":"999000"`:                                                 {"999000 (base units)", "0xUnknown"},
+	} {
+		received = answer
+		hops, err := across(context.Background(), srv.Client(), "0x1")
+		if err != nil || len(hops) != 1 || [2]string{hops[0].Amount, hops[0].Token} != want {
+			t.Errorf("%+v (%v), want %v", hops, err, want)
+		}
 	}
 }
 

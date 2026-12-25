@@ -227,7 +227,9 @@ graph-viewer eth --api-key "$ETHERSCAN_KEY" --seed 0x... --network polygon --tok
   official contract only, as its issuer publishes it; mostly `--network polygon`), any contract address, or
   `all`. Anyone can deploy a token called "USDT", so symbols never match
   look-alikes; with `all` they are listed and marked
-  `USDT (NOT the official contract)`. `all` also brings in airdropped spam
+  `USDT (NOT the official contract)`. Tether lists no contract of its own on
+  Base and Linea: there `USDT` is not followed by name (the log says so; give a
+  contract address instead), and `all` marks it `USDT (contract not checked)`. `all` also brings in airdropped spam
   tokens, so naming the tokens you care about gives cleaner graphs.
 - Zero or dust transfers (under 1 token, or 0.001 of the native coin) with an
   address whose first and last four characters match another counterparty's

@@ -59,7 +59,9 @@ func FindNetwork(s string) (Network, error) {
 }
 
 // officialTokens are the issuers' own contracts for the stablecoins that
-// matter most in fraud cases. Anyone can deploy a token called "USDT", so
+// matter most in fraud cases: Tether's from tether.to/en/supported-protocols,
+// Circle's from developers.circle.com/stablecoins/usdc-contract-addresses.
+// Anyone can deploy a token called "USDT", so
 // tokens are chosen by contract, never by name. The Brazilian real tokens are
 // only those whose issuer publishes the contract: BRZ (transfero.com), BRLA
 // (Avenia's terms of use, full addresses) and BRL1 (Bitso's developer docs). BRZ matches the
@@ -83,7 +85,18 @@ var officialTokens = map[string]map[string]string{
 		"BRLA": "0xe6a537a407488807f0bbeb0038b79004f19dddfb",
 		"BRL1": "0x5c067c80c00ecd2345b05e83a3e758ef799c40b5",
 	},
-	"42220": {"BRLA": "0xfecb3f7c54e2caae9dc6ac9060a822d47e053760"},
+	"42220": {
+		"USDT": "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e",
+		"USDC": "0xceba9300f2b948710d2653dd7b07f33a8b32118c",
+		"BRLA": "0xfecb3f7c54e2caae9dc6ac9060a822d47e053760",
+	},
+	"43114": {
+		"USDT": "0x9702230a8ea53601f5cd2dc00fdbc13d4df4a8c7",
+		"USDC": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
+	},
+	"59144": {
+		"USDC": "0x176211869ca2b568f2a7d4ee941e073a821ee1ff",
+	},
 	"42161": {
 		"USDT": "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9",
 		"USDC": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
@@ -97,10 +110,18 @@ var officialTokens = map[string]map[string]string{
 	},
 }
 
+// noOfficial says whether symbol is a main stablecoin with no contract of its
+// issuer listed for the network, as USDT on Base and Linea: a token of that
+// name there can't be told from a fake one.
+func noOfficial(symbol string, net Network) bool {
+	return (symbol == "USDT" || symbol == "USDC") && officialTokens[net.ID][symbol] == ""
+}
+
 // TokenFilter says which ERC-20 transfers to follow.
 type TokenFilter struct {
-	All       bool
-	Contracts []string // lower-case contract addresses
+	All        bool
+	Contracts  []string // lower-case contract addresses
+	Unfollowed []string // symbols asked for that have no official contract on the network
 }
 
 // ParseTokens reads --tokens: "all", or symbols and/or contract addresses
@@ -115,6 +136,8 @@ func ParseTokens(v string, net Network) (TokenFilter, error) {
 			f.Contracts = append(f.Contracts, strings.ToLower(t))
 		case officialTokens[net.ID][u] != "":
 			f.Contracts = append(f.Contracts, officialTokens[net.ID][u])
+		case noOfficial(u, net) && officialTokens[net.ID] != nil:
+			f.Unfollowed = append(f.Unfollowed, u)
 		default:
 			return f, fmt.Errorf("--tokens: no known %s contract for %q on %s; give its contract address instead", u, t, net.Name)
 		}
@@ -293,6 +316,9 @@ func tokenAsset(symbol, contract string, net Network) string {
 	s := strings.TrimSpace(symbol)
 	if s == "" {
 		s = "token " + contract
+	}
+	if noOfficial(strings.ToUpper(s), net) {
+		return s + " (contract not checked)"
 	}
 	if off := officialTokens[net.ID][strings.ToUpper(s)]; off != "" && off != contract {
 		return s + " (NOT the official contract)"

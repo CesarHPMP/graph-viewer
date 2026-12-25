@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -306,5 +307,31 @@ func TestBlockscoutKeylessPace(t *testing.T) {
 	Run(context.Background(), ConfigFrom(pa), crawl.Log{Out: out, Err: out})
 	if !strings.Contains(out.String(), "one call every 0.001 s") {
 		t.Fatalf("pace not raised to the keyless limit:\n%s", out)
+	}
+}
+
+// The tokens the app fills in, USDT and USDC, stop no crawl on any network it
+// offers. Where the issuer has no contract, the token is said to be not
+// followed, and one of that name is listed as not checked; elsewhere a fake is marked.
+func TestDefaultTokensOnEveryNetwork(t *testing.T) {
+	const other = "0x1111111111111111111111111111111111111111"
+	for _, net := range Networks {
+		f, err := ParseTokens("USDT USDC", net)
+		if err != nil || len(f.Contracts)+len(f.Unfollowed) != 2 {
+			t.Errorf("%s: %+v %v", net.Name, f, err)
+		}
+		for _, symbol := range []string{"USDT", "USDC"} {
+			want := symbol + " (NOT the official contract)"
+			if slices.Contains(f.Unfollowed, symbol) {
+				want = symbol + " (contract not checked)"
+			}
+			if got := tokenAsset(symbol, other, net); got != want {
+				t.Errorf("%s: another contract's token is %q, want %q", net.Name, got, want)
+			}
+		}
+	}
+	chain(t, "", nil)
+	if roles, _, err := runCrawl(t, t.TempDir(), "--seed", addrOf("1"), "--network", "linea", "--tokens", "USDT", "USDC"); err != nil || roles[addrOf("c")] == "" {
+		t.Errorf("a crawl on Linea: %v %v", roles, err)
 	}
 }

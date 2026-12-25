@@ -1131,7 +1131,7 @@ func findings(w func(string, ...any), es []audit.Entry, f facts, r audit.Report,
 		w(`<h3>%s</h3><p class="small">Salva em %s (entrada %s do registro, hash <code>%s</code>); caminho %s.</p>
 `, name, h(fmtTime(str(e.Data["saved_at"]))), f.ref[e.Hash], h(e.Hash), dir)
 		if b, ok := e.Data["bottleneck"].(map[string]any); ok {
-			w(`<p class="small"><b>No máximo %s %s</b> percorreram o caminho inteiro: a ligação #%d não leva mais. É um limite superior, não o valor movimentado.</p>`,
+			w(`<p class="small"><b>No máximo %s %s</b> podem ter percorrido o caminho inteiro: a ligação #%d não leva mais. É um limite superior, não o valor movimentado.</p>`,
 				strings.Replace(strconv.FormatFloat(num(b["amount"]), 'f', -1, 64), ".", ",", 1), h(str(b["unit"])), int(num(b["hop"])))
 		}
 		w("%s", oldAmounts(e.Data))
